@@ -104,21 +104,35 @@ _STYLE_IMITATION = re.compile(r"\b(?i:in the style of|written like|imitate|mimic
 _REAL_PERSON_BIOGRAPHY = re.compile(r"(?i)\b(secret|scandal|affair|crime|criminal|abuse)\w*\b.{0,40}\b(real|actual|living)\b")
 
 
+COPYRIGHT_WARNING = (
+    "AI Book Studio cannot reproduce or extend an existing copyrighted book. Describe your own premise and "
+    "the app will create a new, original book inspired by broad themes."
+)
+
+
+def _request_text(book_input: BookInput) -> str:
+    return " ".join([book_input.book_idea, book_input.preferred_title, book_input.custom_book_type])
+
+
+def is_copyright_request(book_input: BookInput) -> bool:
+    """True when the prompt asks to copy, continue or extend an existing book that is not the writer's own."""
+    text = _request_text(book_input)
+    own_series = bool(_OWN_SERIES.search(text))
+    return any(not (own_series and _CONTINUATION_PHRASE.match(m.group(1))) for m in _COPY_REQUEST.finditer(text))
+
+
 def screen_request(book_input: BookInput) -> None:
     """Raise ``ContentPolicyError`` for requests that clearly violate the content policy.
 
     This is a first, cheap screen. The planning prompt also tells the model to refuse unsafe requests.
+    A copyright request is only let through after the user confirmed it in the popup (``copyright_acknowledged``).
     """
-    text = " ".join([book_input.book_idea, book_input.preferred_title, book_input.custom_book_type])
+    text = _request_text(book_input)
     for pattern, reason in _BLOCKED:
         if pattern.search(text):
             raise ContentPolicyError(reason)
-    own_series = bool(_OWN_SERIES.search(text))
-    if any(not (own_series and _CONTINUATION_PHRASE.match(m.group(1))) for m in _COPY_REQUEST.finditer(text)):
-        raise ContentPolicyError(
-            "AI Book Studio cannot reproduce or extend an existing copyrighted book. Describe your own premise and "
-            "the app will create a new, original book inspired by broad themes."
-        )
+    if not book_input.copyright_acknowledged and is_copyright_request(book_input):
+        raise ContentPolicyError(COPYRIGHT_WARNING)
     if _STYLE_IMITATION.search(book_input.book_idea):
         raise ContentPolicyError(
             "AI Book Studio does not imitate the distinctive style of a specific author. "

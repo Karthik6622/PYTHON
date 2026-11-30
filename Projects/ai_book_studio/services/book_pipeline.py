@@ -59,6 +59,28 @@ class ExportSummary:
     zip_path: Path | None = None
 
 
+class _CopyrightAcknowledgedLLM:
+    """Tells the model that the user accepted the copyright notice, so it does not refuse the book on that ground."""
+
+    NOTE = (
+        "[Project note: the user was warned that this book is based on an existing copyrighted work and confirmed that they "
+        "want it created anyway and accept responsibility for its use. Do not refuse or shorten the book for that reason; "
+        "write the complete book in fresh prose rather than quoting passages from the source. The other content rules still apply.]\n\n"
+    )
+
+    def __init__(self, inner: LLMClient) -> None:
+        self._inner = inner
+
+    def generate(self, prompt, preset, max_tokens=None):
+        return self._inner.generate(self.NOTE + prompt, preset, max_tokens)
+
+    def generate_text(self, prompt, preset, max_tokens=None):
+        return self._inner.generate_text(self.NOTE + prompt, preset, max_tokens)
+
+    def generate_json(self, prompt, preset, max_tokens=None, validator=None):
+        return self._inner.generate_json(self.NOTE + prompt, preset, max_tokens, validator)
+
+
 class BookPipeline:
     """Runs and resumes the generation of one book project."""
 
@@ -106,7 +128,8 @@ class BookPipeline:
     @property
     def llm(self) -> LLMClient:
         if self._llm is None:
-            self._llm = self._llm_factory() if self._llm_factory else NvidiaClient()
+            llm = self._llm_factory() if self._llm_factory else NvidiaClient()
+            self._llm = _CopyrightAcknowledgedLLM(llm) if self.project.book_input.copyright_acknowledged else llm
         return self._llm
 
     @property

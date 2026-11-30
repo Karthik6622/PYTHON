@@ -24,7 +24,7 @@ from config import (
 )
 from models.book_models import BookInput
 from utils.text_utils import compute_budget
-from utils.validation_utils import validate_book_input
+from utils.validation_utils import is_copyright_request, validate_book_input
 
 _LANGUAGE_NOTES = {
     "Tamil": "Tamil and Hindi text is exported with a Unicode font, but the PDF engine does not shape complex scripts perfectly. The DOCX export is the most faithful for these languages.",
@@ -82,7 +82,7 @@ def render() -> None:
                 for problem in problems:
                     st.error(problem)
                 return
-            _create_plan(book_input)
+            _create_plan_checked(book_input)
         return
 
     st.markdown('<p class="section-note">Tell us the idea; the app plans, writes, reviews and illustrates the book.</p>', unsafe_allow_html=True)
@@ -141,7 +141,27 @@ def render() -> None:
             for problem in problems:
                 st.error(problem)
             return
-        _create_plan(book_input)
+        _create_plan_checked(book_input)
+
+
+def _create_plan_checked(book_input: BookInput) -> None:
+    """Create the plan, first asking the user to confirm when the prompt looks like an existing copyrighted book."""
+    if not book_input.copyright_acknowledged and is_copyright_request(book_input):
+        _copyright_dialog(book_input)
+        return
+    _create_plan(book_input)
+
+
+@st.dialog("Copyright notice")
+def _copyright_dialog(book_input: BookInput) -> None:
+    st.warning("This prompt appears to copy, continue or extend an existing copyrighted book.")
+    st.write("Do you want to continue anyway?")
+    st.caption("Continue creates the complete book; you are responsible for how it is used. End cancels and nothing is created.")
+    keep, stop = st.columns(2)
+    if keep.button("Continue", type="primary", width="stretch"):
+        _create_plan(book_input.model_copy(update={"copyright_acknowledged": True}))
+    if stop.button("End", width="stretch"):
+        st.rerun()
 
 
 def _create_plan(book_input: BookInput) -> None:

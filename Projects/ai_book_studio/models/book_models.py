@@ -354,6 +354,7 @@ class BookInput(_Model):
     coloring_complexity: str = DEFAULT_COMPLEXITY  # easy | medium | hard
     coloring_extras: list[str] = Field(default_factory=list)  # keys of COLORING_EXTRA_PAGES; none by default
     coloring_copyright_name: str = ""  # printed on every extra page that shows a name; empty = the author name
+    copyright_acknowledged: bool = False  # the user chose "Continue" in the copyright warning popup
 
     @field_validator("coloring_copyright_name", mode="before")
     @classmethod
