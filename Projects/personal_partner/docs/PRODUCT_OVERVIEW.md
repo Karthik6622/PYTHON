@@ -1,0 +1,118 @@
+# WithYou – Product Overview
+
+![WithYou welcome page](../screenshots/cover.png)
+
+**WithYou** is a private, self-hosted AI companion web app. Users create an account, chat with an AI that remembers each conversation, and switch between four chat personalities. It runs on your own computer or server, keeps all data in local files, and talks to an OpenAI-compatible model provider (NVIDIA-hosted Nemotron by default).
+
+> WithYou is an AI assistant. It is not a human, therapist, doctor, or emergency service. This notice is shown to users on the welcome and sign-up pages.
+
+## Who it is for
+
+- People who want a personal AI companion for everyday questions, planning, learning and conversation.
+- Buyers who want a ready-to-brand, self-hosted chat product with accounts, voice, file reading and image creation already built.
+
+## Key features
+
+| Feature | What the user gets |
+| --- | --- |
+| Four chat modes | **Normal** (helpful assistant), **Romantic** (warm, affectionate, PG-13), **Friend** (caring best friend), **English Teacher** (corrects your English first, then answers). Each mode keeps its own separate chat history. |
+| Private accounts | Email + password sign-up and login, plus optional Google and GitHub sign-in. Passwords are stored as bcrypt hashes. |
+| Account security | Lock for 15 minutes after 5 failed logins, forgot-password flow, audit log of sign-in events. |
+| Saved conversations | Many chats per user, rename, delete, and export as Markdown. |
+| Live information | Date/time from the user's browser timezone, weather via the free Open-Meteo API, and web search via Tavily for questions that need current facts. |
+| Smart routing | The model decides on its own whether a message needs a live web search and writes the search query itself. |
+| Voice chat | Speak with the microphone (speech-to-text) and optionally hear replies read aloud. |
+| File understanding | Attach up to 3 files (10 MB each): PDF, DOCX, text and images. Documents are read locally; images are read by a vision model. |
+| Image creation | Ask "generate an image of ..." and get a picture (AI Horde, FLUX.1 schnell). |
+| Personalisation | Reply tone, reply length, favourite topics, city, and romantic-mode partner style. |
+| Responsive design | Dark, futuristic theme that works on desktop, tablet and phone. |
+| Privacy controls | Users can delete their account and every saved conversation from Settings. |
+
+## Screenshots
+
+### Account pages
+
+| Create account | Login |
+| --- | --- |
+| ![Create account](../screenshots/02-create-account.png) | ![Login](../screenshots/03-login.png) |
+
+### Chat
+
+![Chat](../screenshots/04-chat.png)
+
+### Four chat modes
+
+| Friend | Romantic | English Teacher |
+| --- | --- | --- |
+| ![Friend mode](../screenshots/05-friend-mode.png) | ![Romantic mode](../screenshots/06-romantic-mode.png) | ![English Teacher mode](../screenshots/07-english-teacher-mode.png) |
+
+### Settings and mobile
+
+| Settings | Mobile |
+| --- | --- |
+| ![Settings](../screenshots/08-settings.png) | ![Mobile chat](../screenshots/09-mobile-chat.png) |
+
+The screenshots use sample demo data. The cover image is the welcome page.
+
+## How it works
+
+```
+Browser (Streamlit UI)
+   |
+   v
+src/ui.py  --- accounts, chat, settings, profile views
+   |
+   +-- src/auth.py, social_auth.py, storage.py   -> accounts and conversations (local JSON files)
+   +-- src/router.py                             -> model decides: answer directly or search the web
+   |       +-- src/web_search.py (Tavily)        -> current web results
+   |       +-- src/live_info.py                  -> date/time and weather
+   +-- src/assistant.py + model_client.py        -> builds the prompt per mode, streams the reply
+   +-- src/voice.py                              -> speech-to-text and text-to-speech
+   +-- src/attachments.py                        -> reads uploaded PDFs, DOCX, text, images
+   +-- src/image_gen.py                          -> picture creation
+```
+
+## Technology
+
+- Python 3.11+ and [Streamlit](https://streamlit.io) 1.66+
+- OpenAI-compatible chat API (default model `nvidia/nemotron-3.5-bolt-e4b`)
+- bcrypt, Authlib, filelock, httpx, pypdf, python-docx, Pillow
+
+## External services
+
+| Service | Used for | Required? |
+| --- | --- | --- |
+| NVIDIA API (`NVIDIA_API_KEY`) | Chat replies, routing, image reading, speech-to-text | **Yes** |
+| Tavily (`TAVILY_API_KEY`) | Live web search | Optional (the assistant says so if it is missing) |
+| Groq (`GROQ_API_KEY`) | Spoken replies and speech-to-text fallback | Optional (voice) |
+| AI Horde (`AI_HORDE_API_KEY`) | Image creation | Optional |
+| Google / GitHub OAuth | "Sign in with" buttons | Optional |
+| Open-Meteo | Weather | Free, no key |
+
+Each buyer or operator supplies their own API keys. No keys are included in this project.
+
+## Privacy and data
+
+- Accounts are stored in `data/users.json`; each user's chats in `data/conversations/<user-id>.json`.
+- Passwords are bcrypt hashes. API keys are never written to data files.
+- Messages and chosen preferences are sent to the configured model provider. Passwords, emails and file paths are not.
+- Data files are ignored by Git. Anyone with file access to the server can read the data, so use a trusted machine or a secured private deployment.
+
+## Project layout
+
+```
+personal_partner/
+  app.py                  Streamlit entry point
+  requirements.txt        Python dependencies
+  .env.example            Template for API keys and model settings
+  .streamlit/             Theme (config.toml) and secrets template
+  src/                    Application code
+  tests/                  Automated tests (pytest)
+  data/                   Local accounts and conversations (created at runtime)
+  docs/                   This documentation
+  screenshots/            Marketing screenshots and cover image
+```
+
+## More documents
+
+- [SETUP_GUIDE.md](SETUP_GUIDE.md) – installation, configuration, deployment and troubleshooting.

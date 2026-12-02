@@ -1,5 +1,9 @@
 # WithYou (Personal Partner)
 
+![WithYou welcome page](screenshots/cover.png)
+
+**Documentation:** [Product overview and screenshots](docs/PRODUCT_OVERVIEW.md) | [Setup guide](docs/SETUP_GUIDE.md)
+
 WithYou is a Streamlit personal AI companion with local accounts and private, per-user conversation history. It uses an OpenAI-compatible streaming API and supports NVIDIA-hosted models through configuration. It is an AI assistant, not a human, therapist, doctor, or emergency service.
 
 ## Features
