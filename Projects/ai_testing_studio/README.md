@@ -1,5 +1,9 @@
 # RK Testing Studio
 
+![RK Testing Studio welcome page](screenshots/cover.png)
+
+**Documentation:** [Product overview and screenshots](docs/PRODUCT_OVERVIEW.md) | [Setup guide](docs/SETUP_GUIDE.md)
+
 A Streamlit application that takes a website URL and produces a reviewed, runnable, self-healing automated test suite:
 website discovery, scenarios, test cases, automation code, GitHub commit/PR, containerised execution, failure analysis,
 locator healing, defect drafts and reports. The language model is NVIDIA Nemotron
