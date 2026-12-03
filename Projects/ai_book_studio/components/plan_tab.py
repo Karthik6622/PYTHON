@@ -65,7 +65,8 @@ def render() -> None:
             st.text_area("Summary", chapter.summary, key=_key("cs", n), height=90)
             st.text_input("Key topics (comma separated)", ", ".join(chapter.key_topics), key=_key("ck", n))
             x, y = st.columns(2)
-            x.number_input("Target words", min_value=50, max_value=8000, value=max(50, chapter.target_words), step=50, key=_key("cw", n))
+            words = max(50, chapter.target_words)
+            x.number_input("Target words", min_value=50, max_value=max(8000, words), value=words, step=50, key=_key("cw", n))
             y.checkbox("Illustrate this chapter", chapter.requires_image, key=_key("ci", n))
             st.text_area("Illustration idea", chapter.image_concept, key=_key("cc", n), height=70)
 

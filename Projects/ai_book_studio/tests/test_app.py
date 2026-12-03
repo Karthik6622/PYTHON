@@ -64,6 +64,33 @@ def test_app_creates_plan_and_renders_every_tab(tmp_path, monkeypatch):
     assert at.session_state["nav"] == "preview"
 
 
+def test_plan_tab_renders_chapters_with_very_large_word_targets(tmp_path, monkeypatch):
+    """A plan whose chapter target exceeds the number input's usual maximum (long books with few chapters) must still open."""
+    import time
+
+    import components.state as state_module
+    import services.project_storage as storage_module
+
+    monkeypatch.setattr(storage_module, "PROJECTS_DIR", tmp_path / "projects")
+    monkeypatch.setattr(state_module, "NvidiaClient", FakeLLM)
+
+    at = signed_in_app("u" + "2" * 32).run()
+    at.session_state["in_idea"] = "A lighthouse keeper protects a fishing village from a great storm."
+    at.session_state["in_author"] = "Test Author"
+    at.run()
+    next(b for b in at.button if "Create Book Plan" in b.label).click()
+    at.run()
+    deadline = time.time() + 60
+    while time.time() < deadline and at.session_state["generation_status"] != "planned":
+        time.sleep(0.2)
+        at.run()
+    assert at.session_state["generation_status"] == "planned"
+
+    at.session_state["project"].plan.chapters[0].target_words = 12_000
+    at.radio(key="nav").set_value("plan").run()
+    assert not at.exception, [e.value for e in at.exception]
+
+
 def test_two_browsers_do_not_affect_each_other(tmp_path, monkeypatch):
     import time
 
