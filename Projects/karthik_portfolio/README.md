@@ -1,6 +1,6 @@
 # Karthik R · Portfolio
 
-Live: https://karthik-r-portfolio.netlify.app
+Live: https://karthik-r-portfolio.pages.dev (Cloudflare Pages, no host badge)
 
 A hand-built static portfolio: plain HTML, CSS and vanilla JavaScript. No framework, no build step.
 
