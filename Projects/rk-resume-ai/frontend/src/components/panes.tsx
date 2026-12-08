@@ -201,6 +201,7 @@ export function Billing() {
     try {
       if (!(await loadRazorpay())) throw new Error("Could not load the payment window.");
       const o = await api("/create-order", { method: "POST", json: { plan_id: planId, currency } });
+      if (o.test_mode) { notify(`${o.credits} credits added to your test account`); await refresh(); bill.reload(); return; }
       const rz = new window.Razorpay({ key: o.key_id || config.razorpayKey, order_id: o.order_id, amount: o.amount, currency: o.currency, name: "RK Resume AI", description: `${o.plan?.name} credits`,
         prefill: { email: me?.email, name: me?.name }, theme: { color: "#35e8ff" }, modal: { ondismiss: () => { setBusyPlan(""); notify("Payment cancelled. You have not been charged."); } },
         handler: async (r: any) => { try { const v = await api("/verify-payment", { method: "POST", json: { razorpay_order_id: r.razorpay_order_id, razorpay_payment_id: r.razorpay_payment_id, razorpay_signature: r.razorpay_signature } }); notify(v.status === "paid" ? "Payment verified. Credits added!" : "Payment is processing. Credits will appear shortly."); await refresh(); bill.reload(); } catch (e) { guard(e); } finally { setBusyPlan(""); } } });

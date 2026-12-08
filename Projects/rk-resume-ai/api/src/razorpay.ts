@@ -52,6 +52,19 @@ export async function createOrder(env: Env, store: Store, userId: string, planId
   return { order_id: data.id, amount, currency, key_id: env.RAZORPAY_KEY_ID, plan: { id: plan.id, name: plan.name } };
 }
 
+/** QA account only (gated by the caller): credits are granted without any payment, still through the normal ledger. */
+export async function grantTestCredits(store: Store, userId: string, planId: string) {
+  const plan = planById(planId);
+  if (!plan || !plan.active || plan.price_inr <= 0) throw new ApiError(400, "invalid_plan", "That package is not available.");
+  const id = `test_${uid()}`;
+  await mutate(store, "test credits", (db) => {
+    const order = { id, razorpay_order_id: id, user_id: userId, plan_id: plan.id, amount_paise: 0, currency: "INR", credits: plan.credits, status: "created", created_at: nowIso() };
+    db.orders[id] = order;
+    grantPurchase(db, order, `${id}_pay`);
+  }, ["billing", "users"]);
+  return { test_mode: true, status: "paid", credits: plan.credits };
+}
+
 function recordPayment(db: DB, order: any, rp: any) {
   const status = ({ captured: "paid", authorized: "pending", failed: "failed", refunded: "refunded", created: "created" } as any)[rp.status] || "pending";
   let pay = db.payments[rp.id];

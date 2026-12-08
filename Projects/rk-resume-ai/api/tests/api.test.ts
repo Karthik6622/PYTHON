@@ -9,7 +9,7 @@ import { Env } from "../src/types";
 
 const env: Env = {
   SUPABASE_URL: "https://sb.test", SUPABASE_PUBLISHABLE_KEY: "pk", NVIDIA_API_KEY: "nv", RAZORPAY_KEY_ID: "rzp_test_x", RAZORPAY_KEY_SECRET: "secret123",
-  RAZORPAY_WEBHOOK_SECRET: "whsec", GITHUB_DB_TOKEN: "x", GITHUB_DB_REPO: "a/b", ADMIN_EMAILS: "boss@example.com",
+  RAZORPAY_WEBHOOK_SECRET: "whsec", GITHUB_DB_TOKEN: "x", GITHUB_DB_REPO: "a/b", ADMIN_EMAILS: "boss@example.com", TEST_ACCOUNT_EMAIL: "boss@example.com",
 };
 const people: Record<string, { id: string; email: string; confirmed?: boolean }> = {
   alice: { id: "u-alice", email: "alice@example.com" }, bob: { id: "u-bob", email: "bob@example.com" }, boss: { id: "u-boss", email: "boss@example.com" },
@@ -256,6 +256,15 @@ describe("payments", () => {
     expect(o.data.key_id).toBe("rzp_test_x");
     expect(JSON.stringify(o.data)).not.toContain("secret123");
     expect((await call("POST", "/api/create-order", { as: "alice", body: { plan_id: "free" } })).status).toBe(400);
+  });
+
+  it("grants credits without payment only to the configured test account", async () => {
+    const g = await call("POST", "/api/create-order", { as: "boss", body: { plan_id: "professional" } });
+    expect(g.data).toMatchObject({ test_mode: true, status: "paid", credits: 20 });
+    expect((await call("GET", "/api/me", { as: "boss" })).data).toMatchObject({ credits: 20, test_account: true });
+    const other = await call("GET", "/api/me", { as: "bob" });
+    expect(other.data.test_account).toBe(false);
+    expect(other.data.credits).toBe(0);
   });
   it("rejects bad signatures and missing fields without granting", async () => {
     const o = await order("alice");

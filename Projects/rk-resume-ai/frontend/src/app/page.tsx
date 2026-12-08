@@ -26,6 +26,13 @@ const pipeline = [
 ];
 
 const faqs = [
+  ["What is an ATS resume checker?", "An ATS (applicant tracking system) is software employers use to collect and filter resumes. An ATS resume checker reads your resume the way that software does and shows what it can and cannot parse, so you can fix problems before you apply."],
+  ["How can I check my resume ATS score?", "Create a free account, upload your PDF or DOCX in Resume Lab, and the ATS check starts automatically. You get a score out of 100 with a breakdown and a list of fixes. Paste a job description to get a job-specific score."],
+  ["Is RK Resume AI free?", "Yes, to start. Every account gets an instant rule-based ATS score at no cost, plus two AI-reviewed ATS checks. Premium rewrites and extra features use credits, which you buy once with no subscription."],
+  ["How can I improve my resume for ATS?", "Use standard section headings, a clean single-column layout, and the keywords from the job description where they are true for you. Start bullets with action verbs and add measurable results. The Resume Improver applies these fixes for you."],
+  ["What makes a resume ATS-friendly?", "Readable text rather than images, simple formatting, clear contact details, standard headings such as Experience and Education, and relevant skills spelled out the way the job post writes them."],
+  ["Can AI help improve my resume?", "Yes. The AI suggests clearer summaries and stronger bullets based on what is already in your resume, and you approve every change. It is blocked from inventing numbers or skills."],
+  ["Why are resume keywords important?", "ATS and recruiters search and rank resumes by the skills and terms in a job post. Missing the right keywords can push a strong candidate down the list, so matching them honestly matters."],
   ["Is the ATS score official?", "No. It is a transparent rubric-based estimate, not an official score from any employer's ATS."],
   ["Will AI invent experience for me?", "No. Numbers and skills that are not in your original resume are blocked. The AI asks you a question instead."],
   ["Which countries can pay?", "Everyone. Choose your country at the top right and prices switch to your currency (INR, USD, EUR, GBP, AED, SGD, AUD, CAD). Cards, UPI and wallets are supported."],
@@ -33,6 +40,16 @@ const faqs = [
   ["Can you create my Naukri account?", "Not directly — we never log in to your accounts. We build a complete, Naukri-formatted profile and give you copy-ready sections to paste in about three minutes."],
   ["Is my resume private?", "Your data is only visible to you. You can export or delete it at any time from Settings."],
 ];
+
+const SITE = "https://rk-resume-ai.pages.dev/";
+const ldJson = {
+  "@context": "https://schema.org",
+  "@graph": [
+    { "@type": "WebSite", "@id": SITE + "#website", url: SITE, name: "RK Resume AI" },
+    { "@type": "WebApplication", "@id": SITE + "#app", name: "RK Resume AI", url: SITE, applicationCategory: "BusinessApplication", operatingSystem: "Any", description: "AI-powered resume analysis and ATS resume checking tool." },
+    { "@type": "FAQPage", mainEntity: faqs.slice(0, 7).map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) },
+  ],
+};
 
 const planInfo = [
   ["free", "Free", "2 AI-reviewed ATS checks", ["Instant rule-based ATS score, always", "5 free job applies", "8 free AI writing assists"]],
@@ -52,6 +69,7 @@ export default function Home() {
   const cur = currencyOf(country);
   return (
     <main>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ldJson) }} />
       <Stage />
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#05070f]/60 backdrop-blur-xl">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 py-3">
@@ -71,7 +89,8 @@ export default function Home() {
         <div className="mx-auto grid max-w-6xl items-center gap-14 lg:grid-cols-[1.1fr_.9fr]">
           <div>
             <span className="chip"><span className="pulse-dot" /><span className="font-mono text-[11px] tracking-wider text-[#c6ff3d]">AI CAREER SUITE · BUILT FOR JOB SEEKERS WORLDWIDE</span></span>
-            <h1 className="mt-6 text-5xl font-extrabold leading-[1.03] tracking-tight md:text-7xl">Your resume,<br />reviewed by an <br /><Typer words={["AI engine.", "ATS engine.", "career coach.", "job radar."]} /></h1>
+            <h1 className="mt-6 text-3xl font-bold tracking-tight text-white/90 md:text-4xl">Free AI Resume Checker &amp; ATS Score Analyzer</h1>
+            <div className="mt-3 text-5xl font-extrabold leading-[1.03] tracking-tight md:text-7xl" aria-hidden="true">Your resume,<br />reviewed by an <br /><Typer words={["AI engine.", "ATS engine.", "career coach.", "job radar."]} /></div>
             <p className="muted mt-6 max-w-xl text-lg">Upload once. We read it completely, score it like an ATS, find live jobs that fit, build a Naukri-ready profile and help you rewrite every line — without ever inventing facts.</p>
             <div className="mt-9 flex flex-wrap gap-4"><Link className="btn btn-primary !px-6 !py-3 text-base" href="/signup/">Analyze my resume free <ArrowUpRight size={18} /></Link><a className="btn !px-6 !py-3 text-base" href="#how">See how it works</a></div>
             <div className="mt-10 grid max-w-md grid-cols-3 gap-4 font-mono">
@@ -140,6 +159,15 @@ export default function Home() {
               <Link href="/signup/" className={`btn mt-6 w-full ${id === "professional" ? "btn-primary" : ""}`}>Get started</Link>
             </Tilt></Reveal>
           ))}
+        </div>
+      </section>
+
+      {/* ABOUT */}
+      <section id="about" className="mx-auto max-w-4xl px-5 py-16">
+        <Reveal><h2 className="text-3xl font-bold md:text-4xl">What is <span className="neon">RK Resume AI?</span></h2>
+          <p className="muted mt-4 leading-relaxed">RK Resume AI is an online resume checker and ATS resume analyzer. Upload your resume and it is read completely, scored on a transparent 100-point rubric covering parsing, structure, completeness, keywords and clarity, and reviewed by AI for wording and gaps. You then get clear fixes you can apply in one click.</p></Reveal>
+        <div className="mt-8 grid gap-4 md:grid-cols-3">
+          {[["How the resume checker works", "Your file is read page by page, split into sections, scored by the rubric, and reviewed by AI. Add a job description to see a keyword-match score for that role."], ["Why use it", "Instant results, a free rule-based score, specific fixes instead of generic tips, and AI that never invents facts about you."], ["Improve your ATS score", "Use standard headings, a simple layout, quantified achievements and the keywords the job asks for. The Resume Improver walks you through each change."]].map(([t, d]) => <Reveal key={t}><div className="glass h-full p-5"><h3 className="font-bold">{t}</h3><p className="muted mt-2 text-sm leading-relaxed">{d}</p></div></Reveal>)}
         </div>
       </section>
 

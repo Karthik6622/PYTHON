@@ -25,7 +25,7 @@ try {
   npm run build
 
   $secrets = @{}
-  foreach ($k in $required + "AI_MODEL", "AI_MODEL_FAST", "AI_MODEL_PREMIUM", "AI_VISION_MODEL", "RAZORPAY_WEBHOOK_SECRET", "GITHUB_DB_PATH", "GITHUB_DB_DIR", "ADZUNA_APP_ID", "ADZUNA_APP_KEY") { if ($cfg.ContainsKey($k)) { $secrets[$k] = $cfg[$k] } }
+  foreach ($k in $required + "AI_MODEL", "AI_MODEL_FAST", "AI_MODEL_PREMIUM", "AI_VISION_MODEL", "RAZORPAY_WEBHOOK_SECRET", "TEST_ACCOUNT_EMAIL", "GITHUB_DB_PATH", "GITHUB_DB_DIR", "ADZUNA_APP_ID", "ADZUNA_APP_KEY") { if ($cfg.ContainsKey($k)) { $secrets[$k] = $cfg[$k] } }
   $tmp = Join-Path $env:TEMP "rk-secrets.json"
   $secrets | ConvertTo-Json | Set-Content $tmp -Encoding UTF8
   try { npx wrangler@4 pages secret bulk $tmp --project-name $Project } finally { Remove-Item $tmp -Force }

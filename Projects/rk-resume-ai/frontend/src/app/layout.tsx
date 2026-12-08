@@ -1,9 +1,17 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
+const TITLE = "Free ATS Resume Checker & AI Resume Analyzer | RK Resume AI";
+const DESC = "Check your resume ATS score for free with RK Resume AI. Analyze your resume, identify missing keywords, and get AI-powered suggestions to improve your resume.";
+
 export const metadata: Metadata = {
-  title: "RK Resume AI — ATS resume checker, optimizer & Naukri profile generator",
-  description: "Build smarter resumes with AI. ATS analysis, job matching, truthful resume optimization and Naukri profile generation.",
+  metadataBase: new URL("https://rk-resume-ai.pages.dev"),
+  title: TITLE,
+  description: DESC,
+  robots: { index: true, follow: true },
+  alternates: { canonical: "/" },
+  openGraph: { type: "website", title: TITLE, description: "Analyze your resume with RK Resume AI and discover ways to improve your ATS compatibility.", url: "https://rk-resume-ai.pages.dev/", siteName: "RK Resume AI" },
+  twitter: { card: "summary", title: "Free ATS Resume Checker | RK Resume AI", description: "Check your resume and get AI-powered improvement suggestions." },
 };
 export const viewport: Viewport = { themeColor: "#05070f" };
 

@@ -18,6 +18,7 @@ export interface Env {
   ADZUNA_APP_KEY?: string;
   GITHUB_DB_BRANCH?: string;
   ADMIN_EMAILS?: string;
+  TEST_ACCOUNT_EMAIL?: string;
   ALLOWED_ORIGIN?: string;
   DEV_MEMORY_DB?: string; // "1" = throw-away in-memory database for LOCAL development only
   DEV_TIER?: string; // with DEV_MEMORY_DB: start new local users on this plan tier (0-3)

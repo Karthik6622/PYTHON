@@ -1,7 +1,7 @@
 import { ApiError, DB, Env, User, nowIso, uid } from "./types";
 import { CachedStore, GitHubStore, MemoryStore, Store, mutate, view } from "./store";
 import { findJob, searchJobs } from "./jobsearch";
-import { authenticate, isAdminEmail } from "./auth";
+import { authenticate, isAdminEmail, isTestAccount } from "./auth";
 import * as credits from "./credits";
 import * as pay from "./razorpay";
 import { AiServices, Structured, applyChanges, cleanStructured } from "./services";
@@ -63,7 +63,7 @@ const requireAdmin = async (c: Ctx) => {
 
 const mePayload = (env: Env, u: User) => ({
   id: u.id, email: u.email, name: u.name, tier: u.tier, plan: credits.PLAN_FOR_TIER[u.tier], credits: credits.effectiveBalance(u), credits_expire_at: u.expires_at,
-  free_ats_remaining: u.free_ats, free_applies: u.free_applies ?? 5, free_ai: u.free_ai ?? 8, free_dl: u.free_dl ?? 1, country: u.country || "", is_admin: isAdminEmail(env, u.email),
+  free_ats_remaining: u.free_ats, free_applies: u.free_applies ?? 5, free_ai: u.free_ai ?? 8, free_dl: u.free_dl ?? 1, country: u.country || "", is_admin: isAdminEmail(env, u.email), test_account: isTestAccount(env, u.email),
   features: Object.fromEntries(Object.entries(credits.FEATURES).map(([f, t]) => [f, u.tier >= t])),
 });
 
@@ -622,7 +622,7 @@ route("POST", "/documents", async (c) => {
 // ------------------------------------------------------------------ billing
 route("GET", "/plans", async (c) => ({ plans: credits.PLANS.map((p) => ({ ...p, prices: credits.PRICES[p.id] || { INR: 0, USD: 0, EUR: 0, GBP: 0, AED: 0, SGD: 0, AUD: 0, CAD: 0 } })), currencies: credits.CURRENCIES, countries: credits.COUNTRIES, policy: credits.POLICY, payments_enabled: pay.configured(c.env) }), true);
 
-const orderRoute: Handler = async (c) => { const u = await currentUser(c); limit(`pay:${u.id}`, 10); const b = await body(c); return pay.createOrder(c.env, c.store, u.id, String(b.plan_id || ""), String(b.currency || "INR")); };
+const orderRoute: Handler = async (c) => { const u = await currentUser(c); limit(`pay:${u.id}`, 10); const b = await body(c); if (isTestAccount(c.env, u.email)) return pay.grantTestCredits(c.store, u.id, String(b.plan_id || "")); return pay.createOrder(c.env, c.store, u.id, String(b.plan_id || ""), String(b.currency || "INR")); };
 const verifyRoute: Handler = async (c) => { const u = await currentUser(c); limit(`pay:${u.id}`, 20); const b = await body(c); return pay.verifyPayment(c.env, c.store, u.id, String(b.razorpay_order_id || ""), String(b.razorpay_payment_id || ""), String(b.razorpay_signature || "")); };
 route("POST", "/payments/order", orderRoute);
 route("POST", "/payments/confirm", verifyRoute);

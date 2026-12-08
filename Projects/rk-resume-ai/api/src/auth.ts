@@ -28,4 +28,6 @@ export async function authenticate(req: Request, env: Env): Promise<AuthUser> {
   return user;
 }
 
+/** The single QA account that may take credits without paying. Exact match on the verified login email; unset = nobody. */
+export const isTestAccount = (env: Env, email: string) => !!env.TEST_ACCOUNT_EMAIL && !!email && email.trim().toLowerCase() === env.TEST_ACCOUNT_EMAIL.trim().toLowerCase();
 export const isAdminEmail = (env: Env, email: string) => (env.ADMIN_EMAILS || "").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean).includes(email.toLowerCase());
