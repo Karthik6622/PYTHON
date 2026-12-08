@@ -36,7 +36,7 @@ export default function Dashboard() {
   }, [refresh]);
 
   useEffect(() => { document.documentElement.classList.toggle("dark", light); }, [light]);
-  useEffect(() => { const h = location.hash.replace("#", ""); if (h) setSection(h); }, []);
+  useEffect(() => { const h = location.hash.replace("#", ""); if (sections.some(([id]) => id === h) || h === "admin") setSection(h); }, []);
 
   const notify = (t: string) => { setToast(t); setTimeout(() => setToast(null), 4000); };
   const guard = (e: unknown) => {

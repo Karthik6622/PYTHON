@@ -23,6 +23,7 @@ body { background: var(--bg); color: var(--ink); font-family: "Bricolage Grotesq
 .soft { background: var(--soft); }
 .rule { border-color: var(--line); }
 
+@layer components {
 /* ---------- surfaces ---------- */
 .glass { background: var(--card); border: 2px solid var(--line); border-radius: 1.1rem; box-shadow: 5px 5px 0 var(--shadow); color: var(--ink); }
 .glow-card { transition: transform .18s cubic-bezier(.2,.7,.2,1), box-shadow .18s; }
@@ -47,6 +48,7 @@ html.dark .grad { color: #7f9bff; }
 .skeleton { background: linear-gradient(90deg, var(--soft), rgba(255,217,61,.5), var(--soft)); background-size: 200% 100%; animation: sh 1.3s infinite; border-radius: .75rem; border: 2px solid var(--line); }
 @keyframes sh { to { background-position: -200% 0; } }
 
+}
 /* ---------- backdrop ---------- */
 .stage { position: fixed; inset: 0; z-index: -1; overflow: hidden; background-color: var(--bg); background-image: radial-gradient(var(--soft) 1.4px, transparent 1.4px); background-size: 26px 26px; }
 .shape { position: absolute; border: 2px solid var(--line); opacity: .9; will-change: transform; }

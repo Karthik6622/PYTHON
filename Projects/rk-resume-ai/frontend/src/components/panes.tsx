@@ -15,9 +15,10 @@ function useLoad<T>(path: string, deps: unknown[] = []) {
   const { guard } = useApp();
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
-  const reload = useCallback(async () => { setLoading(true); try { setData(await api<T>(path)); } catch (e) { guard(e); } finally { setLoading(false); } }, [path]); // eslint-disable-line
+  const [error, setError] = useState("");
+  const reload = useCallback(async () => { setLoading(true); setError(""); try { setData(await api<T>(path)); } catch (e) { setError(e instanceof Error ? e.message : "Could not load this."); guard(e); } finally { setLoading(false); } }, [path]); // eslint-disable-line
   useEffect(() => { reload(); }, [reload, ...deps]); // eslint-disable-line
-  return { data, loading, reload };
+  return { data, loading, error, reload };
 }
 
 function ResumePicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
@@ -53,17 +54,48 @@ async function openDoc(path: string, guard: (e: unknown) => void) {
 /* ---------- panes ---------- */
 export function Overview({ go }: { go: (s: string) => void }) {
   const { me } = useApp();
-  const { data, loading } = useLoad<any>("/dashboard");
-  if (loading) return <Skeleton />;
+  const { data, loading, error, reload } = useLoad<any>("/dashboard");
+  if (loading) return <div className="space-y-4"><div className="skeleton h-40" /><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{[0, 1, 2, 3].map((i) => <div key={i} className="skeleton h-24" />)}</div></div>;
+  if (error && !data) return <Card className="bg-[#ff8fd0] !text-[#121212]"><h2 className="text-xl font-extrabold">We couldn&apos;t load your workspace</h2><p className="mt-1 text-sm font-medium">{error}</p><button className="btn mt-4" style={{ background: "#fff", color: "#121212", borderColor: "#121212", boxShadow: "3px 3px 0 #121212" }} onClick={reload}>Try again</button></Card>;
   const c = data?.counts || {};
-  return (<>
-    <Title sub="Your career toolkit at a glance.">Welcome{me?.name ? `, ${me.name}` : ""}</Title>
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      {[["Resumes", c.resumes], ["ATS analyses", c.analyses], ["Job matches", c.matches], ["Credits", me?.credits ?? 0]].map(([k, v]) => <Card key={k as string}><div className="muted text-sm">{k}</div><div className="mt-1 text-3xl font-extrabold">{v ?? 0}</div></Card>)}
+  const first = (me?.name || "").split(" ")[0];
+  const steps: [string, string, boolean, string][] = [
+    ["Upload your resume", "PDF or DOCX — scanned images work too.", (c.resumes ?? 0) > 0, "resumes"],
+    ["Run your first ATS check", "Get a 100-point score with fixes. 2 are free.", (c.analyses ?? 0) > 0, "ats"],
+    ["Match a job you want", "Paste a job post to see skill gaps.", (c.matches ?? 0) > 0, "matcher"],
+    ["Generate your Naukri profile", "Headline, summary and skills in limits.", (c.naukri ?? 0) > 0, "naukri"],
+  ];
+  const done = steps.filter((s) => s[2]).length;
+  const next = steps.find((s) => !s[2]);
+  const tiles: [string, any, string][] = [["Resumes", c.resumes, "bg-[#7f9bff]"], ["ATS analyses", c.analyses, "bg-[#ffd93d]"], ["Job matches", c.matches, "bg-[#00c48c]"], ["Credits", me?.credits ?? 0, "bg-[#ff8fd0]"]];
+  return (<div style={{ color: "var(--ink)" }}>
+    <div className="glass relative overflow-hidden bg-[#ffd93d] p-6 md:p-8" style={{ color: "#121212" }}>
+      <div className="font-mono text-xs font-bold">● WORKSPACE · {(me?.plan || "free").toUpperCase()} PLAN</div>
+      <h1 className="mt-2 text-3xl font-extrabold md:text-5xl">Hey{first ? `, ${first}` : ""} 👋<br />Let&apos;s make your resume <span className="rounded bg-white px-2">shortlist-ready.</span></h1>
+      <p className="mt-3 max-w-xl text-sm font-semibold opacity-80">{done === 0 ? "Start by uploading your resume — your first ATS check is free." : done < steps.length ? `You're ${done}/${steps.length} through the setup. Keep going!` : "All set — explore the optimizer and templates next."}</p>
+      <div className="mt-5 flex flex-wrap gap-3">{next ? <button className="btn btn-primary" onClick={() => go(next[3])}>{next[0]} →</button> : <button className="btn btn-primary" onClick={() => go("optimizer")}>Optimize my resume →</button>}<button className="btn" style={{ background: "#fff", color: "#121212", borderColor: "#121212", boxShadow: "3px 3px 0 #121212" }} onClick={() => go("billing")}>{(me?.credits ?? 0) > 0 ? `${me.credits} credits left` : "Get credits"}</button></div>
+      <div className="pointer-events-none absolute -right-6 -top-6 hidden h-32 w-32 rotate-12 rounded-3xl border-2 border-black bg-[#ff6b2c] md:block" />
     </div>
-    <Card className="mt-6"><h2 className="font-semibold">Quick actions</h2><div className="mt-3 flex flex-wrap gap-2">{[["resumes", "Upload resume"], ["ats", "Check ATS score"], ["optimizer", "Optimize"], ["matcher", "Match a job"], ["naukri", "Naukri profile"]].map(([id, l]) => <button key={id} className="btn btn-ghost" onClick={() => go(id)}>{l}</button>)}</div></Card>
-    <Card className="mt-6"><h2 className="font-semibold">Recent activity</h2>{data?.recent?.length ? <ul className="muted mt-2 space-y-1 text-sm">{data.recent.map((r: any, i: number) => <li key={i}>{r.label || r.kind || JSON.stringify(r)}</li>)}</ul> : <p className="muted mt-2 text-sm">Nothing yet — upload your first resume.</p>}</Card>
-  </>);
+
+    <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {tiles.map(([k, v, bg]) => <div key={k} className={`glass glow-card p-5 ${bg}`} style={{ color: "#121212" }}><div className="text-sm font-bold">{k}</div><div className="mt-1 text-4xl font-extrabold">{v ?? 0}</div></div>)}
+    </div>
+
+    <div className="mt-6 grid gap-6 lg:grid-cols-[1.4fr_1fr]">
+      <Card>
+        <div className="flex items-center justify-between"><h2 className="text-xl font-extrabold">Getting started</h2><span className="font-mono text-xs font-bold">{done}/{steps.length}</span></div>
+        <div className="mt-3 h-3 overflow-hidden rounded-full border-2 border-[var(--line)] bg-black/5"><div className="h-full bg-[#00c48c] transition-all" style={{ width: `${(done / steps.length) * 100}%` }} /></div>
+        <ul className="mt-4 space-y-2">{steps.map(([t, d, ok, id]) => (
+          <li key={t}><button onClick={() => go(id)} className={cn("flex w-full items-center gap-3 rounded-xl border-2 border-[var(--line)] p-3 text-left transition hover:-translate-y-0.5", ok ? "bg-[#00c48c]/25" : "bg-black/5")}>
+            <span className={cn("grid h-7 w-7 shrink-0 place-items-center rounded-full border-2 border-[var(--line)] text-sm font-bold", ok ? "bg-[#00c48c] text-[#121212]" : "bg-white text-[#121212]")}>{ok ? "✓" : ""}</span>
+            <span><b className="block">{t}</b><span className="muted text-xs">{d}</span></span></button></li>))}</ul>
+      </Card>
+      <div className="space-y-6">
+        <Card><h2 className="text-xl font-extrabold">Quick actions</h2><div className="mt-3 flex flex-wrap gap-2">{[["builder", "Build a resume"], ["optimizer", "Optimize"], ["templates", "Templates"], ["settings", "Settings"]].map(([id, l]) => <button key={id} className="btn btn-ghost" onClick={() => go(id)}>{l}</button>)}</div></Card>
+        <Card><h2 className="text-xl font-extrabold">Recent activity</h2>{data?.recent?.length ? <ul className="mt-2 space-y-1.5 text-sm">{data.recent.map((r: any, i: number) => <li key={i} className="flex gap-2"><span className="text-[#ff6b2c]">●</span><span className="muted">{r.label || r.kind}</span></li>)}</ul> : <p className="muted mt-2 text-sm">Nothing yet — your activity will appear here.</p>}</Card>
+      </div>
+    </div>
+  </div>);
 }
 
 export function Resumes() {
