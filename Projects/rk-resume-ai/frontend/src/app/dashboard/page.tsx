@@ -35,7 +35,7 @@ export default function Dashboard() {
     });
   }, [refresh]);
 
-  useEffect(() => { document.documentElement.classList.toggle("light", light); }, [light]);
+  useEffect(() => { document.documentElement.classList.toggle("dark", light); }, [light]);
   useEffect(() => { const h = location.hash.replace("#", ""); if (h) setSection(h); }, []);
 
   const notify = (t: string) => { setToast(t); setTimeout(() => setToast(null), 4000); };
@@ -46,7 +46,7 @@ export default function Dashboard() {
 
   if (!isConfigured) return (
     <main className="grid min-h-screen place-items-center px-5"><div className="glass max-w-md p-7 text-center">
-      <ShieldAlert className="mx-auto text-amber-400" /><h1 className="mt-3 text-xl font-bold">Backend not configured</h1>
+      <ShieldAlert className="mx-auto text-amber-700" /><h1 className="mt-3 text-xl font-bold">Backend not configured</h1>
       <p className="muted mt-2 text-sm">This deployment has no Supabase settings yet. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY and rebuild.</p>
       <Link className="btn btn-primary mt-5" href="/">Back to home</Link></div></main>
   );
@@ -65,11 +65,11 @@ export default function Dashboard() {
         <aside className="glass m-0 flex shrink-0 gap-1 overflow-x-auto rounded-none p-2 md:w-60 md:flex-col md:overflow-visible md:p-4">
           <Link href="/" className="hidden px-2 pb-4 font-bold md:block">RK Resume <span className="grad">AI</span></Link>
           {items.map(([id, label, Icon]) => (
-            <button key={id} onClick={() => setSection(id)} className={cn("flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-sm", section === id ? "bg-[#ff2e93]/20 text-white" : "muted hover:bg-white/5")}><Icon size={16} />{label}</button>
+            <button key={id} onClick={() => setSection(id)} className={cn("flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-sm", section === id ? "bg-[#ffd93d] font-bold text-[#121212]" : "muted hover:bg-black/5")}><Icon size={16} />{label}</button>
           ))}
           <div className="mt-auto hidden flex-col gap-2 md:flex">
-            <div className="glass p-3 text-xs"><div className="muted">Plan</div><b className="capitalize">{me?.plan ?? "free"}</b><div className="muted mt-1">Credits: <b className="text-white">{me?.credits ?? 0}</b></div></div>
-            <button className="btn btn-ghost" onClick={() => setLight(!light)}>{light ? <Moon size={14} /> : <Sun size={14} />}{light ? "Dark" : "Light"}</button>
+            <div className="glass p-3 text-xs"><div className="muted">Plan</div><b className="capitalize">{me?.plan ?? "free"}</b><div className="muted mt-1">Credits: <b className="text-ink">{me?.credits ?? 0}</b></div></div>
+            <button className="btn btn-ghost" onClick={() => setLight(!light)}>{light ? <Sun size={14} /> : <Moon size={14} />}{light ? "Light mode" : "Dark mode"}</button>
             <button className="btn btn-ghost" onClick={async () => { await supabase()?.auth.signOut(); window.location.href = "/"; }}><LogOut size={14} />Log out</button>
           </div>
         </aside>
@@ -77,7 +77,7 @@ export default function Dashboard() {
           <AnimatePresence mode="wait"><motion.div key={section} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>{pane}</motion.div></AnimatePresence>
         </section>
       </div>
-      {upgrade && <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-5" role="dialog" aria-modal="true"><div className="glass max-w-sm p-6"><CreditCard className="text-[#ff2e93]" /><h2 className="mt-2 text-lg font-bold">Upgrade needed</h2><p className="muted mt-1 text-sm">{upgrade}</p><div className="mt-5 flex gap-2"><button className="btn btn-primary" onClick={() => { setUpgrade(null); setSection("billing"); }}>View plans</button><button className="btn btn-ghost" onClick={() => setUpgrade(null)}>Close</button></div></div></div>}
+      {upgrade && <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-5" role="dialog" aria-modal="true"><div className="glass max-w-sm p-6"><CreditCard className="text-[#2b50ff]" /><h2 className="mt-2 text-lg font-bold">Upgrade needed</h2><p className="muted mt-1 text-sm">{upgrade}</p><div className="mt-5 flex gap-2"><button className="btn btn-primary" onClick={() => { setUpgrade(null); setSection("billing"); }}>View plans</button><button className="btn btn-ghost" onClick={() => setUpgrade(null)}>Close</button></div></div></div>}
       {toast && <div role="status" className="glass fixed bottom-5 right-5 z-50 px-4 py-3 text-sm">{toast}</div>}
     </Ctx.Provider>
   );

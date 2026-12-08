@@ -1,20 +1,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 
-/** Animated backdrop: drifting colour blobs, a moving perspective grid, noise and a cursor-following spotlight. */
+/** Paper backdrop: dot grid, grain and a few drifting sticker shapes. */
 export function Stage() {
-  useEffect(() => {
-    const move = (e: PointerEvent) => {
-      document.documentElement.style.setProperty("--mx", e.clientX + "px");
-      document.documentElement.style.setProperty("--my", e.clientY + "px");
-    };
-    window.addEventListener("pointermove", move, { passive: true });
-    return () => window.removeEventListener("pointermove", move);
-  }, []);
   return (
     <div className="stage" aria-hidden="true">
-      <div className="blob a" /><div className="blob b" /><div className="blob c" />
-      <div className="gridfloor" /><div className="spot" /><div className="noise" />
+      <div className="shape s1" /><div className="shape s2" /><div className="shape s3" /><div className="shape s4" />
+      <div className="noise" />
     </div>
   );
 }
@@ -32,24 +24,9 @@ export function Reveal({ children, delay = 0, className = "" }: { children: Reac
   return <div ref={ref} className={`reveal ${className}`} style={{ transitionDelay: `${delay}ms` }}>{children}</div>;
 }
 
-/** 3D tilt that follows the pointer, with a glare highlight. Disabled for touch/reduced motion automatically. */
+/** Card that lifts on hover (hard-shadow style). Colour is passed as a Tailwind background class. */
 export function Tilt({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const move = (e: React.PointerEvent) => {
-    const el = ref.current;
-    if (!el || e.pointerType === "touch") return;
-    const r = el.getBoundingClientRect();
-    const x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
-    el.style.transform = `perspective(800px) rotateY(${x * 10}deg) rotateX(${-y * 10}deg) translateZ(0)`;
-    el.style.setProperty("--gx", `${(x + 0.5) * 100}%`); el.style.setProperty("--gy", `${(y + 0.5) * 100}%`);
-  };
-  const leave = () => { if (ref.current) ref.current.style.transform = ""; };
-  return (
-    <div ref={ref} onPointerMove={move} onPointerLeave={leave} className={`glass glow-card transition-transform duration-200 ${className}`}
-      style={{ transformStyle: "preserve-3d", backgroundImage: "radial-gradient(260px circle at var(--gx,50%) var(--gy,0%), rgba(255,154,31,.12), transparent 60%)" }}>
-      {children}
-    </div>
-  );
+  return <div className={`glass glow-card ${className}`}>{children}</div>;
 }
 
 /** Counts up to a number when visible. */
@@ -86,5 +63,5 @@ export function Typer({ words }: { words: string[] }) {
     }, del ? 35 : 70);
     return () => clearTimeout(t);
   }, [txt, del, i, words]);
-  return <span className="grad cursor">{txt || "\u00a0"}</span>;
+  return <span className="mark cursor">{txt || "\u00a0"}</span>;
 }
