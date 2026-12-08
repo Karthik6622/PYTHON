@@ -7,6 +7,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { isConfigured, supabase } from "@/lib/api";
 import { cn, passwordStrength } from "@/lib/utils";
+import { Stage } from "./fx";
 
 type Mode = "login" | "signup" | "forgot";
 
@@ -59,6 +60,7 @@ export default function AuthForm({ mode }: { mode: Mode }) {
 
   return (
     <main className="grid min-h-screen place-items-center px-5">
+      <Stage />
       <div className="glass w-full max-w-md p-7">
         <Link href="/" className="text-sm muted">← RK Resume <span className="grad font-bold">AI</span></Link>
         <h1 className="mt-3 text-2xl font-bold">{title}</h1>
@@ -67,16 +69,16 @@ export default function AuthForm({ mode }: { mode: Mode }) {
           {mode === "signup" && <div><label className="text-sm">Full name</label><input className="input mt-1" autoComplete="name" {...register("name")} />{err("name")}</div>}
           <div><label className="text-sm">Email</label><input className="input mt-1" type="email" autoComplete="email" {...register("email")} />{err("email")}</div>
           {mode !== "forgot" && <div><label className="text-sm">Password</label><input className="input mt-1" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} {...register("password")} />{err("password")}
-            {mode === "signup" && pw && <div className="mt-2"><div className="flex gap-1">{[0, 1, 2, 3].map((i) => <span key={i} className={cn("h-1.5 flex-1 rounded", i < strength.score ? "bg-emerald-400" : "bg-white/10")} />)}</div><p className="muted mt-1 text-xs">{strength.label}</p></div>}</div>}
+            {mode === "signup" && pw && <div className="mt-2"><div className="flex gap-1">{[0, 1, 2, 3].map((i) => <span key={i} className={cn("h-1.5 flex-1 rounded", i < strength.score ? "bg-[#b6ff3b]" : "bg-white/10")} />)}</div><p className="muted mt-1 text-xs">{strength.label}</p></div>}</div>}
           {mode === "signup" && <div><label className="text-sm">Confirm password</label><input className="input mt-1" type="password" autoComplete="new-password" {...register("confirm")} />{err("confirm")}</div>}
           {msg && <p role="status" className={cn("rounded-lg p-3 text-sm", msg.ok ? "bg-emerald-500/10 text-emerald-300" : "bg-red-500/10 text-red-300")}>{msg.text}</p>}
           <button className="btn btn-primary w-full" disabled={busy || !isConfigured}>{busy ? "Please wait…" : title}</button>
         </form>
         {mode !== "forgot" && <button className="btn btn-ghost mt-3 w-full" onClick={google} disabled={!isConfigured}>Continue with Google</button>}
         <p className="muted mt-5 text-sm">
-          {mode === "login" && <>New here? <Link className="text-cyan-400" href="/signup/">Sign up</Link> · <Link className="text-cyan-400" href="/forgot-password/">Forgot password?</Link></>}
-          {mode === "signup" && <>Already registered? <Link className="text-cyan-400" href="/login/">Log in</Link></>}
-          {mode === "forgot" && <Link className="text-cyan-400" href="/login/">Back to login</Link>}
+          {mode === "login" && <>New here? <Link className="text-[#ff9a1f]" href="/signup/">Sign up</Link> · <Link className="text-[#ff9a1f]" href="/forgot-password/">Forgot password?</Link></>}
+          {mode === "signup" && <>Already registered? <Link className="text-[#ff9a1f]" href="/login/">Log in</Link></>}
+          {mode === "forgot" && <Link className="text-[#ff9a1f]" href="/login/">Back to login</Link>}
         </p>
       </div>
     </main>

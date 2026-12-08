@@ -85,7 +85,7 @@ export function Resumes() {
 }
 
 function ScoreRing({ score }: { score: number }) {
-  return <div className="grid h-28 w-28 place-items-center rounded-full" style={{ background: `conic-gradient(#6366f1 0 ${score}%, rgba(148,163,184,.2) 0)` }}><div className="grid h-20 w-20 place-items-center rounded-full bg-[#111827] text-2xl font-bold text-white">{score}</div></div>;
+  return <div className="grid h-28 w-28 place-items-center rounded-full" style={{ background: `conic-gradient(#ff2e93 0 ${score}%, rgba(148,163,184,.2) 0)` }}><div className="grid h-20 w-20 place-items-center rounded-full bg-[#0e0e1a] text-2xl font-bold text-white">{score}</div></div>;
 }
 
 export function Analyzer() {
@@ -196,7 +196,7 @@ export function Builder() {
         <div className="grid grid-cols-2 gap-2"><input className="input" placeholder="Email" value={c.contact.email} onChange={(e) => set("contact", { ...c.contact, email: e.target.value })} /><input className="input" placeholder="Phone" value={c.contact.phone} onChange={(e) => set("contact", { ...c.contact, phone: e.target.value })} /></div>
         <textarea className="input min-h-24" placeholder="Professional summary" value={c.summary} onChange={(e) => set("summary", e.target.value)} />
         <div className="flex items-center gap-2"><button className="btn btn-ghost" disabled={!c.summary} onClick={improve}><span>✨ AI suggestion</span></button></div>
-        {suggest && <div className="rounded-lg bg-indigo-500/10 p-3 text-sm"><p>{suggest}</p><button className="btn btn-ghost mt-2" onClick={() => { set("summary", suggest); setSuggest(""); }}>Use this</button></div>}
+        {suggest && <div className="rounded-lg bg-[#ff2e93]/10 p-3 text-sm"><p>{suggest}</p><button className="btn btn-ghost mt-2" onClick={() => { set("summary", suggest); setSuggest(""); }}>Use this</button></div>}
         <textarea className="input min-h-20" placeholder="Skills (comma separated)" value={(c.skills[0]?.items || []).join(", ")} onChange={(e) => set("skills", [{ group: "Skills", items: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) }])} />
         <div><div className="mb-1 text-sm font-semibold">Experience</div>{c.experience.map((x: any, i: number) => <div key={i} className="mb-2 space-y-2 rounded-lg border border-white/10 p-2"><div className="grid grid-cols-2 gap-2"><input className="input" placeholder="Title" value={x.title} onChange={(e) => { const a = [...c.experience]; a[i] = { ...x, title: e.target.value }; set("experience", a); }} /><input className="input" placeholder="Company" value={x.company} onChange={(e) => { const a = [...c.experience]; a[i] = { ...x, company: e.target.value }; set("experience", a); }} /></div><textarea className="input" placeholder="One bullet per line" value={(x.bullets || []).join("\n")} onChange={(e) => { const a = [...c.experience]; a[i] = { ...x, bullets: e.target.value.split("\n") }; set("experience", a); }} /></div>)}
           <button className="btn btn-ghost" onClick={() => set("experience", [...c.experience, { title: "", company: "", bullets: [] }])}>+ Add role</button></div>
@@ -209,7 +209,7 @@ export function Builder() {
 
 export function Templates() {
   const { data, loading } = useLoad<any[]>("/templates");
-  return (<><Title sub="All templates are single-column and ATS-safe.">Templates</Title>{loading ? <Skeleton /> : <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{data?.map((t) => <Card key={t.id}><div className="h-1.5 rounded" style={{ background: t.accent?.startsWith?.("#") ? t.accent : "#6366f1" }} /><h3 className="mt-3 font-semibold">{t.name} {t.premium && <span className="text-xs text-amber-400">Premium{t.locked ? " 🔒" : ""}</span>}</h3><p className="muted mt-1 text-sm">{t.description}</p></Card>)}</div>}</>);
+  return (<><Title sub="All templates are single-column and ATS-safe.">Templates</Title>{loading ? <Skeleton /> : <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{data?.map((t) => <Card key={t.id}><div className="h-1.5 rounded" style={{ background: t.accent?.startsWith?.("#") ? t.accent : "#ff2e93" }} /><h3 className="mt-3 font-semibold">{t.name} {t.premium && <span className="text-xs text-amber-400">Premium{t.locked ? " 🔒" : ""}</span>}</h3><p className="muted mt-1 text-sm">{t.description}</p></Card>)}</div>}</>);
 }
 
 declare global { interface Window { Razorpay?: any } }
@@ -225,7 +225,7 @@ export function Billing() {
       if (!(await loadRazorpay())) throw new Error("Could not load the payment window.");
       const o = await api("/payments/order", { method: "POST", json: { plan_id: planId } });
       const rz = new window.Razorpay({ key: o.key_id || config.razorpayKey, order_id: o.order_id, amount: o.amount, currency: o.currency, name: "RK Resume AI", description: o.plan?.name,
-        prefill: { email: me?.email }, theme: { color: "#6366f1" }, modal: { ondismiss: () => notify("Payment cancelled. You have not been charged.") },
+        prefill: { email: me?.email }, theme: { color: "#ff2e93" }, modal: { ondismiss: () => notify("Payment cancelled. You have not been charged.") },
         handler: async (r: any) => { try { const v = await api("/verify-payment", { method: "POST", json: { razorpay_order_id: r.razorpay_order_id, razorpay_payment_id: r.razorpay_payment_id, razorpay_signature: r.razorpay_signature } }); notify(v.status === "paid" ? "Payment verified. Credits added." : "Payment is processing. Credits will appear shortly."); await refresh(); bill.reload(); } catch (e) { guard(e); } } });
       rz.on("payment.failed", (r: any) => notify(r?.error?.description || "Payment failed. You have not been charged."));
       rz.open();
@@ -267,6 +267,6 @@ export function Admin() {
     <div className="grid gap-4 md:grid-cols-2">{[["Overview", ov], ["System health", hl], ["Recent failures", fl]].map(([t, q]: any) => <Card key={t}><h2 className="font-semibold">{t}</h2>{q.loading ? <Skeleton /> : <pre className="muted mt-2 overflow-auto text-xs">{JSON.stringify(q.data, null, 2)}</pre>}</Card>)}</div>
     <Card className="mt-6"><h2 className="font-semibold">Users</h2>{data.loading ? <Skeleton /> : <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="muted"><tr><th>Email</th><th>Plan</th><th>Credits</th><th>Resumes</th><th /></tr></thead><tbody>{data.data?.users?.map((u: any) => <tr key={u.id} className="border-t border-white/5"><td className="py-1.5">{u.email}</td><td className="capitalize">{u.plan}</td><td>{u.credits}</td><td>{u.resumes}</td><td className="text-right"><button className="btn btn-ghost py-1 text-red-300" onClick={() => delUser(u)}><Trash2 size={13} />Delete</button></td></tr>)}</tbody></table></div>}</Card>
     <Card className="mt-6"><h2 className="font-semibold">Database tables</h2>
-      <div className="mt-3 flex flex-wrap gap-2">{Object.entries(data.data?.tables || {}).filter(([k]) => k !== "users").map(([k, n]: any) => <button key={k} className={cn("btn btn-ghost", table === k && "border-indigo-400")} onClick={() => open(k)}>{k} ({n})</button>)}</div>
+      <div className="mt-3 flex flex-wrap gap-2">{Object.entries(data.data?.tables || {}).filter(([k]) => k !== "users").map(([k, n]: any) => <button key={k} className={cn("btn btn-ghost", table === k && "border-[#ff2e93]")} onClick={() => open(k)}>{k} ({n})</button>)}</div>
       {table && (rows ? (rows.length ? <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-xs"><tbody>{rows.map((r) => <tr key={r.id} className="border-t border-white/5 align-top"><td className="py-1.5 pr-3"><pre className="muted max-w-xl whitespace-pre-wrap break-all">{JSON.stringify(r)}</pre></td><td><button className="btn btn-ghost py-1 text-red-300" onClick={() => delRow(r.id)}><Trash2 size={13} /></button></td></tr>)}</tbody></table></div> : <p className="muted mt-3 text-sm">No records.</p>) : <div className="skeleton mt-4 h-20" />)}</Card></>);
 }
