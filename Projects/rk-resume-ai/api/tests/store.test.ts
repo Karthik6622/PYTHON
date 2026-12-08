@@ -57,11 +57,18 @@ describe("multi-file database", () => {
       n = 0;
       async read(parts?: any) {
         const r = await super.read(parts);
-        if (this.n++ === 0) await mutate(new GitHubStore(env), "other", (d) => { d.users.z = { id: "z" } as any; }, ["users"]); // competing write lands after our read
+        if (this.n++ === 0) { const o = new GitHubStore(env); const r2 = await o.read(["users"]); r2.db.users.z = { id: "z" } as any; await o.write(r2.db, r2.token, "other"); } // competing write lands after our read
         return r;
       }
     }
     await mutate(new Racy(env), "race", (db) => { db.users.me = { id: "me" } as any; }, ["users"]);
     expect(Object.keys(JSON.parse(gh.files["data/users.json"]).users).sort()).toEqual(["me", "z"]);
   });
+  it("loses nothing when many users write at once (queued + retried)", async () => {
+    const gh = fakeGitHub({});
+    const stores = Array.from({ length: 4 }, () => new GitHubStore(env)); // 4 separate workers hitting the same files
+    await Promise.all(Array.from({ length: 40 }, (_, i) => mutate(stores[i % 4], "signup " + i, (db) => { db.users["u" + i] = { id: "u" + i } as any; (db.resumes as any)["r" + i] = { id: "r" + i, user_id: "u" + i }; }, ["users", "resumes"])));
+    expect(Object.keys(JSON.parse(gh.files["data/users.json"]).users)).toHaveLength(40);
+    expect(Object.keys(JSON.parse(gh.files["data/resumes.json"]).resumes)).toHaveLength(40);
+  }, 30000);
 });

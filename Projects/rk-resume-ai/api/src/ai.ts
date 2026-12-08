@@ -40,7 +40,7 @@ export const modelFor = (env: Env, role: Role) =>
 export interface AiCall { system: string; user: string; role?: Role; maxTokens?: number }
 
 async function complete(env: Env, model: string, messages: any[], maxTokens: number): Promise<string> {
-  if (!env.NVIDIA_API_KEY) throw new ApiError(503, "ai_unavailable", "AI is not configured on this server yet.");
+  if (!env.NVIDIA_API_KEY) throw new ApiError(503, "ai_unavailable", "This feature is temporarily unavailable. Please try again shortly.");
   const base = (env.AI_BASE_URL || "https://integrate.api.nvidia.com/v1").replace(/\/$/, "");
   const res = await fetch(`${base}/chat/completions`, {
     method: "POST",

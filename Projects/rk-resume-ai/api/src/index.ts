@@ -9,6 +9,7 @@ import { atsReportPdf, naukriText, resumeDocx, resumePdf, TEMPLATES, toDataUrl }
 import { buildParsed, cleanFilename, docxPhoto, docxText, pdfNotes, pdfText, validateUpload } from "./parse";
 import { keywordScore, scoreResume } from "./ats";
 import { ocrImage } from "./ai";
+import { applyFree, buildPlan, scoreOf } from "./improve";
 
 type Ctx = { req: Request; env: Env; store: Store; url: URL; params: Record<string, string>; ip: string; wait?: (p: Promise<unknown>) => void };
 type Handler = (c: Ctx) => Promise<unknown>;
@@ -49,7 +50,7 @@ async function currentUser(c: Ctx): Promise<User> {
     let u = db.users[a.id];
     if (!u) {
       const dev = c.env.DEV_MEMORY_DB === "1" && c.env.DEV_TIER ? Number(c.env.DEV_TIER) : 0; // local testing only; production never sets DEV_MEMORY_DB
-      u = db.users[a.id] = { id: a.id, email: a.email, name: a.name, created_at: nowIso(), tier: dev, plan: credits.PLAN_FOR_TIER[dev], balance: dev ? 20 : 0, expires_at: dev ? new Date(Date.now() + 86400_000 * 30).toISOString() : null, free_ats: 2, free_applies: 5, free_ai: 8, country: "" };
+      u = db.users[a.id] = { id: a.id, email: a.email, name: a.name, created_at: nowIso(), tier: dev, plan: credits.PLAN_FOR_TIER[dev], balance: dev ? 20 : 0, expires_at: dev ? new Date(Date.now() + 86400_000 * 30).toISOString() : null, free_ats: 2, free_applies: 5, free_ai: 8, free_dl: 1, country: "" };
     }
     return u;
   }, ["users"]);
@@ -62,7 +63,7 @@ const requireAdmin = async (c: Ctx) => {
 
 const mePayload = (env: Env, u: User) => ({
   id: u.id, email: u.email, name: u.name, tier: u.tier, plan: credits.PLAN_FOR_TIER[u.tier], credits: credits.effectiveBalance(u), credits_expire_at: u.expires_at,
-  free_ats_remaining: u.free_ats, free_applies: u.free_applies ?? 5, free_ai: u.free_ai ?? 8, country: u.country || "", is_admin: isAdminEmail(env, u.email),
+  free_ats_remaining: u.free_ats, free_applies: u.free_applies ?? 5, free_ai: u.free_ai ?? 8, free_dl: u.free_dl ?? 1, country: u.country || "", is_admin: isAdminEmail(env, u.email),
   features: Object.fromEntries(Object.entries(credits.FEATURES).map(([f, t]) => [f, u.tier >= t])),
 });
 
@@ -198,7 +199,8 @@ async function runJob(c: Ctx, u: User, kind: string, charge: { op?: string; free
     p(96, "Saving your results");
     await mutate(c.store, `done ${kind}`, (db) => {
       save(db);
-      db.jobs[id].status = "done"; db.jobs[id].result = result;
+      const { content: _omit, ...slim } = result || {}; // big payloads are returned to the caller, not stored
+      db.jobs[id].status = "done"; db.jobs[id].result = slim;
       if (refund) { const user = db.users[u.id]; if (charge.free) credits.restoreFreeAts(db, user, id); else credits.restore(db, user, id); }
     });
     p(100, "Done");
@@ -259,7 +261,7 @@ route("POST", "/jobs/ats", async (c) => {
     let advice: any, aiUsed = false;
     if (mode === "rules") advice = ruleAdvice(report);
     else {
-      try { advice = await ticking(p, 50, 90, "AI career agent is reviewing your resume", svc.advice(resume.parsed.text, report)); aiUsed = true; }
+      try { advice = await ticking(p, 50, 90, "Reviewing wording, impact and gaps", svc.advice(resume.parsed.text, report)); aiUsed = true; }
       catch { advice = ruleAdvice(report); }
     }
     if (mode === "free") advice.recommendations = advice.recommendations.slice(0, 4);
@@ -288,7 +290,7 @@ route("POST", "/jobs/match", async (c) => {
     const wr = req.required_skills.length * 3 + [...req.preferred_skills, ...req.tools].length;
     const score = wr ? Math.round((100 * detail.weighted_got) / wr) : 0;
     p(50, "Comparing with your resume");
-    const insight = await ticking(p, 55, 92, "AI agent is judging your fit", svc.matchInsight(resume.parsed.text, req, detail));
+    const insight = await ticking(p, 55, 92, "Assessing your fit for the role", svc.matchInsight(resume.parsed.text, req, detail));
     const mid = uid();
     const result = {
       requirements: req, existing_skills: detail.matching, unverified_skills: [...detail.missing_required, ...detail.missing_preferred], missing_required: detail.missing_required, required_coverage: detail.required_coverage, insight,
@@ -311,7 +313,7 @@ route("POST", "/jobs/optimize", async (c) => {
     const svc = ai(c);
     p(8, "Reading your resume");
     const structured: Structured = resume.structured ? cleanStructured(resume.structured) : await ticking(p, 10, 30, "Structuring your resume", svc.extractStructure(resume.parsed.text));
-    const out = await ticking(p, 32, 92, "Premium AI agent is rewriting your bullets (truth-checked)", svc.optimize(structured, jd, String(b.job_title || ""), confirmed));
+    const out = await ticking(p, 32, 92, "Rewriting your bullets and checking every fact", svc.optimize(structured, jd, String(b.job_title || ""), confirmed));
     const vid = uid();
     const content = { ...out.optimized, _review: { original: structured, changes: out.changes, questions: out.questions, dropped_unverified: out.dropped_unverified, confirmed } };
     return {
@@ -344,7 +346,7 @@ route("POST", "/jobs/naukri", async (c) => {
   if (existingId) await view(c.store, (db) => owned(db.naukri, existingId, u.id, "profile"), ["results"]);
   return respond(c, (p) => runJob(c, u, "naukri", { op: "naukri" }, async (p) => {
     p(8, "Reading your resume");
-    const sections = await ticking(p, 12, 92, "AI agent is building your Naukri-style profile", ai(c).naukri(resume.parsed.text, options));
+    const sections = await ticking(p, 12, 92, "Building your profile", ai(c).naukri(resume.parsed.text, options));
     const contact = resume.parsed.contact || {};
     const basics = { ...(sections.basics || {}), email: sections.basics?.email || contact.email || "", phone: sections.basics?.phone || contact.phone || "" };
     const nid = existingId || uid();
@@ -412,7 +414,8 @@ route("GET", "/analyses/:id", async (c) => { const u = await currentUser(c); ret
 const download = async (c: Ctx, u: User, feature: string, filename: string, bytes: Uint8Array, mime: string) => {
   await mutate(c.store, "download", (db) => {
     const user = db.users[u.id];
-    credits.requireFeature(user, feature);
+    if (user.tier === 0 && feature === "download_pdf" && (user.free_dl ?? 1) > 0) user.free_dl = (user.free_dl ?? 1) - 1; // every account gets one free PDF
+    else credits.requireFeature(user, feature);
     if (user.tier === 1 && db.ledger.filter((l) => l.user_id === u.id && l.type === "download").length >= 5) throw new ApiError(402, "upgrade_required", "The Starter plan includes 5 downloads. Upgrade to Professional for unlimited downloads.", { required_plan: "professional" });
     db.ledger.push({ id: uid(), user_id: u.id, type: "download", change: 0, ref: filename, balance_after: user.balance, at: nowIso() });
   });
@@ -533,13 +536,62 @@ route("POST", "/versions/from-resume", async (c) => {
     return versionOut(db.versions[id] = { id, user_id: u.id, resume_id: String(b.resume_id), title: `${structured.name || "My resume"} - draft`, template: tpl, content: structured, kind: "builder", version_no: 1, history: [], created_at: nowIso(), updated_at: nowIso() }, true);
   });
 });
+// ------------------------------------------------------------------ resume improver
+route("POST", "/improve/plan", async (c) => {
+  const u = await currentUser(c);
+  const b = await body(c);
+  const jd = String(b.job_description || "").trim().slice(0, 12000);
+  const resume = await view(c.store, (db) => owned(db.resumes, String(b.resume_id || ""), u.id, "resume"), ["resumes"]);
+  const structured: Structured = b.content && typeof b.content === "object" ? cleanStructured(b.content) : (await structuredFor(c, u, resume.id)).structured; // `content` re-plans from the user's current edits without any AI call
+  const report = scoreOf(structured);
+  const photo = !!resume.photo;
+  return { content: structured, score: report.score, categories: Object.fromEntries(Object.entries<any>(report.categories).map(([k, v]) => [k, { score: v.score, max: v.max }])), suggestions: buildPlan(structured, jd.length >= 40), has_photo: photo, filename: resume.filename };
+});
+
+route("POST", "/improve/apply", async (c) => {
+  const u = await currentUser(c);
+  const b = await body(c, 400_000);
+  const kind = String(b.kind || "");
+  const index = Number.isInteger(b.index) ? Number(b.index) : 0;
+  const content = cleanStructured(b.content);
+  const jd = String(b.job_description || "").trim().slice(0, 12000);
+  if (["normalize_bullets", "skills_cleanup", "section_order"].includes(kind)) {
+    const next = applyFree(kind as any, content);
+    return { content: next, score: scoreOf(next).score, before: scoreOf(content).score, charged: false };
+  }
+  if (!["ai_summary", "ai_headline", "ai_bullets", "ai_project", "ai_tailor"].includes(kind)) throw new ApiError(400, "invalid_kind", "Unknown improvement.");
+  if (kind === "ai_tailor" && jd.length < 40) throw new ApiError(400, "jd_required", "Paste a job description to tailor your resume.");
+  return respond(c, (p) => runJob(c, u, "improve", { op: "improve" }, async (p) => {
+    const svc = ai(c);
+    const next: Structured = structuredClone(content);
+    p(12, "Reviewing your resume");
+    if (kind === "ai_summary") next.summary = await ticking(p, 15, 90, "Writing your summary", svc.oneShot("summary", content));
+    else if (kind === "ai_headline") next.headline = await ticking(p, 15, 90, "Crafting your headline", svc.oneShot("headline", content));
+    else if (kind === "ai_bullets") {
+      const e = next.experience[index];
+      if (!e || !e.bullets.length) throw new ApiError(400, "nothing_to_improve", "That role has no bullet points to improve.");
+      e.bullets = await ticking(p, 15, 90, "Rewriting your achievements", svc.rewriteLines(e.bullets, { role: e.title, company: e.company, jd }));
+    } else if (kind === "ai_project") {
+      const pr = next.projects[index];
+      if (!pr || !pr.bullets.length) throw new ApiError(400, "nothing_to_improve", "That project has no bullet points to improve.");
+      pr.bullets = await ticking(p, 15, 90, "Polishing your project", svc.rewriteLines(pr.bullets, { role: pr.name }));
+    } else {
+      const out = await ticking(p, 15, 90, "Tailoring to the job", svc.optimize(content, jd, "", []));
+      const applied = applyChanges(content, out.changes, out.changes.map((x: any) => x.id), {});
+      Object.assign(next, applied);
+    }
+    const score = scoreOf(next).score;
+    return { result: { content: next, score, before: scoreOf(content).score, charged: true }, save: () => {} };
+  }, p));
+});
+
 const draftText = (r: Structured) => [
   r.name, r.headline, [r.contact.email, r.contact.phone, r.contact.location, ...r.contact.links].filter(Boolean).join(" | "),
   r.summary && `Summary\n${r.summary}`,
-  r.experience.length ? `Experience\n${r.experience.map((e: any) => `${e.title}, ${e.company} ${e.start} - ${e.end}\n${e.bullets.map((x: string) => "? " + x).join("\n")}`).join("\n")}` : "",
+  r.experience.length ? `Experience\n${r.experience.map((e: any) => `${e.title}, ${e.company} ${e.start} - ${e.end}\n${e.bullets.map((x: string) => "• " + x).join("\n")}`).join("\n")}` : "",
   r.education.length ? `Education\n${r.education.map((e: any) => `${e.degree}, ${e.institution} ${e.start} - ${e.end}`).join("\n")}` : "",
   r.skills.some((g) => g.items.length) ? `Skills\n${r.skills.map((g) => g.items.join(", ")).join(", ")}` : "",
-  r.projects.length ? `Projects\n${r.projects.map((p: any) => `${p.name}\n${[p.description, ...p.bullets.map((x: string) => "? " + x)].filter(Boolean).join("\n")}`).join("\n")}` : "",
+  r.projects.length ? `Projects\n${r.projects.map((p: any) => `${p.name}\n${[p.description, ...p.bullets.map((x: string) => "• " + x)].filter(Boolean).join("\n")}`).join("\n")}` : "",
   r.certifications.length ? `Certifications\n${r.certifications.join("\n")}` : "",
   r.achievements.length ? `Achievements\n${r.achievements.join("\n")}` : "",
 ].filter(Boolean).join("\n");

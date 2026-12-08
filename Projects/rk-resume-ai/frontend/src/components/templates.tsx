@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Crown, Eye, Lock, Wand2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
-import { ResumePreview } from "./preview";
+import { FitPreview, ResumePreview } from "./preview";
 import { Card, Modal, Skeleton, Title, useLoad } from "./ui";
 
 export function Templates() {
@@ -26,7 +26,7 @@ export function Templates() {
       </div>}
     <Modal open={!!sel} onClose={() => setSel(null)} wide>
       {sel && <div className="grid gap-6 md:grid-cols-[1fr_300px]">
-        <div className="max-h-[78vh] overflow-auto rounded-xl bg-white p-2"><div style={{ width: 595, maxWidth: "100%" }}><ResumePreview data={{}} template={sel.id} /></div></div>
+        <div className="max-h-[78vh] overflow-auto rounded-xl"><FitPreview data={{}} template={sel.id} /></div>
         <div>
           <h2 className="text-2xl font-bold">{sel.name}</h2>
           <p className="muted mt-2 text-sm">{sel.description}</p>

@@ -25,7 +25,7 @@ export interface Env {
 
 export interface User {
   id: string; email: string; name: string; created_at: string;
-  tier: number; plan: string; balance: number; expires_at: string | null; free_ats: number; free_applies?: number; free_ai?: number; country?: string;
+  tier: number; plan: string; balance: number; expires_at: string | null; free_ats: number; free_applies?: number; free_ai?: number; free_dl?: number; country?: string;
 }
 
 export interface DB {

@@ -1,6 +1,6 @@
 import { ApiError, DB, User, nowIso, uid } from "./types";
 
-export const COSTS: Record<string, number> = { ats_detailed: 1, job_match: 1, optimize: 1, naukri: 1, apply_pack: 1 };
+export const COSTS: Record<string, number> = { ats_detailed: 1, job_match: 1, optimize: 1, naukri: 1, apply_pack: 1, improve: 1 };
 
 export const FEATURES: Record<string, number> = {
   ats_basic: 0, ats_detailed: 1, job_match: 1, download_pdf: 1,
@@ -11,11 +11,11 @@ export const PLAN_FOR_TIER = ["free", "starter", "professional", "premium"];
 
 export const PLANS = [
   { id: "free", name: "Free", price_inr: 0, credits: 0, tier: 0, expiry_days: 0, active: true, features: ["2 basic ATS analyses", "Basic improvement suggestions", "Limited resume storage"] },
-  { id: "starter", name: "Starter", price_inr: 49, credits: 5, tier: 1, expiry_days: 365, active: true, features: ["5 premium AI operations", "Detailed ATS analysis", "Job matching", "PDF downloads"] },
-  { id: "professional", name: "Professional", price_inr: 149, credits: 20, tier: 2, expiry_days: 365, active: true, features: ["20 premium AI operations", "AI Resume Optimizer", "Naukri Profile Generator", "Premium templates", "PDF and DOCX downloads"] },
-  { id: "premium", name: "Premium", price_inr: 299, credits: 50, tier: 3, expiry_days: 365, active: true, features: ["50 premium AI operations", "All AI features", "Advanced job matching", "Resume version history"] },
+  { id: "starter", name: "Starter", price_inr: 49, credits: 5, tier: 1, expiry_days: 365, active: true, features: ["5 credits for AI improvements", "Detailed ATS analysis", "Job matching", "PDF downloads"] },
+  { id: "professional", name: "Professional", price_inr: 149, credits: 20, tier: 2, expiry_days: 365, active: true, features: ["20 credits for AI improvements", "Resume Improver with AI rewrites", "Naukri Profile Generator", "Premium templates", "PDF and DOCX downloads"] },
+  { id: "premium", name: "Premium", price_inr: 299, credits: 50, tier: 3, expiry_days: 365, active: true, features: ["50 credits for AI improvements", "All AI features", "Advanced job matching", "Resume version history"] },
 ];
-export const POLICY = "1 credit = 1 premium AI operation. Credits are valid for 365 days from your latest purchase. If an AI operation fails, the credit is returned automatically. Payments are one-time; there is no subscription.";
+export const POLICY = "1 credit = 1 AI improvement. Credits are valid for 365 days from your latest purchase. If an AI operation fails, the credit is returned automatically. Payments are one-time; there is no subscription.";
 
 export const planById = (id: string) => PLANS.find((p) => p.id === id);
 

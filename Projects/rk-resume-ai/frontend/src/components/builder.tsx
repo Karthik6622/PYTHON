@@ -4,7 +4,7 @@ import { Download, FilePlus2, Loader2, Plus, Save, Sparkles, Target, Trash2, Wan
 import { api, saveFile } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
-import { ResumePreview } from "./preview";
+import { FitPreview } from "./preview";
 import { Card, Modal, ScoreRing, Title, useLoad } from "./ui";
 
 const BLANK = { name: "", headline: "", contact: { email: "", phone: "", location: "", links: [] as string[] }, summary: "", experience: [] as any[], education: [] as any[], skills: [{ group: "Core Skills", items: [] as string[] }], projects: [] as any[], certifications: [] as string[], achievements: [] as string[] };
@@ -127,9 +127,7 @@ export function Builder() {
           <div className="min-w-[200px] flex-1"><div className="flex items-center gap-2 font-bold">Live ATS meter<span className="chip text-[10px]">instant · free</span></div>
             {meter?.tips?.length ? <ul className="muted mt-2 space-y-1 text-xs">{meter.tips.slice(0, 4).map((t: any) => <li key={t.check}>• {t.check}</li>)}</ul> : <p className="muted mt-2 text-xs">{meter ? "Looking good — no major gaps." : "Start typing to see your score."}</p>}</div>
         </Card>
-        <div className="overflow-auto rounded-2xl border border-white/10 bg-white p-0 shadow-2xl" style={{ maxHeight: "78vh" }}>
-          <div className="origin-top-left" style={{ width: 595 }}><ResumePreview data={c} template={template} /></div>
-        </div>
+        <div className="overflow-auto rounded-2xl border border-white/10 shadow-2xl" style={{ maxHeight: "78vh" }}><FitPreview data={c} template={template} /></div>
         {tpl?.locked && <p className="text-xs text-[#ffd37d]">This is a Professional template — you can design with it, and exporting needs the Professional plan.</p>}
       </div>
     </div>
@@ -137,7 +135,7 @@ export function Builder() {
     {/* ---------------- AI suggestions picker ---------------- */}
     <Modal open={ai.open} onClose={() => setAi((a) => ({ ...a, open: false }))}>
       <h2 className="pr-8 text-xl font-bold">{ai.title}</h2>
-      {ai.loading ? <div className="mt-5 flex items-center gap-3 text-sm"><Loader2 className="animate-spin text-[#35e8ff]" />Our AI writing agent is working…</div> : (
+      {ai.loading ? <div className="mt-5 flex items-center gap-3 text-sm"><Loader2 className="animate-spin text-[#35e8ff]" />Writing suggestions for you…</div> : (
         <div className="mt-4 space-y-3">{ai.items.map((s, i) => <div key={i} className="rounded-xl border border-white/10 bg-white/[.03] p-3 text-sm"><p>{s}</p><button className="btn btn-primary mt-2 !py-1 text-xs" onClick={() => { ai.pick?.(s); if (!ai.multi) setAi((a) => ({ ...a, open: false })); else notify("Added"); }}>{ai.multi ? "Add" : "Use this"}</button></div>)}
           {!ai.items.length && <p className="muted text-sm">No suggestions this time — try adding a little more detail first.</p>}
           {ai.notes.map((n, i) => <p key={i} className="muted text-xs">💡 {n}</p>)}

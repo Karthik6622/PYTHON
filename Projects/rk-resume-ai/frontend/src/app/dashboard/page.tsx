@@ -6,7 +6,8 @@ import { BarChart3, Briefcase, CreditCard, FileText, LayoutDashboard, LayoutTemp
 import { ApiFailure, api, isConfigured, supabase } from "@/lib/api";
 import { currencyOf, detectCountry } from "@/lib/geo";
 import { cn } from "@/lib/utils";
-import { Admin, Analyzer, Billing, Optimizer, Overview, Resumes, SettingsPane } from "@/components/panes";
+import { Admin, Analyzer, Billing, Overview, Resumes, SettingsPane } from "@/components/panes";
+import { Improver } from "@/components/improver";
 import { JobRadar } from "@/components/radar";
 import { NaukriStudio } from "@/components/naukri";
 import { Builder } from "@/components/builder";
@@ -16,8 +17,8 @@ import { Ctx } from "@/components/ctx";
 import { Stage } from "@/components/fx";
 
 const sections = [
-  ["overview", "Dashboard", LayoutDashboard], ["resumes", "Resume Lab", FileText], ["radar", "Job Radar", Radar], ["naukri", "Naukri Studio", UserSquare2],
-  ["builder", "AI Resume Builder", PenTool], ["templates", "Templates", LayoutTemplate], ["ats", "Job-targeted ATS", BarChart3], ["optimizer", "Resume Optimizer", Sparkles],
+  ["overview", "Dashboard", LayoutDashboard],   ["resumes", "Resume Lab", FileText], ["improver", "Resume Improver", Sparkles], ["radar", "Job Radar", Radar], ["naukri", "Naukri Studio", UserSquare2],
+  ["builder", "AI Resume Builder", PenTool], ["templates", "Templates", LayoutTemplate], ["ats", "Job-targeted ATS", BarChart3],
   ["billing", "Credits & Billing", Wallet], ["settings", "Settings", Settings],
 ] as const;
 const IDS: string[] = [...sections.map((s) => s[0]), "admin"];
@@ -58,15 +59,15 @@ export default function Dashboard() {
 
   if (!isConfigured) return (
     <main className="grid min-h-screen place-items-center px-5"><Stage /><div className="glass max-w-md p-7 text-center">
-      <ShieldAlert className="mx-auto text-[#ffb84d]" /><h1 className="mt-3 text-xl font-bold">Backend not configured</h1>
-      <p className="muted mt-2 text-sm">This deployment has no Supabase settings yet.</p><Link className="btn btn-primary mt-5" href="/">Back to home</Link></div></main>
+      <ShieldAlert className="mx-auto text-[#ffb84d]" /><h1 className="mt-3 text-xl font-bold">Service unavailable</h1>
+      <p className="muted mt-2 text-sm">We are setting things up. Please check back in a few minutes.</p><Link className="btn btn-primary mt-5" href="/">Back to home</Link></div></main>
   );
   if (!ready) return <main className="p-8"><Stage /><div className="skeleton h-10 w-64" /><div className="skeleton mt-6 h-64" /></main>;
 
   const items = [...sections, ...(me?.is_admin ? [["admin", "Admin", ShieldAlert] as const] : [])];
   const S = nav.section;
   const pane = S === "overview" ? <Overview /> : S === "resumes" ? <Resumes /> : S === "radar" ? <JobRadar /> : S === "naukri" ? <NaukriStudio /> : S === "builder" ? <Builder /> : S === "templates" ? <Templates />
-    : S === "ats" ? <Analyzer /> : S === "optimizer" ? <Optimizer /> : S === "billing" ? <Billing /> : S === "settings" ? <SettingsPane /> : S === "admin" ? <Admin /> : <Overview />;
+    : S === "ats" ? <Analyzer /> : S === "improver" || S === "optimizer" ? <Improver /> : S === "billing" ? <Billing /> : S === "settings" ? <SettingsPane /> : S === "admin" ? <Admin /> : <Overview />;
 
   return (
     <Ctx.Provider value={{ me, refresh, guard, notify, country, currency: currencyOf(country), setCountry, go, nav }}>

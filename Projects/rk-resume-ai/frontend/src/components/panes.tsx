@@ -7,13 +7,26 @@ import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
 import { AgentProgress, Card, Empty, ScoreRing, Skeleton, Title, useLoad, useStreamJob } from "./ui";
 
-const ATS_STEPS = ["Reading your resume", "Scoring structure & contact", "Checking keywords & wording", "AI career agent review", "Compiling your report"];
+const ATS_STEPS = ["Reading your resume", "Scoring structure & contact", "Checking keywords & wording", "AI review", "Compiling your report"];
 const CATS: Record<string, string> = { parsing: "Parsing", structure: "Structure", completeness: "Completeness", keywords: "Keywords", clarity: "Clarity" };
 const SEV: Record<string, string> = { high: "text-[#ff8c8c] border-[#ff8c8c]/40", medium: "text-[#ffd37d] border-[#ffd37d]/40", low: "text-[#7dffb0] border-[#7dffb0]/40" };
 
 /* ================================================================= ATS report */
+function RecCard({ r }: { r: any }) {
+  const { notify } = useApp();
+  return (
+    <Card className="glow-card">
+      <div className="flex items-center justify-between gap-2"><b>{r.area}</b><span className={cn("chip uppercase", SEV[r.severity])}>{r.severity}</span></div>
+      <p className="mt-2 text-sm">{r.issue}</p>
+      <p className="muted mt-1 text-xs">{r.why}</p>
+      <p className="mt-2 text-sm"><span className="font-semibold text-[#35e8ff]">Fix: </span>{r.how}</p>
+      {r.suggested_wording && <div className="mt-3 rounded-xl border border-white/10 bg-white/5 p-3 text-sm"><div className="flex items-start justify-between gap-2"><span>{r.suggested_wording}</span><button aria-label="Copy" className="shrink-0 opacity-70 hover:opacity-100" onClick={() => { navigator.clipboard.writeText(r.suggested_wording); notify("Copied"); }}><Copy size={14} /></button></div></div>}
+    </Card>
+  );
+}
+
 export function AtsReport({ a }: { a: any }) {
-  const { guard, notify } = useApp();
+  const { guard } = useApp();
   const cats = Object.entries<any>(a.report?.categories || {});
   const recs: any[] = a.advice?.recommendations || [];
   return (
@@ -32,7 +45,7 @@ export function AtsReport({ a }: { a: any }) {
         </div>
         <div className="mt-4 flex flex-wrap gap-2 text-xs">
           <span className="chip">{a.report?.mode === "job_specific" ? "Job-specific score" : "General score"}</span>
-          {a.ai === false && <span className="chip text-[#ffd37d]">Instant rule-based review — upgrade for the AI career-agent review</span>}
+          {a.ai === false && <span className="chip text-[#ffd37d]">Instant review — upgrade for the deeper AI review</span>}
           {a.advice?.strengths?.slice(0, 3).map((s: string) => <span key={s} className="chip text-[#c6ff3d]">✓ {s}</span>)}
         </div>
       </Card>
@@ -41,16 +54,9 @@ export function AtsReport({ a }: { a: any }) {
       {a.report?.formatting_issues?.length > 0 && <Card><h3 className="font-semibold">Formatting notes</h3><ul className="muted mt-2 list-disc space-y-1 pl-5 text-sm">{a.report.formatting_issues.map((s: string) => <li key={s}>{s}</li>)}</ul></Card>}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        {recs.map((r, i) => (
-          <Card key={i} className="glow-card">
-            <div className="flex items-center justify-between"><b>{r.area}</b><span className={cn("chip uppercase", SEV[r.severity])}>{r.severity}</span></div>
-            <p className="mt-2 text-sm">{r.issue}</p>
-            <p className="muted mt-1 text-xs">{r.why}</p>
-            <p className="mt-2 text-sm"><span className="font-semibold text-[#35e8ff]">Fix: </span>{r.how}</p>
-            {r.suggested_wording && <div className="mt-3 rounded-xl border border-white/10 bg-white/5 p-3 text-sm"><div className="flex items-start justify-between gap-2"><span>{r.suggested_wording}</span><button aria-label="Copy" className="shrink-0 opacity-70 hover:opacity-100" onClick={() => { navigator.clipboard.writeText(r.suggested_wording); notify("Copied"); }}><Copy size={14} /></button></div></div>}
-          </Card>
-        ))}
+        {recs.slice(0, 4).map((r, i) => <RecCard key={i} r={r} />)}
       </div>
+      {recs.length > 4 && <details className="glass p-4"><summary className="cursor-pointer text-sm font-semibold">Show {recs.length - 4} more recommendations</summary><div className="mt-4 grid gap-4 lg:grid-cols-2">{recs.slice(4).map((r, i) => <RecCard key={i} r={r} />)}</div></details>}
       <div className="flex flex-wrap items-center gap-3">
         <button className="btn" onClick={async () => { try { const d = await api(`/analyses/${a.id}/report`, { method: "POST" }); saveFile(d.url, d.filename); } catch (e) { guard(e); } }}><Download size={15} />Download PDF report</button>
         <p className="muted text-xs">{a.report?.disclaimer}</p>
@@ -101,7 +107,7 @@ export function Resumes() {
 
   const busy = !!uploading || job.running;
   return (<>
-    <Title sub="Drop your resume — we read it completely, then our AI agent runs the ATS check automatically.">Resume Lab</Title>
+    <Title sub="Drop your resume — we read it completely, then the ATS check runs automatically.">Resume Lab</Title>
     <div
       className={cn("dropzone glass cursor-pointer rounded-3xl p-8 text-center md:p-12", over && "over")}
       onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
@@ -117,7 +123,8 @@ export function Resumes() {
     {uploading && <div className="mt-5"><AgentProgress pct={9} label={`Uploading and reading ${uploading}…`} steps={["Uploading file", "Reading every page", "Detecting sections"]} title="Reading your resume" /></div>}
     {!uploading && job.running && <div className="mt-5"><AgentProgress pct={job.pct} label={job.label} steps={ATS_STEPS} title="ATS analysis" /></div>}
     {report && !job.running && <div className="mt-6"><div className="mb-3 flex items-center gap-2"><span className="chip text-[#c6ff3d]"><span className="pulse-dot" />Analysis complete</span><b className="truncate">{active?.filename}</b></div><AtsReport a={report} />
-      <div className="mt-5 flex flex-wrap gap-3"><button className="btn btn-primary" onClick={() => go("radar", { resume: active?.id })}>Find matching jobs <ArrowRight size={16} /></button><button className="btn" onClick={() => go("optimizer")}><Sparkles size={15} />Optimize with AI</button><button className="btn" onClick={() => go("naukri", { resume: active?.id })}>Create Naukri profile</button></div></div>}
+      <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto]"><button className="glass glow-card flex items-center justify-between gap-4 p-5 text-left !border-[#c6ff3d]/40" onClick={() => go("improver", { resume: active?.id })}><span><b className="text-lg neon">Improve my resume →</b><span className="muted mt-1 block text-sm">See exactly what to fix, apply each improvement in one click and download the upgraded resume.</span></span><Sparkles className="shrink-0 text-[#c6ff3d]" /></button>
+        <div className="flex flex-wrap items-center gap-2"><button className="btn" onClick={() => go("radar", { resume: active?.id })}>Find jobs</button><button className="btn" onClick={() => go("naukri", { resume: active?.id })}>Naukri profile</button></div></div></div>}
 
     <h2 className="mb-3 mt-10 text-lg font-bold">Your resumes</h2>
     <div className="space-y-3">{list.loading ? <Skeleton /> : list.data?.length ? list.data.map((r) => (
@@ -149,7 +156,7 @@ export function Analyzer() {
     <Card className="space-y-3"><ResumePicker value={rid} onChange={setRid} /><input className="input" placeholder="Job title (optional)" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={160} />
       <textarea className="input min-h-32" placeholder="Paste the full job description" value={jd} onChange={(e) => setJd(e.target.value)} maxLength={20000} />
       <button className="btn btn-primary" disabled={!rid || jd.trim().length < 40 || job.running} onClick={go}><Rocket size={16} />Analyze against this job</button></Card>
-    {job.running && <div className="mt-5"><AgentProgress pct={job.pct} label={job.label} steps={["Reading your resume", "Understanding the job description", "Scoring keywords & structure", "AI career agent review", "Compiling your report"]} title="Job-targeted analysis" /></div>}
+    {job.running && <div className="mt-5"><AgentProgress pct={job.pct} label={job.label} steps={["Reading your resume", "Understanding the job description", "Scoring keywords & structure", "AI review", "Compiling your report"]} title="Job-targeted analysis" /></div>}
     {res && !job.running && <div className="mt-6"><AtsReport a={res} /></div>}
   </>);
 }
@@ -164,11 +171,11 @@ export function Optimizer() {
   const changes: any[] = ver?.review?.changes || [];
   async function apply() { try { const ids = Object.keys(accepted).filter((k) => accepted[k]); const f = await api(`/versions/${ver.id}/apply`, { method: "POST", json: { accepted: ids, edits } }); notify(`Saved "${f.title}" — open it in the Resume Builder`); setVer(null); } catch (e) { guard(e); } }
   return (<>
-    <Title sub="Our premium agent (Nemotron 3 Ultra) rewrites your bullets. You approve every change — nothing is invented.">Resume Optimizer</Title>
+    <Title sub="Premium AI rewrites your bullets. You approve every change — nothing is invented.">Resume Optimizer</Title>
     <Card className="space-y-3"><ResumePicker value={rid} onChange={setRid} /><input className="input" placeholder="Target job title (optional)" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={160} />
       <textarea className="input min-h-24" placeholder="Optional: paste the job description to tailor the rewrite" value={jd} onChange={(e) => setJd(e.target.value)} maxLength={20000} />
       <button className="btn btn-primary" disabled={!rid || job.running} onClick={go}><Sparkles size={16} />Optimize (1 credit)</button></Card>
-    {job.running && <div className="mt-5"><AgentProgress pct={job.pct} label={job.label} steps={["Reading your resume", "Structuring your resume", "Premium agent rewriting", "Truth-checking every number", "Preparing the comparison"]} title="Optimizing" /></div>}
+    {job.running && <div className="mt-5"><AgentProgress pct={job.pct} label={job.label} steps={["Reading your resume", "Structuring your resume", "Premium rewriting", "Truth-checking every number", "Preparing the comparison"]} title="Optimizing" /></div>}
     {ver?.questions?.length > 0 && <Card className="mt-6"><h2 className="font-semibold">The AI needs your input</h2><ul className="muted mt-2 list-disc pl-5 text-sm">{ver.questions.map((q: string, i: number) => <li key={i}>{q}</li>)}</ul></Card>}
     {changes.map((c) => (
       <Card key={c.id} className="mt-4"><div className="mb-3 flex flex-wrap items-center justify-between gap-2"><b>{c.section || c.id}</b>

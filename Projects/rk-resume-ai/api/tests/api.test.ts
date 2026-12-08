@@ -4,6 +4,7 @@ import { handle, resetLimits } from "../src/index";
 import { MemoryStore } from "../src/store";
 import { hmacHex } from "../src/razorpay";
 import { buildChanges, enforceNaukriLimits, applyChanges } from "../src/services";
+import { cleanBullets } from "../src/improve";
 import { Env } from "../src/types";
 
 const env: Env = {
@@ -23,6 +24,8 @@ beforeEach(() => {
   store = new MemoryStore();
   rzPayments = {};
   aiReply = (p) => {
+    if (p.includes("Rewrite these resume lines")) return { lines: ["Built automated regression suites using Playwright"] };
+    if (p.includes("Write ONE professional summary")) return { text: "QA engineer with Python and Playwright experience building reliable automated test suites." };
     if (p.includes("Extract the hiring requirements")) return { title: "QA Engineer", required_skills: ["Playwright", "Python"], preferred_skills: ["Docker"], tools: [] };
     if (p.includes("A scoring engine")) return { strengths: ["clear"], issues: [], recommendations: [1, 2, 3, 4, 5].map((i) => ({ area: "a" + i, severity: "high", issue: "i", why: "w", how: "h", suggested_wording: "s" })), keyword_suggestions: [] };
     if (p.includes("Compare the resume")) return { experience_alignment: "ok", relevant_projects: [], gaps: [], suggestions: [] };
@@ -230,7 +233,7 @@ describe("documents", () => {
     await call("GET", "/api/me", { as: "alice" });
     const d = await call("POST", "/api/versions", { as: "alice", body: { title: "T", template: "classic_ats", content: { name: "Alice", summary: "Hello", experience: [{ title: "QA", company: "Acme", bullets: ["Did a thing"] }] } } });
     expect(d.status).toBe(200);
-    expect((await call("POST", "/api/documents", { as: "alice", body: { version_id: d.data.id, format: "pdf" } })).data.error.code).toBe("upgrade_required");
+    expect((await call("POST", "/api/documents", { as: "alice", body: { version_id: d.data.id, format: "docx" } })).data.error.code).toBe("upgrade_required");
     grant("u-alice", 2, 5);
     const pdf = await call("POST", "/api/documents", { as: "alice", body: { version_id: d.data.id, format: "pdf" } });
     expect(pdf.data.url.startsWith("data:application/pdf;base64,JVBER")).toBe(true);
@@ -380,5 +383,41 @@ describe("builder AI", () => {
     const m = await call("POST", `/api/versions/${d.data.id}/ats`, { as: "alice", body: {} });
     expect(m.data.score).toBeGreaterThan(0);
     expect(m.data.tips.length).toBeGreaterThan(0);
+  });
+});
+
+describe("resume improver", () => {
+  it("builds a plan, applies free fixes instantly and charges for AI rewrites", async () => {
+    const up = await upload("alice");
+    const plan = await call("POST", "/api/improve/plan", { as: "alice", body: { resume_id: up.data.id } });
+    expect(plan.status).toBe(200);
+    const kinds = plan.data.suggestions.map((s: any) => s.kind);
+    expect(kinds).toEqual(expect.arrayContaining(["section_order", "ai_summary", "ai_bullets"]));
+    expect(plan.data.suggestions.find((s: any) => s.kind === "section_order").paid).toBe(false);
+    const free = await call("POST", "/api/improve/apply", { as: "alice", body: { kind: "section_order", content: plan.data.content } });
+    expect(free.data).toMatchObject({ charged: false });
+    expect(free.data.content.section_order[0]).toBe("summary");
+    const noCredit = await call("POST", "/api/improve/apply", { as: "alice", body: { kind: "ai_bullets", index: 0, content: plan.data.content } });
+    expect(noCredit.status).toBe(402);
+    grant("u-alice", 1, 2);
+    const paid = await call("POST", "/api/improve/apply", { as: "alice", body: { kind: "ai_bullets", index: 0, content: plan.data.content } });
+    expect(paid.data.status).toBe("done");
+    expect(paid.data.result.content.experience[0].bullets[0]).toBe("Built automated regression suites using Playwright");
+    expect((await call("GET", "/api/me", { as: "alice" })).data.credits).toBe(1);
+  });
+  it("never lets AI add facts: invented numbers fall back to the original line", async () => {
+    const up = await upload("alice");
+    const plan = await call("POST", "/api/improve/plan", { as: "alice", body: { resume_id: up.data.id } });
+    aiReply = (p) => (p.includes("Rewrite these resume lines") ? { lines: ["Cut regression time by 87%"] } : p.includes("Extract the resume") ? { name: "Alice", experience: [{ company: "Acme", title: "QA", bullets: ["Wrote tests"] }], skills: [] } : {});
+    grant("u-alice", 1, 2);
+    const r = await call("POST", "/api/improve/apply", { as: "alice", body: { kind: "ai_bullets", index: 0, content: plan.data.content } });
+    expect(r.data.result.content.experience[0].bullets).toEqual(["Wrote tests"]);
+  });
+  it("cleans inline bullets and gives each account one free PDF", async () => {
+    expect(cleanBullets(["Tech: Python • Built suites • built suites", "- own coverage"])).toEqual(["Tech: Python", "Built suites", "Own coverage"]);
+    await call("GET", "/api/me", { as: "alice" });
+    const d = await call("POST", "/api/versions", { as: "alice", body: { title: "T", template: "classic_ats", content: { name: "Alice", summary: "Hello" } } });
+    expect((await call("POST", "/api/documents", { as: "alice", body: { version_id: d.data.id, format: "pdf" } })).status).toBe(200);
+    expect((await call("POST", "/api/documents", { as: "alice", body: { version_id: d.data.id, format: "docx" } })).data.error.code).toBe("upgrade_required");
   });
 });

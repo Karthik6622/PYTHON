@@ -166,7 +166,7 @@ export function NaukriStudio() {
 
             <Card className="space-y-3 border-[#35e8ff]/30">
               <h3 className="text-lg font-bold">Publish to Naukri</h3>
-              <p className="muted text-sm">Naukri does not offer a public API, and we never create accounts or log in on your behalf. Instead everything above is formatted for paste-in: use the Copy buttons on each section, or download the whole profile, then open your Naukri profile page and paste — about 3 minutes.</p>
+              <p className="muted text-sm">Everything above is formatted to paste straight into Naukri, and we never log in to your accounts. Use the Copy buttons on each section, or download the whole profile, then open your Naukri profile page and paste — about 3 minutes.</p>
               <div className="flex flex-wrap gap-3"><button className="btn" onClick={async () => { try { const d = await api(`/naukri/${cur.id}/download`, { method: "POST" }); saveFile(d.url, d.filename); } catch (e) { guard(e); } }}>Download profile (.txt)</button><a className="btn btn-primary" href="https://www.naukri.com/mnjuser/profile" target="_blank" rel="noopener noreferrer">Open my Naukri profile <ExternalLink size={14} /></a></div>
             </Card>
           </div>

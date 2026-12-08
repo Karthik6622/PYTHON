@@ -40,8 +40,8 @@ export function useLoad<T>(path: string | null, deps: unknown[] = []) {
   return { data, loading, error, reload, setData };
 }
 
-/** The "agent at work" panel: a real progress bar driven by server events, with the current step called out. */
-export function AgentProgress({ pct, label, steps, title = "AI agent working" }: { pct: number; label: string; steps: string[]; title?: string }) {
+/** The live progress panel: a real progress bar driven by server events, with the current step called out. */
+export function AgentProgress({ pct, label, steps, title = "Working on it" }: { pct: number; label: string; steps: string[]; title?: string }) {
   const idx = Math.min(steps.length - 1, Math.floor((pct / 100) * steps.length));
   return (
     <div className="glass hud overflow-hidden p-5" role="status" aria-live="polite">

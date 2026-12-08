@@ -69,7 +69,7 @@ export function JobRadar() {
 
     <Card className="space-y-3">
       <ResumePicker value={rid} onChange={setRid} />
-      {profLoading && <AgentProgress pct={45} label="Our AI agent is reading your resume to find your target role…" steps={["Reading your resume", "Detecting title & skills", "Preparing job search"]} title="Understanding your profile" />}
+      {profLoading && <AgentProgress pct={45} label="Reading your resume to find your target role…" steps={["Reading your resume", "Detecting title & skills", "Preparing job search"]} title="Understanding your profile" />}
       {profile && !profLoading && (<>
         <div className="grid gap-3 md:grid-cols-[1fr_1.4fr]">
           <div><label className="muted text-xs">Target job title (from your resume)</label><input className="input mt-1" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && search()} placeholder="e.g. Automation Test Engineer" /></div>
@@ -109,7 +109,7 @@ export function JobRadar() {
         </Card>))}
     </div>
     <FitModal data={fit} rid={rid} onClose={() => setFit(null)} />
-    <p className="muted mt-6 text-xs">Listings come from public job boards (Remotive, Arbeitnow, RemoteOK; Adzuna adds India/US/UK local jobs when enabled). We link to the employer&apos;s own application page and never apply on your behalf.</p>
+    <p className="muted mt-6 text-xs">Live listings are refreshed from trusted job boards. We link to the employer&apos;s own application page and never apply on your behalf.</p>
   </>);
 }
 
@@ -127,7 +127,7 @@ function FitModal({ data, rid, onClose }: { data: any; rid: string; onClose: () 
     <Modal open={!!data} onClose={onClose}>
       <h2 className="pr-8 text-xl font-bold">AI fit check</h2>
       <p className="muted text-sm">{data?.job.title} · {data?.job.company}</p>
-      {!out && !job.running && <><p className="muted mt-3 text-sm">Our AI agent compares the job requirements with your resume and tells you honestly where you fit and what is missing. Uses 1 credit.</p><button className="btn btn-primary mt-4" onClick={go}>Run fit check</button></>}
+      {!out && !job.running && <><p className="muted mt-3 text-sm">AI compares the job requirements with your resume and tells you honestly where you fit and what is missing. Uses 1 credit.</p><button className="btn btn-primary mt-4" onClick={go}>Run fit check</button></>}
       {job.running && <div className="mt-4"><AgentProgress pct={job.pct} label={job.label} steps={["Reading the job", "Extracting required skills", "Comparing with your resume", "AI judging your fit"]} title="Checking fit" /></div>}
       {out && <div className="mt-4 space-y-3"><div className="flex items-center gap-4"><ScoreRing score={out.score} size={88} label="fit" /><div className="text-sm">{m.insight?.experience_alignment}</div></div>
         {m.existing_skills?.length > 0 && <div><div className="muted text-xs">You have</div><div className="mt-1 flex flex-wrap gap-1.5">{m.existing_skills.map((s: string) => <span key={s} className="chip text-[#c6ff3d]">✓ {s}</span>)}</div></div>}

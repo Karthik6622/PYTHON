@@ -34,7 +34,7 @@ export class ApiFailure extends Error {
 
 export async function api<T = any>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
   const sb = supabase();
-  if (!sb) throw new ApiFailure(0, "not_configured", "The backend is not configured yet.");
+  if (!sb) throw new ApiFailure(0, "not_configured", "The service is temporarily unavailable. Please try again shortly.");
   const { data } = await sb.auth.getSession();
   const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
   if (data.session) headers.Authorization = `Bearer ${data.session.access_token}`;
@@ -63,7 +63,7 @@ export type ProgressEvent = { pct: number; label: string };
 /** Runs an AI job and reports REAL server-side progress. Resolves with the finished job; throws ApiFailure on errors (402 etc. keep their status). */
 export async function streamJob(path: string, json: unknown, onProgress: (e: ProgressEvent) => void): Promise<any> {
   const sb = supabase();
-  if (!sb) throw new ApiFailure(0, "not_configured", "The backend is not configured yet.");
+  if (!sb) throw new ApiFailure(0, "not_configured", "The service is temporarily unavailable. Please try again shortly.");
   const { data } = await sb.auth.getSession();
   const res = await fetch(`${config.apiUrl}/api${path}${path.includes("?") ? "&" : "?"}stream=1`, {
     method: "POST",

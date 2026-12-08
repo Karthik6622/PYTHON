@@ -1,4 +1,5 @@
 "use client";
+import { useEffect, useRef, useState } from "react";
 
 export const SAMPLE = {
   name: "Alex Morgan", headline: "Senior QA Automation Engineer",
@@ -52,6 +53,27 @@ export function ResumePreview({ data, template, scale = 1 }: { data: any; templa
         <div style={{ fontSize: 9.5, color: "#555", marginTop: 3 }}>{[d.contact.email, d.contact.phone, d.contact.location, ...(d.contact.links || [])].filter(Boolean).join("  |  ")}</div>
       </div>
       {(ORDER[template] || ORDER.classic_ats).map((k) => <div key={k}>{sec[k]}</div>)}
+    </div>
+  );
+}
+
+/** Scales the A4 preview to exactly fill its container width (no empty margin), with the height following the content. */
+export function FitPreview({ data, template }: { data: any; template: string }) {
+  const outer = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const [dim, setDim] = useState({ w: 595, h: 842 });
+  useEffect(() => {
+    const o = outer.current, i = inner.current;
+    if (!o || !i) return;
+    const measure = () => setDim({ w: o.clientWidth || 595, h: i.offsetHeight || 842 });
+    const ro = new ResizeObserver(measure);
+    ro.observe(o); ro.observe(i); measure();
+    return () => ro.disconnect();
+  }, []);
+  const scale = dim.w / 595;
+  return (
+    <div ref={outer} style={{ width: "100%", height: dim.h * scale, overflow: "hidden", background: "#fff" }}>
+      <div ref={inner} style={{ width: 595, transform: `scale(${scale})`, transformOrigin: "top left" }}><ResumePreview data={data} template={template} /></div>
     </div>
   );
 }

@@ -20,13 +20,13 @@ export function safeEqual(a: string, b: string): boolean {
 export const configured = (env: Env) => !!(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);
 
 async function rz(env: Env, method: string, path: string, body?: unknown): Promise<any> {
-  if (!configured(env)) throw new ApiError(503, "payments_unavailable", "Payments are not configured yet.");
+  if (!configured(env)) throw new ApiError(503, "payments_unavailable", "Payments are temporarily unavailable. Please try again shortly.");
   const res = await fetch(`https://api.razorpay.com/v1${path}`, {
     method,
     headers: { Authorization: "Basic " + btoa(`${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`), "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (res.status === 401) throw new ApiError(401, "payment_auth_failed", "Payment provider rejected our credentials.");
+  if (res.status === 401) throw new ApiError(401, "payment_auth_failed", "We could not reach the payment service. Please try again shortly.");
   if (!res.ok) throw new ApiError(500, "payment_provider_error", "The payment provider returned an error. Please try again.");
   return res.json();
 }

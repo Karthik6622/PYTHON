@@ -1,5 +1,5 @@
 import { chatJson, injectionSuspected, SYSTEM_RULES, untrusted } from "./ai";
-import { Env } from "./types";
+import { ApiError, Env } from "./types";
 
 const str = (v: any, max = 2000) => (typeof v === "string" ? v.trim().slice(0, max) : v == null ? "" : String(v).slice(0, max));
 const arr = (v: any, max = 60): string[] => (Array.isArray(v) ? v : typeof v === "string" && v ? v.split(/[,\n]/) : []).map((x) => str(x, 400)).filter(Boolean).slice(0, max);
@@ -82,6 +82,30 @@ export class AiServices {
       career_profile: o.career_profile && typeof o.career_profile === "object" ? o.career_profile : {}, personal_details: o.personal_details && typeof o.personal_details === "object" ? o.personal_details : {}, languages: objs(o.languages, 10),
       preferred_job_roles: arr(o.preferred_job_roles, 10), preferred_industry: arr(o.preferred_industry, 10),
     }, lim);
+  }
+
+  /** Rewrites a list of bullets without adding facts. Used by the improver: unverifiable output falls back to the original line. */
+  async rewriteLines(lines: string[], ctx: { role: string; company?: string; jd?: string }): Promise<string[]> {
+    const user = `Rewrite these resume lines for the role "${ctx.role}"${ctx.company ? ` at ${ctx.company}` : ""}. Start each with a strong action verb, make them concise and achievement-focused. Keep the SAME number of lines in the SAME order. Use ONLY facts that appear in the lines: never add numbers, tools, employers or results that are not there, and never use placeholders or brackets.\nReply JSON: {"lines":["..."]}\n\n${untrusted("text", lines.map((l, i) => `${i + 1}. ${l}`).join("\n"), 4000)}${ctx.jd ? "\n" + untrusted("job_description", ctx.jd, 4000) : ""}`;
+    const o = await this.call(SYSTEM_RULES, user, "premium", 2500);
+    const out = arr(o.lines, lines.length);
+    const known = new Set(numbers(lines.join(" ")));
+    return lines.map((orig, i) => {
+      const c = (out[i] || "").replace(/^\d+[.)]\s*/, "").trim();
+      const ok = c && c.length >= 12 && !/[\[\]{}]/.test(c) && numbers(c).every((n) => known.has(n)) && !injectionSuspected(c);
+      return ok ? c : orig;
+    });
+  }
+
+  async oneShot(kind: "summary" | "headline", r: Structured): Promise<string> {
+    const facts = JSON.stringify({ name: r.name, headline: r.headline, summary: r.summary, experience: r.experience.map((e: any) => ({ title: e.title, company: e.company, bullets: e.bullets.slice(0, 4) })), skills: r.skills.flatMap((g) => g.items).slice(0, 25), education: r.education.map((e: any) => e.degree) });
+    const task = kind === "summary" ? "Write ONE professional summary of 3 to 4 sentences" : "Write ONE resume headline of at most 100 characters (role | specialty | years if stated)";
+    const user = `${task} using ONLY the facts below. Never add numbers, tools or results that are not present; never use placeholders or brackets.\nReply JSON: {"text":""}\n\n${untrusted("resume_json", facts, 6000)}`;
+    const o = await this.call(SYSTEM_RULES, user, "default", 700);
+    const text = str(o.text, 900);
+    const known = new Set(numbers(JSON.stringify(r)));
+    if (!text || /[\[\]{}]/.test(text) || numbers(text).some((n) => !known.has(n)) || injectionSuspected(text)) throw new ApiError(502, "ai_failed", "We could not produce a reliable improvement this time. Your credit has been returned — please try again.");
+    return text;
   }
 
   async writing(text: string, kind: string, context: string) {
