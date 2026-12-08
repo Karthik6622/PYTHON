@@ -19,10 +19,36 @@ Browser → Cloudflare Pages (static Next.js + the API as Pages Functions, same 
 Upload → full-text extraction (PDF, DOCX, scanned images via vision) → ATS check starts automatically with real progress events streamed to the browser. The 100-point score is rule-based; AI only writes the advice. Free users get 2 AI-reviewed checks, then an instant rule-based review (always free). If the AI step fails the user still gets the score and tips, and nothing is charged. PDFs that contain link/script actions are read normally (we only extract text, never execute anything) and a note is shown.
 
 ## Job Radar
-Live listings from Remotive, Arbeitnow and RemoteOK (public APIs, cached 10 min) plus optional Adzuna (local jobs; set `ADZUNA_APP_ID/KEY`). Results are filtered by whole-word title relevance and ranked by title and skill overlap. Apply links are released only through `/api/radar/unlock`: 5 free applies, then 1 credit = 5 more. We link to employers' own pages and never apply for the user. Coverage depends on those boards; Naukri/LinkedIn/Indeed have no usable public API and scraping them would breach their terms.
+Country-aware live listings. The country comes from the top-right picker. Sources:
+- **Employer career pages** through the public Greenhouse, Lever, Ashby and SmartRecruiters job-board APIs. The India list includes companies hiring in India, such as Paytm, Meesho, CRED, Zeta, Okta, Zscaler, MongoDB and Databricks.
+- **Remote boards:** Jobicy (country filter), Remotive and RemoteOK.
+- **Arbeitnow:** EU countries.
+- **Adzuna:** optional; set `ADZUNA_APP_ID/KEY`.
+
+Each feed is cached for 15 minutes. Results show only jobs located in the chosen country, plus remote roles open to it; roles restricted to another country are excluded. City chips (with counts) filter to one city, and aliases such as Bangalore/Bengaluru and Gurgaon/Delhi NCR are recognised. A work-type filter and a date filter are also available. Listings are ranked by title relevance and skill overlap.
+
+Hovering over or clicking a job loads its full description, with extracted highlights: salary, experience, employment type, education, required skills, and which of those skills the resume has. The fit check (1 credit) reads the full description and reports a score that blends the listing match with skill coverage, and shows that breakdown.
+
+Apply links are released only through `/api/radar/unlock`: 5 free applies, then 1 credit = 5 more. We link to employers' own pages and never apply for the user. Naukri, LinkedIn and Indeed have no usable public API, and scraping them would breach their terms.
 
 ## Naukri Profile Studio
-Builds a full Naukri-style profile (photo, headline, skills, employment, education, IT skills, projects, summary, accomplishments, career profile, personal details, languages), editable, with "create new" or "update existing". The photo is taken from a DOCX resume when present, or uploaded. Naukri has no public API, so we do **not** create accounts or publish for the user; every section has a Copy button and the profile can be downloaded for pasting.
+Builds a full Naukri-style profile (photo, headline, skills, employment, education, IT skills, projects, summary, accomplishments, career profile, personal details, languages), editable, with "create new" or "update existing". The photo is taken from a DOCX resume when present, or uploaded. Naukri has no public API for creating or updating profiles, so we do **not** create accounts or publish for the user. There is no "open Naukri" link either. Every section has a Copy button, and the complete profile can be downloaded for pasting.
+
+## Job-targeted ATS
+The user gives a job title, a job description, or both. With only a title, the AI lists the skills employers usually ask for in that role. The job score keeps the general rubric and blends content strength 50/50 with job-keyword coverage, so it stays within about 12 points of the general score. The result shows the general score alongside, plus the skills found and missing, and links to the Resume Improver with the job pre-filled for tailoring and download.
+
+## Credits
+Every action that uses a credit shows a cost tag with the balance in its tooltip. After a charged action the user sees "1 credit used · N left". Billing lists the full credit history (what each credit was used for, plus refunds), read from the ledger.
+
+## Templates
+There are 18 templates (3 free) in `api/src/templates.ts`, with a copy in `frontend/src/lib/templates.ts`; a test fails if the two drift apart. Each template defines:
+- header style (left, centre, colour band or split);
+- heading style (rule, accent bar, pill, spaced caps or underline);
+- skills style (inline, chips or list);
+- font, accent colour and section order;
+- an optional left or right sidebar for skills, education and certifications.
+
+The on-screen preview and the PDF renderer (`docs.ts`) both read this one definition, so downloads match the preview. DOCX export stays single-column for maximum ATS compatibility and editability, but uses the template's colour and font.
 
 ## Security model
 - Identity comes only from Supabase validating the session token server-side; unverified emails are refused. The browser never sends a user id.
@@ -37,6 +63,6 @@ Builds a full Naukri-style profile (photo, headline, skills, employment, educati
 - **The "Test Mode" ribbon** appears because the keys are `rzp_test_…`; it disappears with live keys.
 
 ## Testing
-`api/tests` (30 tests): auth, IDOR, upload attacks, credits/refunds, streaming progress, rule-based fallback, payments (signature, tampering, replay, webhook, refund), currencies, job radar and unlock metering, builder AI guards, admin, and the multi-file store (partial writes, migration, conflict retry). The UI flows were also run end to end in a real browser (upload → auto ATS → radar → Naukri → builder → export → templates → currency) against mocked AI/auth.
+`api/tests` (55 tests, including all 18 templates rendered to PDF and DOCX): auth, IDOR, upload attacks, credits/refunds, streaming progress, rule-based fallback, payments (signature, tampering, replay, webhook, refund), currencies, job radar and unlock metering, builder AI guards, admin, and the multi-file store (partial writes, migration, conflict retry). The UI flows were also run end to end in a real browser (upload → auto ATS → radar → Naukri → builder → export → templates → currency) against mocked AI/auth.
 
 ATS scores are rubric estimates, not official scores or hiring guarantees.

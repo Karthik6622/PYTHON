@@ -9,6 +9,18 @@ export const Title = ({ children, sub, right }: { children: React.ReactNode; sub
   <div className="mb-6 flex flex-wrap items-end justify-between gap-3"><div><h1 className="text-2xl font-bold tracking-tight md:text-3xl">{children}</h1>{sub && <p className="muted mt-1 max-w-2xl text-sm">{sub}</p>}</div>{right}</div>
 );
 export const Card = ({ children, className, style }: { children: React.ReactNode; className?: string; style?: React.CSSProperties }) => <div className={cn("glass p-5", className)} style={style}>{children}</div>;
+
+/** Small cost badge shown on every action that uses credits, with a tooltip showing the balance. */
+export function CreditTag({ cost = 1, free, className }: { cost?: number; free?: string; className?: string }) {
+  const { me } = useApp();
+  const bal = me?.credits ?? 0;
+  if (free) return <span className={cn("chip whitespace-nowrap !px-2 !py-0.5 text-[10px] text-[#c6ff3d]", className)} title={free}>FREE</span>;
+  return (
+    <span className={cn("chip whitespace-nowrap !px-2 !py-0.5 font-mono text-[10px] text-[#ffb84d]", className)} title={`Uses ${cost} credit${cost > 1 ? "s" : ""}. You have ${bal}. If the AI fails, the credit is returned automatically.`}>
+      {cost} credit{cost > 1 ? "s" : ""}
+    </span>
+  );
+}
 export const Skeleton = ({ rows = 2 }: { rows?: number }) => <div className="space-y-3"><div className="skeleton h-8 w-1/2" />{Array.from({ length: rows }, (_, i) => <div key={i} className="skeleton h-20" />)}</div>;
 export const Empty = ({ text, action }: { text: string; action?: React.ReactNode }) => <Card className="text-center"><p className="muted text-sm">{text}</p>{action && <div className="mt-3">{action}</div>}</Card>;
 
@@ -64,7 +76,7 @@ export function AgentProgress({ pct, label, steps, title = "Working on it" }: { 
 
 /** Runs a streamed AI job and exposes progress for <AgentProgress/>. */
 export function useStreamJob() {
-  const { guard, refresh } = useApp();
+  const { guard, refresh, notify } = useApp();
   const [state, setState] = useState<{ running: boolean; pct: number; label: string }>({ running: false, pct: 0, label: "" });
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -73,10 +85,11 @@ export function useStreamJob() {
     try {
       const job = await streamJob(path, body, (e: ProgressEvent) => alive.current && setState({ running: true, pct: e.pct, label: e.label }));
       await refresh();
+      if (job.charged) notify(`${job.charged} credit used · ${job.credits_left} left`);
       return job.result;
     } catch (e) { guard(e); await refresh(); return null; }
     finally { alive.current && setState((s) => ({ ...s, running: false })); }
-  }, [guard, refresh]);
+  }, [guard, refresh, notify]);
   return { ...state, run };
 }
 

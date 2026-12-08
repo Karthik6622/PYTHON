@@ -7,7 +7,7 @@ import { CountryPicker } from "@/components/country";
 import { PRICES, currencyOf, detectCountry, money } from "@/lib/geo";
 
 const nav = [["Features", "#features"], ["How it works", "#how"], ["Pricing", "#pricing"], ["FAQ", "#faq"]];
-const ticker = ["AUTO ATS CHECK", "LIVE JOB RADAR", "NAUKRI-STYLE PROFILE", "AI RESUME BUILDER", "TRUTH-CHECKED REWRITES", "6 ATS-SAFE TEMPLATES", "PAY ONCE · GLOBAL"];
+const ticker = ["AUTO ATS CHECK", "LIVE JOB RADAR", "NAUKRI-STYLE PROFILE", "AI RESUME BUILDER", "TRUTH-CHECKED REWRITES", "18 PRO TEMPLATES", "PAY ONCE · GLOBAL"];
 
 const bento = [
   [ScanLine, "Auto ATS the moment you upload", "Drop a PDF or DOCX. We read every page and AI scores it on a transparent 100-point rubric — with a live progress bar and fixes you can act on.", "col-span-2", "53,232,255"],
@@ -52,10 +52,10 @@ const ldJson = {
 };
 
 const planInfo = [
-  ["free", "Free", "2 AI-reviewed ATS checks", ["Instant rule-based ATS score, always", "5 free job applies", "8 free AI writing assists"]],
-  ["starter", "Starter", "5 credits", ["Detailed ATS + job-targeted scoring", "Job fit checks", "PDF export · unlimited AI assists"]],
-  ["professional", "Professional", "20 credits", ["Premium AI resume rewriting", "Naukri Profile Studio", "DOCX + premium templates"]],
-  ["premium", "Premium", "50 credits", ["Advanced matching", "Version history", "Everything in Professional"]],
+  ["free", "Free", "2 AI-reviewed ATS checks", ["Instant ATS score, always free", "Free Resume Improver fixes", "5 job applies · 3 templates"]],
+  ["starter", "Starter", "5 credits", ["AI-reviewed & job-targeted ATS", "AI fit check on any job", "Unlimited AI writing assists"]],
+  ["professional", "Professional", "20 credits", ["AI resume rewrites, before/after", "Naukri Profile Studio", "18 pro templates + DOCX"]],
+  ["premium", "Premium", "50 credits", ["Lowest price per credit", "Version history", "Everything in Professional"]],
 ] as const;
 
 export default function Home() {

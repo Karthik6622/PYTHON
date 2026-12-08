@@ -24,7 +24,7 @@ export function Improver() {
   const { me, go, guard, notify, refresh, nav } = useApp();
   const tpls = useLoad<any[]>("/templates");
   const [rid, setRid] = useState<string>(nav.arg?.resume || "");
-  const [jd, setJd] = useState("");
+  const [jd, setJd] = useState<string>(nav.arg?.jd || "");
   const [d, setD] = useState<View | null>(null);
   const [open, setOpen] = useState<string>("");
   const [filter, setFilter] = useState<"all" | "free" | "paid">("all");
@@ -96,7 +96,7 @@ export function Improver() {
 
     <Card className="mb-5"><div className="grid gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end">
       <div><span className="muted text-xs">Resume</span><ResumePicker value={rid} onChange={setRid} /></div>
-      <label className="block"><span className="muted text-xs">Target job description (optional — unlocks tailoring)</span><input className="input mt-1" value={jd} onChange={(e) => setJd(e.target.value)} placeholder="Paste a job description" /></label>
+      <label className="block"><span className="muted text-xs">Target job title or description (optional — unlocks tailoring)</span><input className="input mt-1" value={jd} onChange={(e) => setJd(e.target.value)} onBlur={() => d && load()} placeholder="e.g. Automation Test Engineer, or paste a job description" /></label>
       <button className="btn" disabled={!rid || working} onClick={() => load()}>Refresh</button>
     </div></Card>
 
@@ -172,7 +172,7 @@ export function Improver() {
           <button className="btn" disabled={working} onClick={() => download("docx")}>{busy === "docx" ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}DOCX</button>
           <button className="btn" disabled={working} onClick={openBuilder}><PenTool size={15} />Edit in Builder</button>
         </div>
-        <div className="flex flex-wrap gap-2">{tpls.data?.filter((t) => !t.locked).map((t) => <button key={t.id} className={cn("chip cursor-pointer", template === t.id && "!border-[#35e8ff] !bg-[#35e8ff]/10 text-[#35e8ff]")} onClick={() => setTemplate(t.id)}>{t.name}</button>)}</div>
+        <div className="flex flex-wrap items-center gap-2"><span className="muted text-xs">Template</span><select className="input !w-auto !py-1.5 text-sm" value={template} onChange={(e) => setTemplate(e.target.value)} aria-label="Template">{tpls.data?.map((t) => <option key={t.id} value={t.id}>{t.name}{t.locked ? " (Pro)" : ""}</option>)}</select>{tpls.data?.find((t) => t.id === template)?.locked && <span className="text-xs text-[#ffd37d]">Pro template — preview free, export needs Professional</span>}</div>
         <div className="overflow-auto rounded-2xl border border-white/10 shadow-2xl" style={{ maxHeight: "78vh" }}><FitPreview data={d.content} template={template} /></div>
       </div>
     </div>}

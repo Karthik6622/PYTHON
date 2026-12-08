@@ -46,6 +46,13 @@ export class AiServices {
     return { title: str(o.title, 160), required_skills: arr(o.required_skills, 40), preferred_skills: arr(o.preferred_skills, 40), tools: arr(o.tools, 40), domain: arr(o.domain, 10), responsibilities: arr(o.responsibilities, 15), education: arr(o.education, 5), min_experience_years: typeof o.min_experience_years === "number" ? o.min_experience_years : null };
   }
 
+  /** When the user gives only a job title: the skills employers commonly ask for in that role, so a job-targeted score is still meaningful. */
+  async typicalRequirements(title: string, hint = "") {
+    const user = `List the skills employers most commonly ask for in job postings for the role "${title}".${hint ? ` Extra context from the user: ${hint.slice(0, 300)}` : ""}\nReply JSON: {"title":"","required_skills":[],"preferred_skills":[],"tools":[]}\nGive 6 to 10 required skills and 5 to 8 preferred skills as short names (e.g. 'Selenium', 'REST APIs', 'SQL'). Only widely expected skills for this role.\n\n${untrusted("job_title", title, 200)}`;
+    const o = await this.call(SYSTEM_RULES, user, "fast", 900, 40_000);
+    return { title: str(o.title, 160) || title, required_skills: arr(o.required_skills, 12), preferred_skills: arr(o.preferred_skills, 10), tools: arr(o.tools, 10), domain: [], responsibilities: [], education: [], min_experience_years: null };
+  }
+
   async advice(text: string, report: any) {
     const issues = Object.values(report.categories).flatMap((c: any) => c.checks.filter((k: any) => !k.passed).map((k: any) => k.check)).slice(0, 20);
     const user = `A scoring engine already scored this resume. Do NOT output a score. Explain how to improve it.\nChecks that failed: ${JSON.stringify(issues)}\nMissing sections: ${JSON.stringify(report.missing_sections)}\nFormatting issues: ${JSON.stringify(report.formatting_issues)}\nReply JSON: {"strengths":[],"issues":[],"recommendations":[{"area":"","severity":"high|medium|low","issue":"what is wrong","why":"why it matters","how":"how to improve","suggested_wording":"wording built ONLY from facts in the resume; if a fact is missing write a template with [brackets] for the user to fill"}],"keyword_suggestions":[]}\nGive 5 to 8 recommendations. Never invent facts, numbers or skills.\n\n${untrusted("resume", text)}`;

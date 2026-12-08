@@ -1,10 +1,10 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Copy, ExternalLink, Lock, Plus, Save, Sparkles, Trash2 } from "lucide-react";
+import { Camera, Copy, Lock, Plus, Save, Sparkles, Trash2 } from "lucide-react";
 import { api, saveFile } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
-import { AgentProgress, Card, Empty, Skeleton, Title, useLoad, useStreamJob } from "./ui";
+import { AgentProgress, Card, CreditTag, Empty, Skeleton, Title, useLoad, useStreamJob } from "./ui";
 import { ResumePicker } from "./panes";
 
 const LIM = { headline: 120, summary: 1000 };
@@ -76,7 +76,7 @@ export function NaukriStudio() {
         {(["role", "experience", "technologies", "industry", "location"] as const).map((k) => <input key={k} className="input" placeholder={{ role: "Target role", experience: "Total experience (e.g. 5 Years)", technologies: "Key technologies", industry: "Preferred industry", location: "Preferred location" }[k]} value={opt[k]} onChange={(e) => setOpt({ ...opt, [k]: e.target.value })} />)}
         <select className="input" value={opt.focus} onChange={(e) => setOpt({ ...opt, focus: e.target.value })} aria-label="Focus">{[["balanced", "Balanced focus"], ["ai", "AI / GenAI"], ["qa", "QA automation"], ["python", "Python"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
       </div>
-      <button className="btn btn-primary" disabled={!rid || job.running || locked || (mode === "update" && !existing)} onClick={generate}><Sparkles size={16} />{mode === "new" ? "Generate new profile" : "Update profile with AI"} (1 credit)</button>
+      <button className="btn btn-primary" disabled={!rid || job.running || locked || (mode === "update" && !existing)} onClick={generate}><Sparkles size={16} />{mode === "new" ? "Generate new profile" : "Update profile with AI"} <CreditTag /></button>
     </Card>
 
     {job.running && <div className="mt-5"><AgentProgress pct={job.pct} label={job.label} steps={["Reading your resume", "Writing headline & summary", "Building employment & projects", "Mapping skills", "Formatting your profile"]} title="Building your profile" /></div>}
@@ -165,9 +165,9 @@ export function NaukriStudio() {
               {asList(s.languages).map((l: any, i: number) => <div key={i} className="mb-2 grid gap-2 sm:grid-cols-[1fr_1fr_auto]"><Fld label="Language" value={l.language} onChange={(v) => set((c) => { c.sections.languages[i].language = v; })} /><Fld label="Proficiency" value={l.proficiency} onChange={(v) => set((c) => { c.sections.languages[i].proficiency = v; })} /><button className="btn self-end" aria-label="Remove" onClick={() => set((c) => { c.sections.languages.splice(i, 1); })}><Trash2 size={14} /></button></div>)}</Sec>
 
             <Card className="space-y-3 border-[#35e8ff]/30">
-              <h3 className="text-lg font-bold">Publish to Naukri</h3>
-              <p className="muted text-sm">Everything above is formatted to paste straight into Naukri, and we never log in to your accounts. Use the Copy buttons on each section, or download the whole profile, then open your Naukri profile page and paste — about 3 minutes.</p>
-              <div className="flex flex-wrap gap-3"><button className="btn" onClick={async () => { try { const d = await api(`/naukri/${cur.id}/download`, { method: "POST" }); saveFile(d.url, d.filename); } catch (e) { guard(e); } }}>Download profile (.txt)</button><a className="btn btn-primary" href="https://www.naukri.com/mnjuser/profile" target="_blank" rel="noopener noreferrer">Open my Naukri profile <ExternalLink size={14} /></a></div>
+              <h3 className="text-lg font-bold">Use it on Naukri</h3>
+              <p className="muted text-sm">Every section above is formatted to paste straight into your Naukri profile. Use the Copy button on each section, or download the complete profile — updating takes about 3 minutes. We never log in to your accounts.</p>
+              <div className="flex flex-wrap gap-3"><button className="btn btn-primary" onClick={async () => { try { const d = await api(`/naukri/${cur.id}/download`, { method: "POST" }); saveFile(d.url, d.filename); } catch (e) { guard(e); } }}>Download complete profile (.txt)</button></div>
             </Card>
           </div>
         </div>

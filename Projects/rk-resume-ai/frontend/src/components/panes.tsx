@@ -5,7 +5,7 @@ import { api, config, saveFile, supabase } from "@/lib/api";
 import { PRICES, money } from "@/lib/geo";
 import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
-import { AgentProgress, Card, Empty, ScoreRing, Skeleton, Title, useLoad, useStreamJob } from "./ui";
+import { AgentProgress, Card, CreditTag, Empty, ScoreRing, Skeleton, Title, useLoad, useStreamJob } from "./ui";
 
 const ATS_STEPS = ["Reading your resume", "Scoring structure & contact", "Checking keywords & wording", "AI review", "Compiling your report"];
 const CATS: Record<string, string> = { parsing: "Parsing", structure: "Structure", completeness: "Completeness", keywords: "Keywords", clarity: "Clarity" };
@@ -67,7 +67,7 @@ export function AtsReport({ a }: { a: any }) {
 
 /* ================================================================= Resume Lab: upload → automatic ATS */
 export function Resumes() {
-  const { guard, notify, go } = useApp();
+  const { me, guard, notify, go } = useApp();
   const list = useLoad<any[]>("/resumes");
   const analyses = useLoad<any[]>("/analyses");
   const job = useStreamJob();
@@ -106,8 +106,9 @@ export function Resumes() {
   }
 
   const busy = !!uploading || job.running;
+  const atsTag = (me?.tier ?? 0) >= 1 ? <CreditTag className="ml-1" /> : (me?.free_ats_remaining ?? 0) > 0 ? <CreditTag free={`AI-reviewed check — ${me.free_ats_remaining} free left`} className="ml-1" /> : <CreditTag free="Instant rule-based review — always free" className="ml-1" />;
   return (<>
-    <Title sub="Drop your resume — we read it completely, then the ATS check runs automatically.">Resume Lab</Title>
+    <Title sub={(me?.tier ?? 0) >= 1 ? "Drop your resume — we read it completely, then the AI-reviewed ATS check runs automatically (1 credit)." : "Drop your resume — we read it completely, then the ATS check runs automatically."} right={<span className="flex items-center gap-2 text-xs"><span className="muted">ATS check:</span>{atsTag}</span>}>Resume Lab</Title>
     <div
       className={cn("dropzone glass cursor-pointer rounded-3xl p-8 text-center md:p-12", over && "over")}
       onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
@@ -132,7 +133,7 @@ export function Resumes() {
         <div className="flex min-w-0 items-center gap-3"><div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white/5"><FileText size={20} /></div><div className="min-w-0"><b className="block truncate">{r.filename}</b><div className="muted text-xs">{r.pages} pages · {r.words} words · {r.sections.slice(0, 4).join(", ")}</div></div></div>
         <div className="flex items-center gap-2">{bestScore(r.id) !== undefined && <span className="chip font-mono text-[#c6ff3d]">ATS {bestScore(r.id)}</span>}
           <button className="btn" disabled={busy} onClick={() => open(r)}>{bestScore(r.id) !== undefined ? "View report" : "Analyze"}</button>
-          <button className="btn" disabled={busy} onClick={() => analyze(r)} title="Run a fresh analysis">Re-run</button>
+          <button className="btn" disabled={busy} onClick={() => analyze(r)} title="Run a fresh analysis">Re-run {atsTag}</button>
           <button className="btn" aria-label="Delete" onClick={async () => { if (confirm("Delete this resume and its reports?")) { await api(`/resumes/${r.id}`, { method: "DELETE" }); if (active?.id === r.id) { setActive(null); setReport(null); } list.reload(); analyses.reload(); } }}><Trash2 size={14} /></button></div>
       </Card>)) : <Empty text="No resumes yet — drop one above to get your instant ATS analysis." />}</div>
   </>);
@@ -148,16 +149,49 @@ export function ResumePicker({ value, onChange }: { value: string; onChange: (v:
 }
 
 export function Analyzer() {
+  const { me, go: nav } = useApp();
   const [rid, setRid] = useState(""); const [jd, setJd] = useState(""); const [title, setTitle] = useState(""); const [res, setRes] = useState<any>(null);
   const job = useStreamJob();
-  async function go() { setRes(null); const r = await job.run("/jobs/ats", { resume_id: rid, job_description: jd, job_title: title }); if (r) setRes(await api(`/analyses/${r.analysis_id}`)); }
+  const paid = (me?.tier ?? 0) >= 1;
+  const ready = !!rid && (title.trim().length >= 2 || jd.trim().length >= 40);
+  async function run() { setRes(null); const r = await job.run("/jobs/ats", { resume_id: rid, job_description: jd.trim(), job_title: title.trim() }); if (r) setRes(await api(`/analyses/${r.analysis_id}`)); }
+  const kd = res?.report?.keyword_detail || {};
+  const general = res?.report?.general_score;
   return (<>
-    <Title sub="Paste a job description to score your resume against what that employer asks for (1 credit).">Job-targeted ATS check</Title>
-    <Card className="space-y-3"><ResumePicker value={rid} onChange={setRid} /><input className="input" placeholder="Job title (optional)" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={160} />
-      <textarea className="input min-h-32" placeholder="Paste the full job description" value={jd} onChange={(e) => setJd(e.target.value)} maxLength={20000} />
-      <button className="btn btn-primary" disabled={!rid || jd.trim().length < 40 || job.running} onClick={go}><Rocket size={16} />Analyze against this job</button></Card>
-    {job.running && <div className="mt-5"><AgentProgress pct={job.pct} label={job.label} steps={["Reading your resume", "Understanding the job description", "Scoring keywords & structure", "AI review", "Compiling your report"]} title="Job-targeted analysis" /></div>}
-    {res && !job.running && <div className="mt-6"><AtsReport a={res} /></div>}
+    <Title sub="Score your resume for a specific role. Enter the job title, and paste the job description for the most accurate result.">Job-targeted ATS check</Title>
+    <Card className="space-y-3">
+      <ResumePicker value={rid} onChange={setRid} />
+      <label className="block"><span className="muted text-xs">Job title</span><input className="input mt-1" placeholder="e.g. Automation Test Engineer" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={160} /></label>
+      <label className="block"><span className="muted text-xs">Job description (recommended)</span><textarea className="input mt-1 min-h-32" placeholder="Paste the full job description from the posting for the most accurate keyword match" value={jd} onChange={(e) => setJd(e.target.value)} maxLength={20000} /></label>
+      {jd.trim().length > 0 && jd.trim().length < 40 && <p className="text-xs text-[#ffd37d]">That description is very short, so we will mainly use the job title. Paste the full posting for a precise match.</p>}
+      <div className="flex flex-wrap items-center gap-3">
+        <button className="btn btn-primary" disabled={!ready || job.running || !paid} onClick={run}><Rocket size={16} />Analyze for this job</button>
+        {paid ? <CreditTag /> : <span className="muted text-xs">Available on paid plans. <button className="text-[#35e8ff]" onClick={() => nav("billing")}>See plans</button></span>}
+        {!ready && <span className="muted text-xs">Enter a job title or paste a description to continue.</span>}
+      </div>
+    </Card>
+    {job.running && <div className="mt-5"><AgentProgress pct={job.pct} label={job.label} steps={["Reading your resume", "Understanding the role", "Scoring keywords & structure", "AI review", "Compiling your report"]} title="Job-targeted analysis" /></div>}
+    {res && !job.running && <div className="mt-6 space-y-5">
+      <Card className="hud">
+        <div className="flex flex-wrap items-center gap-6">
+          <ScoreRing score={res.score} size={120} />
+          <div className="min-w-[220px] flex-1">
+            <b className="text-lg">Match for {res.report?.job_title || title || "this role"}</b>
+            {general !== undefined && <p className="muted mt-1 text-sm">Your general ATS score is <b className="text-white">{general}</b>. For this role it is <b className="text-white">{res.score}</b> — the difference comes only from how well your resume covers this job&apos;s keywords.</p>}
+            {kd.required_coverage !== null && kd.required_coverage !== undefined && <div className="mt-3"><div className="flex justify-between text-xs"><span>Required skills covered</span><span className="font-mono">{kd.required_coverage}%</span></div><div className="bar !h-2"><i style={{ width: `${kd.required_coverage}%` }} /></div></div>}
+          </div>
+        </div>
+        {(kd.matching?.length > 0 || kd.missing_required?.length > 0) && <div className="mt-5 grid gap-4 md:grid-cols-2">
+          <div><div className="muted text-xs">Already in your resume</div><div className="mt-1.5 flex flex-wrap gap-1.5">{(kd.matching || []).map((s: string) => <span key={s} className="chip text-[#c6ff3d]">✓ {s}</span>)}</div></div>
+          <div><div className="muted text-xs">Asked for, not found in your resume</div><div className="mt-1.5 flex flex-wrap gap-1.5">{[...(kd.missing_required || []), ...(kd.missing_preferred || [])].slice(0, 16).map((s: string) => <span key={s} className="chip text-[#ffd37d]">{s}</span>)}</div>
+            <p className="muted mt-2 text-xs">Add these only if you genuinely have the experience — honest keywords get past ATS and survive the interview.</p></div>
+        </div>}
+      </Card>
+      <button className="glass glow-card flex w-full items-center justify-between gap-4 p-5 text-left !border-[#c6ff3d]/40" onClick={() => nav("improver", { resume: rid, jd: jd.trim().length >= 40 ? jd : `${title}\n${jd}`.trim() })}>
+        <span><b className="text-lg neon">Tailor my resume to this job →</b><span className="muted mt-1 block text-sm">Apply job-specific improvements in one click, see the score rise, and download the tailored resume.</span></span><Sparkles className="shrink-0 text-[#c6ff3d]" />
+      </button>
+      <AtsReport a={res} />
+    </div>}
   </>);
 }
 
@@ -210,13 +244,25 @@ export function Billing() {
     } catch (e) { setBusyPlan(""); guard(e); }
   }
   return (<>
-    <Title sub={`Prices shown in ${currency}. Change country from the top-right picker. Cards, UPI and wallets are supported; international cards work in every listed currency.`}>Credits &amp; Billing</Title>
-    <Card className="mb-6"><div className="flex flex-wrap gap-8"><div><div className="muted text-sm">Plan</div><b className="capitalize">{me?.plan}</b></div><div><div className="muted text-sm">Credits</div><b>{me?.credits ?? 0}</b></div><div><div className="muted text-sm">Expires</div><b>{me?.credits_expire_at ? new Date(me.credits_expire_at).toLocaleDateString() : "—"}</b></div><div><div className="muted text-sm">Free job applies left</div><b>{me?.free_applies ?? 0}</b></div></div></Card>
-    {plans.loading ? <Skeleton /> : <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{plans.data?.plans?.filter((p: any) => p.price_inr > 0).map((p: any, i: number) => (
-      <Card key={p.id} className={cn("glow-card", i === 1 && "hud")}><h3 className="font-bold">{p.name}</h3><div className="mt-1 text-4xl font-extrabold">{money(PRICES[p.id]?.[currency] ?? p.prices?.[currency] ?? 0, currency)}</div><div className="muted text-sm">{p.credits} credits · valid 365 days</div>
-        <ul className="muted mt-3 space-y-1 text-xs">{p.features.map((f: string) => <li key={f}>✓ {f}</li>)}</ul>
-        <button className="btn btn-primary mt-4 w-full" disabled={!plans.data.payments_enabled || !!busyPlan} onClick={() => buy(p.id)}>{busyPlan === p.id ? "Opening checkout…" : plans.data.payments_enabled ? "Buy now" : "Payments not enabled"}</button></Card>))}</div>}
-    <p className="muted mt-4 text-xs">{plans.data?.policy}</p>
+    <Title sub={`Prices shown in ${currency} for your country — change it from the top-right picker. Cards, UPI, net banking and wallets are supported.`}>Credits &amp; Billing</Title>
+    <Card className="mb-6"><div className="flex flex-wrap items-center gap-8"><div><div className="muted text-sm">Plan</div><b className="capitalize">{me?.plan}</b></div><div><div className="muted text-sm">Credits</div><b className="text-2xl text-[#c6ff3d]">{me?.credits ?? 0}</b></div><div><div className="muted text-sm">Valid until</div><b>{me?.credits_expire_at ? new Date(me.credits_expire_at).toLocaleDateString() : "—"}</b></div><div><div className="muted text-sm">Free job applies left</div><b>{me?.free_applies ?? 0}</b></div>{(me?.tier ?? 0) === 0 && <p className="ml-auto max-w-sm text-sm text-[#ffd37d]">You are on the Free plan. One small pack unlocks AI rewrites, job-targeted ATS and fit checks.</p>}</div></Card>
+    {plans.loading ? <Skeleton /> : <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{plans.data?.plans?.filter((p: any) => p.price_inr > 0).map((p: any) => {
+      const price = PRICES[p.id]?.[currency] ?? p.prices?.[currency] ?? 0;
+      const popular = p.id === "professional";
+      const base = (PRICES.starter?.[currency] ?? 0) / 5;
+      const save = base ? Math.round(100 - (100 * price) / p.credits / base) : 0;
+      return (
+      <Card key={p.id} className={cn("glow-card relative flex flex-col", popular && "hud !border-[#c6ff3d]/50")}>
+        {popular && <span className="absolute -top-3 left-5 rounded-full bg-gradient-to-r from-[#c6ff3d] to-[#35e8ff] px-3 py-0.5 text-[11px] font-bold text-[#04110a]">MOST POPULAR</span>}
+        <div className="flex items-center justify-between"><h3 className="font-bold">{p.name}</h3>{save > 0 && <span className="chip !py-0.5 text-[11px] text-[#c6ff3d]">Save {save}%</span>}</div>
+        <div className="mt-1 text-4xl font-extrabold">{money(price, currency)}</div>
+        <div className="muted text-sm">{p.credits} credits · {money(Math.round((price / p.credits) * 100) / 100, currency)} per credit · valid 365 days</div>
+        <ul className="mt-3 flex-1 space-y-1.5 text-sm">{p.features.map((f: string) => <li key={f} className="flex gap-2"><span className="text-[#c6ff3d]">✓</span><span className="text-white/85">{f}</span></li>)}</ul>
+        <button className="btn btn-primary mt-4 w-full" disabled={!plans.data.payments_enabled || !!busyPlan} onClick={() => buy(p.id)}>{busyPlan === p.id ? "Opening checkout…" : plans.data.payments_enabled ? `Get ${p.credits} credits` : "Payments not enabled"}</button></Card>); })}</div>}
+    <Card className="mt-6"><h2 className="font-semibold">What a credit gets you</h2>
+      <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">{[["AI-reviewed ATS check", "1 credit"], ["Job-targeted ATS check", "1 credit"], ["AI fit check on a live job", "1 credit"], ["AI rewrite in the Resume Improver", "1 credit"], ["Naukri profile, generated or refreshed", "1 credit"], ["5 more job applies", "1 credit"], ["Free Improver fixes, instant ATS score, builder AI on paid plans", "Free"]].map(([a, c]) => <div key={a} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[.03] px-3 py-2"><span>{a}</span><span className={cn("chip shrink-0 whitespace-nowrap !py-0.5 font-mono text-[11px]", c === "Free" ? "text-[#c6ff3d]" : "text-[#ffb84d]")}>{c}</span></div>)}</div>
+      <p className="muted mt-3 text-xs">{plans.data?.policy} If an AI action fails, its credit is returned automatically.</p></Card>
+    <Card className="mt-6"><h2 className="font-semibold">Credit history</h2>{bill.data?.transactions?.length ? <div className="mt-2 max-h-80 overflow-auto"><table className="w-full text-sm"><tbody>{bill.data.transactions.map((l: any) => <tr key={l.id} className="border-t border-white/10"><td className="muted py-1.5 pr-3 font-mono text-xs">{new Date(l.at).toLocaleString()}</td><td>{l.label}</td><td className={cn("text-right font-mono", l.change > 0 ? "text-[#c6ff3d]" : "text-[#ffb84d]")}>{l.change > 0 ? `+${l.change}` : l.change}</td><td className="muted pl-3 text-right font-mono text-xs">bal {l.balance_after}</td></tr>)}</tbody></table></div> : <p className="muted mt-2 text-sm">No credit activity yet.</p>}</Card>
     <Card className="mt-6"><h2 className="font-semibold">Payment history</h2>{bill.data?.payments?.length ? <table className="mt-2 w-full text-sm"><tbody>{bill.data.payments.map((p: any) => <tr key={p.id} className="border-t border-white/10"><td className="muted py-1.5">{new Date(p.created_at).toLocaleDateString()}</td><td className="capitalize">{p.plan}</td><td>{money(p.amount_inr, p.currency)}</td><td className="capitalize">{p.status}</td></tr>)}</tbody></table> : <p className="muted mt-2 text-sm">No payments yet.</p>}</Card>
   </>);
 }

@@ -71,21 +71,23 @@ export function scoreResume(parsed: Parsed, requirements?: any) {
 
   let mode = "general";
   let detail: any = {};
+  const bl = text.split(/\n\s*[\u2022\-\u2013*\u25aa\u25cf\u25e6]\s+/).slice(1).map((b) => b.trim());
+  const first = bl.map((b) => (b.split(/\s+/)[0] || "").toLowerCase().replace(/[.,;:]/g, "")).filter(Boolean);
+  const verb = first.filter((w) => ACTION_VERBS.has(w) || w.endsWith("ed")).length / Math.max(1, first.length);
+  const numbered = bl.filter((b) => NUM.test(b)).length / Math.max(1, bl.length);
+  const general = grade([
+    [verb >= 0.6, 8, "Bullets start with strong action verbs"],
+    [numbered >= 0.25, 8, "Some achievements are quantified with real numbers"],
+    [(s.skills || "").split(/[,;|\u2022\n]/).length >= 8, 5, "Skills section lists 8+ distinct skills"],
+    [bl.length >= 8, 4, "Enough achievement bullets (8+)"],
+  ], WEIGHTS.keywords);
   if (requirements && ((requirements.required_skills || []).length || (requirements.preferred_skills || []).length)) {
     const [sc, checks, d] = keywordScore(requirements, text);
-    cats.keywords = { score: sc, max: WEIGHTS.keywords, checks, label: "Keyword relevance (job-specific)" };
+    // Half content strength, half job keywords: a job-targeted score stays close to the general score (at most ~12 points apart) while still reflecting the job.
+    cats.keywords = { score: Math.round((general[0] + sc) / 2), max: WEIGHTS.keywords, checks: [...checks, ...general[1]], label: "Keywords & content (job-specific)", job_keyword_score: sc };
     detail = d; mode = "job_specific";
   } else {
-    const bl = text.split(/\n\s*[•\-–*▪●◦]\s+/).slice(1).map((b) => b.trim());
-    const first = bl.map((b) => (b.split(/\s+/)[0] || "").toLowerCase().replace(/[.,;:]/g, "")).filter(Boolean);
-    const verb = first.filter((w) => ACTION_VERBS.has(w) || w.endsWith("ed")).length / Math.max(1, first.length);
-    const numbered = bl.filter((b) => NUM.test(b)).length / Math.max(1, bl.length);
-    add("keywords", grade([
-      [verb >= 0.6, 8, "Bullets start with strong action verbs"],
-      [numbered >= 0.25, 8, "Some achievements are quantified with real numbers"],
-      [(s.skills || "").split(/[,;|•\n]/).length >= 8, 5, "Skills section lists 8+ distinct skills"],
-      [bl.length >= 8, 4, "Enough achievement bullets (8+)"],
-    ], WEIGHTS.keywords), "Content strength (general, not job-specific)");
+    add("keywords", general, "Content strength (general, not job-specific)");
   }
   const total = Object.values(cats).reduce((a: number, x: any) => a + x.score, 0);
   const missing = ["summary", "experience", "education", "skills", "projects", "certifications"].filter((k) => !has(k));

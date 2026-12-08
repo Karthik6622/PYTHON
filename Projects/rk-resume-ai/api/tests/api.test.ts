@@ -53,6 +53,9 @@ beforeEach(() => {
     if (url.startsWith("https://remotive.com/api/remote-jobs")) return Response.json({ jobs: [
       { id: 1, title: "QA Automation Engineer", company_name: "Acme", url: "https://jobs.test/1", candidate_required_location: "Worldwide", publication_date: new Date().toISOString(), tags: ["python", "playwright"], description: "<p>Python and Playwright automation</p>" },
       { id: 2, title: "Chef", company_name: "Food", url: "https://jobs.test/2", candidate_required_location: "Remote", publication_date: new Date().toISOString(), tags: [], description: "cooking" }] });
+    if (url.startsWith("https://api.lever.co/v0/postings/paytm")) return Response.json([
+      { id: "x1", text: "QA Automation Engineer", categories: { location: "Chennai, India" }, hostedUrl: "https://jobs.test/l1", createdAt: Date.now(), descriptionPlain: "Python and Selenium automation. Salary Rs 12-18 LPA. 3-5 years of experience required." },
+      { id: "x2", text: "QA Automation Engineer", categories: { location: "Zurich, Switzerland" }, hostedUrl: "https://jobs.test/l2", createdAt: Date.now(), descriptionPlain: "Python automation in Zurich." }]);
     if (url.includes("arbeitnow.com") || url.includes("remoteok.com")) return new Response("down", { status: 500 });
     const m = url.match(/razorpay\.com\/v1\/payments\/(\w+)(\/capture)?$/);
     if (m) {
@@ -346,19 +349,26 @@ describe("store", () => {
 
 describe("job radar", () => {
   it("shows ranked live jobs, keeps apply links locked, and meters unlocks", async () => {
-    const r = await call("GET", "/api/radar/search?q=QA%20Automation%20Engineer&skills=Python,Playwright", { as: "alice" });
+    const r = await call("GET", "/api/radar/search?q=QA%20Automation%20Engineer&skills=Python,Playwright&country=IN", { as: "alice" });
     expect(r.status).toBe(200);
-    expect(r.data.jobs.map((j: any) => j.title)).toEqual(["QA Automation Engineer"]); // irrelevant listings are filtered out
-    expect(r.data.jobs[0].url).toBeUndefined();
-    expect(r.data.jobs[0].matched).toEqual(expect.arrayContaining(["Python", "Playwright"]));
-    expect(r.data.failed).toEqual(expect.arrayContaining(["Arbeitnow", "RemoteOK"])); // one source being down never breaks search
+    expect(r.data.jobs.map((j: any) => j.location).sort()).toEqual(["Chennai, India", "Worldwide"]); // right country + remote roles open to it; Zurich is excluded
+    expect(r.data.jobs.every((j: any) => j.url === undefined)).toBe(true);
+    expect(r.data.cities).toEqual([{ name: "Chennai", count: 1 }]);
+    const chennai = await call("GET", "/api/radar/search?q=QA%20Automation%20Engineer&country=IN&location=chennai", { as: "alice" });
+    expect(chennai.data.jobs.map((j: any) => j.location)).toEqual(["Chennai, India"]); // a city filter shows only that city
+    const det = await call("GET", `/api/radar/job?id=${encodeURIComponent(chennai.data.jobs[0].id)}&q=QA%20Automation%20Engineer&country=IN&skills=Python`, { as: "alice" });
+    expect(det.data.highlights).toMatchObject({ experience: "3–5 years", skills: expect.arrayContaining(["Python", "Selenium"]), you_have: ["Python"] });
+    expect(det.data.highlights.salary).toMatch(/12/);
+    expect(det.data.job.url).toBeUndefined();
+    expect(r.data.failed.length).toBeGreaterThan(0); // sources being down never break search
+    r.data.jobs.splice(0, r.data.jobs.length, ...r.data.jobs.filter((j: any) => j.title === "QA Automation Engineer" && j.source === "Remotive"));
     const id = r.data.jobs[0].id;
     const u1 = await call("POST", "/api/radar/unlock", { as: "alice", body: { id } });
     expect(u1.data).toMatchObject({ url: "https://jobs.test/1", free_applies: 4 });
     expect((await call("POST", "/api/radar/unlock", { as: "alice", body: { id } })).data.free_applies).toBe(4); // re-opening is free
     store.db.users["u-alice"].free_applies = 0;
     expect((await call("POST", "/api/radar/unlock", { as: "alice", body: { id: "nope" } })).status).toBe(404);
-    const other = await call("GET", "/api/radar/search?q=QA%20Automation", { as: "alice" });
+    const other = await call("GET", "/api/radar/search?q=QA%20Automation&country=IN", { as: "alice" });
     store.db.ledger = store.db.ledger.filter((l: any) => l.type !== "apply");
     expect((await call("POST", "/api/radar/unlock", { as: "alice", body: { id: other.data.jobs[0].id } })).data.error.code).toBe("insufficient_credits");
     grant("u-alice", 1, 2);

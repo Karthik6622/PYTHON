@@ -1,6 +1,6 @@
 import { ApiError, DB, Env, User, nowIso, uid } from "./types";
 import { CachedStore, GitHubStore, MemoryStore, Store, mutate, view } from "./store";
-import { findJob, searchJobs } from "./jobsearch";
+import { SearchOpts, findJob, jobDetail, searchJobs } from "./jobsearch";
 import { authenticate, isAdminEmail, isTestAccount } from "./auth";
 import * as credits from "./credits";
 import * as pay from "./razorpay";
@@ -197,14 +197,17 @@ async function runJob(c: Ctx, u: User, kind: string, charge: { op?: string; free
   try {
     const { result, save, refund } = await exec(p);
     p(96, "Saving your results");
-    await mutate(c.store, `done ${kind}`, (db) => {
+    const after = await mutate(c.store, `done ${kind}`, (db) => {
       save(db);
       const { content: _omit, ...slim } = result || {}; // big payloads are returned to the caller, not stored
       db.jobs[id].status = "done"; db.jobs[id].result = slim;
       if (refund) { const user = db.users[u.id]; if (charge.free) credits.restoreFreeAts(db, user, id); else credits.restore(db, user, id); }
+      const user = db.users[u.id];
+      const spent = db.ledger.some((l) => l.user_id === u.id && l.type === "spend" && l.ref === id) && !db.ledger.some((l) => l.user_id === u.id && l.type === "restore" && l.ref === id);
+      return { charged: spent ? credits.COSTS[charge.op || ""] || 0 : 0, credits_left: credits.effectiveBalance(user), free_ats_left: user.free_ats };
     });
     p(100, "Done");
-    return { id, kind, status: "done", result, error: "" };
+    return { id, kind, status: "done", result, error: "", ...after };
   } catch (e) {
     const msg = e instanceof ApiError ? e.message : "The AI service could not complete this request.";
     await mutate(c.store, `failed ${kind}`, (db) => {
@@ -247,16 +250,20 @@ route("POST", "/jobs/ats", async (c) => {
   const u = await currentUser(c);
   const b = await body(c);
   const jd = String(b.job_description || "").trim().slice(0, 20000);
+  const jobTitle = String(b.job_title || "").trim().slice(0, 160);
+  const targeted = jd.length > 0 || jobTitle.length >= 2; // a job title alone is enough: the AI infers the usual requirements for that role
   const resume = await view(c.store, (db) => owned(db.resumes, String(b.resume_id), u.id, "resume"), ["resumes"]);
-  if (jd) credits.requireFeature(u, "ats_detailed");
+  if (targeted) credits.requireFeature(u, "ats_detailed");
   // free users: 2 AI-reviewed checks, then an instant rule-based score (always free); paid users: 1 credit per AI-reviewed check
   const mode: "free" | "rules" | "paid" = u.tier === 0 ? (u.free_ats > 0 ? "free" : "rules") : "paid";
   return respond(c, (p) => runJob(c, u, "ats", mode === "free" ? { free: true } : mode === "paid" ? { op: "ats_detailed" } : {}, async (p) => {
     const svc = ai(c);
     p(10, "Reading your resume");
-    const req = jd ? await ticking(p, 14, 28, "Understanding the job description", svc.extractRequirements(jd, String(b.job_title || ""))) : undefined;
+    const req = targeted ? await ticking(p, 14, 28, jd.length >= 40 ? "Understanding the job description" : `Working out what ${jobTitle} roles ask for`, jd.length >= 40 ? svc.extractRequirements(jd, jobTitle) : svc.typicalRequirements(jobTitle || jd, jobTitle ? jd : "")) : undefined;
     p(32, "Scoring structure, contact details and dates");
-    const report = scoreResume(resume.parsed, req);
+    const report: any = scoreResume(resume.parsed, req);
+    if (req) report.general_score = scoreResume(resume.parsed).score;
+    if (req) report.job_title = jobTitle || req.title || "";
     p(44, "Checking keywords and wording strength");
     let advice: any, aiUsed = false;
     if (mode === "rules") advice = ruleAdvice(report);
@@ -278,22 +285,30 @@ route("POST", "/jobs/match", async (c) => {
   const u = await currentUser(c);
   credits.requireFeature(u, "job_match");
   const b = await body(c);
-  const jd = String(b.job_description || "").trim();
+  let jd = String(b.job_description || "").trim();
+  let title = String(b.job_title || "").slice(0, 160);
+  if (b.job_id) { // Job Radar: judge the fit against the job's FULL description, not a short snippet
+    const job = await jobFor(c, u, String(b.job_id));
+    const d = job ? await jobDetail(job.id, []) : null;
+    if (d) { jd = `${d.job.title} at ${d.job.company}\n${d.description}`.slice(0, 12000); title = title || d.job.title; }
+  }
   if (jd.length < 40) throw new ApiError(400, "jd_too_short", "Paste the full job description (at least 40 characters).");
   const resume = await view(c.store, (db) => owned(db.resumes, String(b.resume_id), u.id, "resume"), ["resumes"]);
-  const title = String(b.job_title || "").slice(0, 160);
+  const listing = Math.max(0, Math.min(99, Math.round(Number(b.list_match) || 0)));
   return respond(c, (p) => runJob(c, u, "match", { op: "job_match" }, async (p) => {
     const svc = ai(c);
     p(10, "Reading the job requirements");
     const req = await ticking(p, 12, 45, "Extracting required skills", svc.extractRequirements(jd, title));
     const [, , detail] = keywordScore(req, resume.parsed.text);
     const wr = req.required_skills.length * 3 + [...req.preferred_skills, ...req.tools].length;
-    const score = wr ? Math.round((100 * detail.weighted_got) / wr) : 0;
+    const reqScore = wr ? Math.round((100 * detail.weighted_got) / wr) : 0;
+    const score = !listing ? reqScore : wr ? Math.round((reqScore + listing) / 2) : listing; // stays consistent with the match % shown on the listing
     p(50, "Comparing with your resume");
     const insight = await ticking(p, 55, 92, "Assessing your fit for the role", svc.matchInsight(resume.parsed.text, req, detail));
     const mid = uid();
     const result = {
       requirements: req, existing_skills: detail.matching, unverified_skills: [...detail.missing_required, ...detail.missing_preferred], missing_required: detail.missing_required, required_coverage: detail.required_coverage, insight,
+      parts: { listing, requirements: reqScore, matched: detail.matching.length, asked: detail.matching.length + detail.missing_required.length + detail.missing_preferred.length },
       note: "Existing skills are supported by your resume. Unverified skills appear in the job description but are not established by your resume and will never be added automatically.",
     };
     return { result: { match_id: mid, score }, save: (db) => { db.matches[mid] = { id: mid, user_id: u.id, resume_id: resume.id, job_title: title || req.title, score, result, created_at: nowIso() }; } };
@@ -363,29 +378,45 @@ route("POST", "/jobs/naukri", async (c) => {
 route("GET", "/jobs/:id", async (c) => { const u = await currentUser(c); return view(c.store, (db) => { const j = owned(db.jobs, c.params.id, u.id, "job"); return { id: j.id, kind: j.kind, status: j.status, result: j.status === "done" ? j.result : null, error: j.status === "failed" ? j.error : "" }; }, ["results"]); });
 
 // ------------------------------------------------------------------ job radar (live listings)
+const radarOpts = (u: User, sp: URLSearchParams): SearchOpts => ({ q: (sp.get("q") || "").trim(), location: sp.get("location") || "", country: (sp.get("country") || u.country || "").toUpperCase(), remote: sp.get("remote") === "only" || sp.get("remote") === "1" ? "only" : sp.get("remote") === "no" ? "no" : "", days: Number(sp.get("days")) || 0, source: sp.get("source") || "", skills: (sp.get("skills") || "").split(",").map((s) => s.trim()).filter(Boolean) });
 route("GET", "/radar/search", async (c) => {
   const u = await currentUser(c);
   limit(`radar:${u.id}`, 40);
-  const sp = c.url.searchParams;
-  const q = (sp.get("q") || "").trim();
-  if (q.length < 2) throw new ApiError(400, "query_required", "Enter a job title to search.");
-  const res = await searchJobs(c.env, { q, location: sp.get("location") || "", country: u.country || sp.get("country") || "", remote: sp.get("remote") === "1", days: Number(sp.get("days")) || 0, source: sp.get("source") || "", skills: (sp.get("skills") || "").split(",").map((s) => s.trim()).filter(Boolean) });
+  const o = radarOpts(u, c.url.searchParams);
+  if (o.q.length < 2) throw new ApiError(400, "query_required", "Enter a job title to search.");
+  const res = await searchJobs(c.env, o);
   const unlocked = await view(c.store, (db) => new Set(db.ledger.filter((l) => l.user_id === u.id && l.type === "apply").map((l) => l.ref)), ["billing"]);
-  return { jobs: res.jobs.map(({ url, ...j }) => ({ ...j, unlocked: unlocked.has(j.id), url: unlocked.has(j.id) ? url : undefined })), sources: res.sources, failed: res.failed, free_applies: u.free_applies ?? 5, fetched_at: nowIso() };
+  return { jobs: res.jobs.map(({ url, ...j }) => ({ ...j, unlocked: unlocked.has(j.id), url: unlocked.has(j.id) ? url : undefined })), sources: res.sources, failed: res.failed, cities: res.cities, total: res.total, country: o.country, free_applies: u.free_applies ?? 5, fetched_at: nowIso() };
+});
+/** Listings live in this server's memory; if another server handled the search, quietly rebuild them from the same search. */
+async function jobFor(c: Ctx, u: User, id: string) {
+  let job = findJob(id);
+  if (!job) { const o = radarOpts(u, c.url.searchParams); if (o.q.length >= 2) { await searchJobs(c.env, o); job = findJob(id); } }
+  return job;
+}
+route("GET", "/radar/job", async (c) => {
+  const u = await currentUser(c);
+  limit(`radarjob:${u.id}`, 60);
+  const id = c.url.searchParams.get("id") || "";
+  if (!(await jobFor(c, u, id))) throw new ApiError(404, "job_expired", "That listing is no longer available. Search again to refresh the results.");
+  const d = await jobDetail(id, (c.url.searchParams.get("skills") || "").split(",").map((s) => s.trim()).filter(Boolean));
+  if (!d) throw new ApiError(404, "job_expired", "That listing is no longer available. Search again to refresh the results.");
+  return d;
 });
 route("POST", "/radar/unlock", async (c) => {
   const u = await currentUser(c);
   const b = await body(c);
-  const job = findJob(String(b.id || ""));
+  const job = await jobFor(c, u, String(b.id || ""));
   if (!job) throw new ApiError(404, "job_expired", "That listing expired from our cache. Search again to refresh the results.");
   return mutate(c.store, "apply unlocked", (db) => {
     const user = db.users[u.id];
     if (db.ledger.some((l) => l.user_id === u.id && l.type === "apply" && l.ref === job.id)) return { url: job.url, free_applies: user.free_applies ?? 5, charged: false };
     user.free_applies ??= 5;
-    if (user.free_applies <= 0) { credits.spend(db, user, "apply_pack", `pack:${uid()}`); user.free_applies += 5; } // 1 credit = 5 more applies
+    let charged = false;
+    if (user.free_applies <= 0) { credits.spend(db, user, "apply_pack", `pack:${uid()}`); user.free_applies += 5; charged = true; } // 1 credit = 5 more applies
     user.free_applies -= 1;
     db.ledger.push({ id: uid(), user_id: u.id, type: "apply", change: 0, ref: job.id, balance_after: user.balance, at: nowIso() });
-    return { url: job.url, free_applies: user.free_applies, charged: false };
+    return { url: job.url, free_applies: user.free_applies, charged };
   });
 });
 
@@ -521,7 +552,7 @@ route("POST", "/writing", async (c) => {
   return ai(c).writing(text, kind, String(b.context || "").slice(0, 8000));
 });
 
-route("GET", "/templates", async (c) => { const u = await currentUser(c); return Object.entries(TEMPLATES).map(([id, t]) => ({ id, name: t.name, premium: t.premium, description: t.desc, accent: t.accent, serif: !!t.serif, locked: t.premium && u.tier < credits.FEATURES.premium_templates })); });
+route("GET", "/templates", async (c) => { const u = await currentUser(c); return Object.entries(TEMPLATES).map(([id, t]) => ({ id, name: t.name, premium: t.premium, description: t.desc, category: t.category, accent: t.accent, serif: t.font === "serif", ats: t.ats, two_column: !!t.sidebar, locked: t.premium && u.tier < credits.FEATURES.premium_templates })); });
 
 // draft helpers: build from an uploaded resume, and a free instant ATS meter for the builder
 route("POST", "/versions/from-resume", async (c) => {
@@ -542,7 +573,7 @@ route("POST", "/improve/plan", async (c) => {
   const b = await body(c);
   const jd = String(b.job_description || "").trim().slice(0, 12000);
   const st = await loadSession(c, u, String(b.resume_id || ""), !!b.reset);
-  return { ...stateView(st, jd.length >= 40), filename: st.filename, has_photo: st.has_photo };
+  return { ...stateView(st, jd.length >= 15), filename: st.filename, has_photo: st.has_photo };
 });
 
 /** The saved improvement session for this resume (created on first visit, so applied work survives leaving the page). */
@@ -570,7 +601,7 @@ route("POST", "/improve/undo", async (c) => {
     cur.content = last.content; cur.applied = cur.applied.filter((a) => a.id !== last.id); cur.updated_at = nowIso();
   }, ["drafts"]);
   const next = await loadSession(c, u, st.resume_id, false);
-  return { ...stateView(next, String(b.job_description || "").length >= 40), filename: next.filename, has_photo: next.has_photo };
+  return { ...stateView(next, String(b.job_description || "").length >= 15), filename: next.filename, has_photo: next.has_photo };
 });
 
 route("POST", "/improve/apply", async (c) => {
@@ -579,16 +610,16 @@ route("POST", "/improve/apply", async (c) => {
   const sid = String(b.id || "");
   const jd = String(b.job_description || "").trim().slice(0, 12000);
   const st = await loadSession(c, u, String(b.resume_id || ""), false);
-  if (st.applied.some((a) => a.id === sid)) return { ...stateView(st, jd.length >= 40), filename: st.filename, has_photo: st.has_photo };
-  const sug = buildPlan(st.content, jd.length >= 40).find((x) => x.id === sid);
+  if (st.applied.some((a) => a.id === sid)) return { ...stateView(st, jd.length >= 15), filename: st.filename, has_photo: st.has_photo };
+  const sug = buildPlan(st.content, jd.length >= 15).find((x) => x.id === sid);
   if (!sug) throw new ApiError(404, "suggestion_not_found", "That improvement is no longer available.");
-  if (sug.kind === "ai_tailor" && jd.length < 40) throw new ApiError(400, "jd_required", "Paste a job description to tailor your resume.");
+  if (sug.kind === "ai_tailor" && jd.length < 40) throw new ApiError(400, "jd_required", "Enter the job title or paste a job description to tailor your resume.");
   // the score only rises in proportion to what really changed (see `ratio`)
   const finish = (next: Structured, summary: string[], changes: { before: string; after: string }[], charged: boolean, ratio = 1) => {
     const changed = JSON.stringify(next) !== JSON.stringify(st.content);
     const rec: Applied = { id: sug.id, kind: sug.kind, title: sug.title, paid: sug.paid, gain: changed ? Math.max(1, Math.round(sug.impact * Math.min(1, ratio))) : 0, summary, changes, at: nowIso() };
     const after: ImproveState = { ...st, content: next, applied: [...st.applied, rec], history: [...st.history, { id: sug.id, content: st.content }] };
-    return { after, view: { ...stateView(after, jd.length >= 40, { charged, last: rec }), filename: st.filename, has_photo: st.has_photo } };
+    return { after, view: { ...stateView(after, jd.length >= 15, { charged, last: rec }), filename: st.filename, has_photo: st.has_photo } };
   };
   if (!sug.paid) {
     const next = applyFree(sug.kind, st.content);
@@ -656,7 +687,7 @@ route("POST", "/documents", async (c) => {
   const content = cleanStructured(publicContent(v.content));
   const base = (content.name || v.title || "resume").replace(/[^\w\- ]/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "resume";
   if (format === "pdf") return download(c, u, "download_pdf", `${base}.pdf`, await resumePdf(content, template), "application/pdf");
-  return download(c, u, "download_docx", `${base}.docx`, resumeDocx(content), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  return download(c, u, "download_docx", `${base}.docx`, resumeDocx(content, template), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
 });
 
 // ------------------------------------------------------------------ billing
@@ -670,12 +701,14 @@ route("POST", "/create-order", orderRoute); // aliases matching the standard Raz
 route("POST", "/verify-payment", verifyRoute);
 route("POST", "/payments/webhook", async (c) => pay.handleWebhook(c.env, c.store, await c.req.text(), c.req.headers.get("x-razorpay-signature") || "", c.req.headers.get("x-razorpay-event-id") || ""), true);
 
+const KIND_LABEL: Record<string, string> = { ats: "AI ATS review", match: "Job fit check", optimize: "Resume optimizer", naukri: "Naukri profile", improve: "Resume Improver rewrite" };
+const LEDGER_LABEL = (l: any, db: DB) => l.type === "purchase" ? `Purchased ${l.change} credits` : l.type === "refund" ? "Refund" : String(l.ref || "").startsWith("pack:") ? "5 more job applies" : `${KIND_LABEL[db.jobs[l.ref]?.kind] || "AI action"}${l.type === "restore" ? " — credit returned" : ""}`;
 route("GET", "/billing", async (c) => {
   const u = await currentUser(c);
   return view(c.store, (db) => ({
     me: mePayload(c.env, db.users[u.id]),
     payments: list(db.payments, u.id).map((p: any) => ({ id: p.id, payment_id: p.razorpay_payment_id, amount_inr: p.amount_paise / 100, currency: p.currency, status: p.status, method: p.method, plan: db.orders[p.order_id]?.plan_id || "", created_at: p.created_at })),
-    transactions: db.ledger.filter((l) => l.user_id === u.id && l.type !== "download").slice(-50).reverse(),
+    transactions: db.ledger.filter((l) => l.user_id === u.id && ["spend", "restore", "purchase", "refund"].includes(l.type)).slice(-60).reverse().map((l) => ({ ...l, label: LEDGER_LABEL(l, db) })),
   }));
 });
 

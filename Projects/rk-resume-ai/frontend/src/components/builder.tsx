@@ -15,7 +15,7 @@ const Fld = ({ label, value, onChange, ph, area, rows = 3 }: { label?: string; v
 const AiBtn = ({ onClick, label = "AI" }: { onClick: () => void; label?: string }) => <button type="button" className="btn !px-2.5 !py-1 text-xs !text-[#c6ff3d]" onClick={onClick}><Sparkles size={12} />{label}</button>;
 
 export function Builder() {
-  const { me, guard, notify, refresh, nav } = useApp();
+  const { me, guard, notify, refresh, nav, go } = useApp();
   const drafts = useLoad<any[]>("/versions");
   const tpls = useLoad<any[]>("/templates");
   const resumes = useLoad<any[]>("/resumes");
@@ -65,6 +65,7 @@ export function Builder() {
     } catch (e) { setAi((a) => ({ ...a, open: false })); guard(e); }
   }
 
+  useEffect(() => { if (nav.arg?.draft) load(nav.arg.draft); }, []); // eslint-disable-line -- opened from the Improver with a saved draft
   const tpl = tpls.data?.find((t) => t.id === template);
   return (<>
     <Title sub="Build a complete resume with AI help on every section, a live ATS meter and instant preview. Everything the AI suggests uses only your facts — unknown numbers appear as [placeholders]." right={me && <span className="chip font-mono text-[#c6ff3d]"><Sparkles size={12} />{me.tier >= 1 ? "Unlimited AI assists" : `${me.free_ai ?? 0} free AI assists left`}</span>}>AI Resume Builder</Title>
@@ -79,7 +80,7 @@ export function Builder() {
       <button className="btn btn-primary" onClick={() => save()}><Save size={15} />Save</button>
       <span className="muted text-xs">{dirty ? "Unsaved changes…" : saved ? `Saved ${saved}` : ""}</span>
     </div>
-    <div className="mb-4 flex flex-wrap gap-2">{tpls.data?.map((t) => <button key={t.id} className={cn("chip cursor-pointer", template === t.id && "!border-[#35e8ff] !bg-[#35e8ff]/10 text-[#35e8ff]")} onClick={() => { setTemplate(t.id); setDirty(true); }}>{t.name}{t.locked ? " 🔒" : ""}</button>)}</div>
+    <div className="mb-4 flex flex-wrap items-center gap-2"><span className="muted text-xs">Template</span><select className="input !w-auto !py-1.5 text-sm" value={template} onChange={(e) => { setTemplate(e.target.value); setDirty(true); }} aria-label="Template">{[...new Set((tpls.data || []).map((t) => t.category))].map((cat) => <optgroup key={cat} label={cat}>{tpls.data?.filter((t) => t.category === cat).map((t) => <option key={t.id} value={t.id}>{t.name}{t.locked ? " (Pro)" : ""}</option>)}</optgroup>)}</select><button className="btn !py-1.5 text-xs" onClick={() => go("templates")}>Browse all templates</button></div>
 
     <div className="grid gap-5 xl:grid-cols-[1.05fr_1fr]">
       {/* ---------------- editor ---------------- */}
