@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #080b16;
+  --color-panel: #111827;
+  --color-accent: #6366f1;
+  --color-cyan: #06b6d4;
+  --color-ok: #10b981;
+  --color-warn: #f59e0b;
+  --color-ink: #f8fafc;
+}
+
+:root { color-scheme: dark; }
+body { background: #080b16; color: #f8fafc; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+html.light body { background: #f8fafc; color: #0f172a; }
+html.light .glass { background: #fff; border-color: #e2e8f0; }
+html.light .muted { color: #475569; }
+
+.glass { background: rgba(17, 24, 39, 0.7); border: 1px solid rgba(255, 255, 255, 0.08); backdrop-filter: blur(12px); border-radius: 1rem; }
+.muted { color: #94a3b8; }
+.grad { background: linear-gradient(90deg, #6366f1, #06b6d4); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; border-radius: .75rem; padding: .6rem 1.1rem; font-weight: 600; font-size: .9rem; transition: all .15s; cursor: pointer; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn-primary { background: linear-gradient(90deg, #6366f1, #06b6d4); color: #fff; }
+.btn-primary:hover:not(:disabled) { filter: brightness(1.1); transform: translateY(-1px); }
+.btn-ghost { border: 1px solid rgba(148, 163, 184, .3); }
+.btn-ghost:hover { background: rgba(148, 163, 184, .12); }
+.input { width: 100%; border-radius: .75rem; padding: .65rem .9rem; background: rgba(15, 23, 42, .6); border: 1px solid rgba(148, 163, 184, .25); color: inherit; }
+html.light .input { background: #fff; }
+.input:focus { outline: 2px solid #6366f1; outline-offset: 1px; }
+.skeleton { background: linear-gradient(90deg, rgba(148,163,184,.1), rgba(148,163,184,.25), rgba(148,163,184,.1)); background-size: 200% 100%; animation: sh 1.4s infinite; border-radius: .75rem; }
+@keyframes sh { to { background-position: -200% 0; } }
