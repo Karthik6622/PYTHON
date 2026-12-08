@@ -1,49 +1,38 @@
 # Setup & Deployment
 
-Order matters: Supabase → NVIDIA → Razorpay → Render (backend) → Cloudflare Pages (frontend) → wire URLs.
+There is no separate server. The website and the API are deployed together to Cloudflare Pages.
 
-## 1. Supabase
-1. Create a project. Note Project URL, publishable (anon) key, secret (service) key, and the Postgres connection string.
-2. SQL Editor: run `supabase/migrations/0001_schema.sql`, then `0002_rls.sql` (tables, RLS, private buckets `user-resumes`, `generated-resumes`, `analysis-reports`).
-3. Auth → Providers: enable Email (confirm email ON) and optionally Google. Auth → URL config: Site URL = your Pages URL; add `/login/` and `/dashboard/` redirects.
-4. Make yourself admin: edit `supabase/seed/make_admin.sql` with your user id and run it. Admin rights come only from the `admin_roles` table.
+## 1. One-time accounts
+1. **Supabase** (login only): Project URL + *publishable* key. Auth → Providers → Email (confirm email ON); optionally Google. Auth → URL Configuration: Site URL = `https://rk-resume-ai.pages.dev`, add redirect URLs `/login/` and `/dashboard/`. The Supabase *secret* key is **not used** — do not put it anywhere.
+2. **NVIDIA**: API key from build.nvidia.com.
+3. **Razorpay**: Test-mode key id + secret (Dashboard → Settings → API Keys).
+4. **Database repo**: create a **PRIVATE** GitHub repo (e.g. `rk-resume-ai-data`). Create a fine-grained token limited to that one repo with **Contents: Read and write**.
 
-## 2. AI models (NVIDIA)
-Create a key at build.nvidia.com and set `AI_API_KEY`. Model roles:
-- `AI_MODEL` (default `nvidia/nemotron-3.5-super-vl-120b-a12b`): main structured JSON work; vision-capable.
-- `AI_MODEL_FAST` (intended: Nemotron 3.5 Lightning 30B): cheap tasks. `AI_MODEL_PREMIUM` (intended: Nemotron 3 Ultra 550B): hardest rewrites.
-- `AI_VISION_MODEL`: OCR for scanned/image resumes. Text PDFs/DOCX are parsed locally first (same approach as the personal_partner project).
-- The exact ids for Lightning and Ultra are **unverified** — copy them from the NVIDIA catalog; until set they fall back to `AI_MODEL`. Optional fallback provider: `AI_FALLBACK_*` (any OpenAI-compatible API).
+## 2. Configure
+Copy `.env.example` to `.env` and fill every value (`ADMIN_EMAILS` = the email you sign up with). `.env` is git-ignored.
 
-## 3. Razorpay
-Create test keys, set `RAZORPAY_KEY_ID/SECRET`. Add webhook `https://<backend>/api/payments/webhook` with events `payment.captured`, `order.paid`, `payment.failed`; set its secret as `RAZORPAY_WEBHOOK_SECRET`. Test with test cards before going live.
-
-## 4. Backend on Render
-New → Blueprint → select this repo (uses `render.yaml`, root `backend`). Fill the secrets from `.env.example`. Set `ALLOWED_ORIGINS` and `FRONTEND_URL` to your Pages URL. Check `https://<service>.onrender.com/api/health`. (Free Render instances sleep; use a paid instance for production.)
-
-## 5. Frontend on Cloudflare Pages
+## 3. Deploy
 ```powershell
-cd frontend
-$env:NEXT_PUBLIC_API_URL="https://<service>.onrender.com"
-$env:NEXT_PUBLIC_SUPABASE_URL="https://<project>.supabase.co"
-$env:NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="<publishable key>"
-$env:NEXT_PUBLIC_RAZORPAY_KEY_ID="<key id>"
-npm run build
-npx wrangler pages deploy out --project-name rk-resume-ai --branch main
+.\scripts\deploy.ps1
 ```
-`NEXT_PUBLIC_*` values are baked in at build time, so rebuild after changing them. Never put secret keys in them.
+It builds the site (public values only), uploads server secrets to Cloudflare (`wrangler pages secret bulk`) and deploys. Re-run it after any change.
+
+## 4. Test payments (Razorpay test mode)
+Log in → Credits & Billing → Buy. Use test card `4100 2800 0000 1007`, CVV `123`, expiry `12/26`, or UPI `test@razorpay`. Credits appear after the server verifies the signature and re-checks the payment with Razorpay. No real money moves with test keys.
+
+## 5. The database file
+All data is one `db.json` in the private repo; each change is a commit. The **Admin** page (visible only to `ADMIN_EMAILS`) lists users and tables and can delete users or records — deletes are written to `db.json` immediately and recorded in the audit log.
+
+**Know the limits of this choice:** every write is a GitHub API call (about 1 s), concurrent writes are retried, and a single JSON file suits hundreds of users, not thousands. Resume text and emails live in that repo: keep it private, keep the token scoped, and don't add collaborators you don't trust. When you outgrow it, the storage layer (`api/src/store.ts`) is the only file to replace.
 
 ## 6. Troubleshooting
-- "Authentication is not configured": the build had no `NEXT_PUBLIC_*` variables.
-- CORS errors: `ALLOWED_ORIGINS` must exactly match the site origin (no trailing slash).
-- 401 on every call: JWT secret/JWKS mismatch — set `SUPABASE_JWT_SECRET` or use JWKS signing keys.
-- Payment succeeded but no credits: check `/api/admin/failures`; webhooks are idempotent and will reconcile.
+- "Authentication is not configured": the build had no Supabase values — run `deploy.ps1` with `.env` filled.
+- `db_unavailable`: wrong `GITHUB_DB_REPO`/token, or token lacks Contents write.
+- `ai_unavailable`/`ai_failed`: check `NVIDIA_API_KEY` and model ids (Admin → Recent failures).
+- 401 after login: Supabase URL/publishable key mismatch between build and Supabase project.
 
-## 7. Production launch checklist
-- [ ] Migrations applied, RLS verified with two test users
-- [ ] Email confirmation on; admin user created
-- [ ] Real AI key + verified model ids; test one scanned PDF
-- [ ] Razorpay live keys + webhook tested; one real refund tested
-- [ ] `APP_ENV=production` (API docs disabled), CORS locked to site origin
-- [ ] Privacy policy / terms pages added with your business details
-- [ ] `pip-audit` and `npm audit` reviewed
+## 7. Production checklist
+- [ ] Rotate any key that was ever pasted in chat/email
+- [ ] Switch Razorpay to live keys; add webhook `https://<site>/api/payments/webhook` (events `payment.captured`, `order.paid`, `payment.failed`, `refund.processed`) and set `RAZORPAY_WEBHOOK_SECRET`
+- [ ] Add privacy policy and terms with your business details
+- [ ] Confirm the data repo is private

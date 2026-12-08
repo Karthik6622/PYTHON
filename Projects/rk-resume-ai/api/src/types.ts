@@ -1,0 +1,57 @@
+export interface Env {
+  SUPABASE_URL: string;
+  SUPABASE_PUBLISHABLE_KEY: string;
+  NVIDIA_API_KEY: string;
+  AI_BASE_URL?: string;
+  AI_MODEL?: string;
+  AI_MODEL_FAST?: string;
+  AI_MODEL_PREMIUM?: string;
+  AI_VISION_MODEL?: string;
+  RAZORPAY_KEY_ID: string;
+  RAZORPAY_KEY_SECRET: string;
+  RAZORPAY_WEBHOOK_SECRET?: string;
+  GITHUB_DB_TOKEN: string;
+  GITHUB_DB_REPO: string; // owner/repo (must be PRIVATE)
+  GITHUB_DB_PATH?: string;
+  GITHUB_DB_BRANCH?: string;
+  ADMIN_EMAILS?: string;
+  ALLOWED_ORIGIN?: string;
+  DEV_MEMORY_DB?: string; // "1" = throw-away in-memory database for LOCAL development only
+}
+
+export interface User {
+  id: string; email: string; name: string; created_at: string;
+  tier: number; plan: string; balance: number; expires_at: string | null; free_ats: number;
+}
+
+export interface DB {
+  users: Record<string, User>;
+  resumes: Record<string, any>;
+  analyses: Record<string, any>;
+  matches: Record<string, any>;
+  naukri: Record<string, any>;
+  versions: Record<string, any>;
+  jobs: Record<string, any>;
+  jds: Record<string, any>;
+  orders: Record<string, any>;
+  payments: Record<string, any>;
+  ledger: any[];
+  audit: any[];
+  ai_log: any[];
+  webhook_events: Record<string, string>;
+  admins: string[];
+}
+
+export const emptyDB = (): DB => ({
+  users: {}, resumes: {}, analyses: {}, matches: {}, naukri: {}, versions: {}, jobs: {}, jds: {},
+  orders: {}, payments: {}, ledger: [], audit: [], ai_log: [], webhook_events: {}, admins: [],
+});
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string, public extra: Record<string, unknown> = {}) {
+    super(message);
+  }
+}
+
+export const uid = () => crypto.randomUUID();
+export const nowIso = () => new Date().toISOString();

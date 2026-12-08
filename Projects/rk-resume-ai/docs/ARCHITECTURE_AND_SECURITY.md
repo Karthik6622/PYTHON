@@ -1,27 +1,27 @@
 # Architecture, Security & Payments
 
 ## Architecture
-Browser (Cloudflare Pages, static Next.js) → FastAPI on Render → Supabase Postgres/Storage; AI via NVIDIA OpenAI-compatible API; payments via Razorpay. The browser holds only public keys; every secret lives in the backend.
+Browser → Cloudflare Pages (static Next.js + API as Pages Functions, same origin) → Supabase (login only), NVIDIA (AI), Razorpay (payments), private GitHub repo (`db.json` database). No other server.
 
-AI work (ATS, match, optimize, Naukri) runs as durable DB-backed jobs polled at `GET /api/jobs/{id}`. Failed jobs restore credits automatically; stale jobs are recovered on restart.
+AI operations run inside the request (they finish well inside the limit), are charged first and refunded automatically if they fail.
 
 ## Security model
-- Identity comes only from the verified Supabase JWT; user ids are never accepted from the client.
-- Ownership checks return the same 404 for missing and foreign ids (no IDOR hints). RLS enforces the same in the database.
-- Admin rights come only from the `admin_roles` table.
-- Uploads: extension + MIME + magic-byte checks, size limit, PDF active-content scan, DOCX macro / zip-bomb checks. Files sit in private buckets behind short-lived signed URLs.
-- AI: resume and job text are wrapped as untrusted data with injection defenses; outputs are schema-validated. The optimizer is **truthful by construction**: numbers and skills not in the original are dropped and turned into questions for the user.
-- Secure headers, CORS allow-list, rate limiting (stricter on AI routes), error responses without stack traces, API docs off in production.
-- Users can export all data and delete resumes or their account.
+- Identity comes only from Supabase validating the session token server-side; unverified emails are refused. The browser never sends a user id.
+- Every record is checked against the caller; foreign and missing ids return the same 404 (no IDOR hints).
+- Admin access comes only from the `ADMIN_EMAILS` secret. Admin deletes are audited.
+- Uploads: extension + MIME + magic bytes must agree; 5 MB cap; PDFs with JavaScript/launch actions and DOCX with macros or zip bombs are rejected.
+- AI: resume and job text are wrapped as untrusted data with injection filters. **The optimizer cannot invent facts:** any number not in the original is dropped, new skills are never added, and missing facts become questions for the user. Naukri character limits are enforced in code.
+- Rate limits per IP, per user, and tighter on AI/payment routes; security headers on every response; same-origin CORS.
+- Secrets (NVIDIA, Razorpay secret, GitHub token) exist only as Cloudflare secrets; the browser gets only public values.
+- Users can export their data and delete resumes or their account.
 
-## Payments
-Prices come only from the `pricing_plans` table (server-side). Flow: `POST /payments/order` → Razorpay Checkout → `POST /payments/confirm` verifies the HMAC signature **and** reconciles with Razorpay's payments API (order id, amount, currency) before granting credits. Webhooks are signature-verified and deduplicated by event id. A unique ledger on (user, operation, reference) makes grants and spends idempotent, so retries never double-charge or double-grant. Credits: 1 = one premium operation, valid 365 days from latest purchase.
+## Payments (Razorpay Standard Checkout)
+`POST /api/create-order` (alias `/api/payments/order`): price comes from the server plan table (minimum 100 paise), order created at Razorpay. Browser opens the Checkout modal, handles dismiss and `payment.failed`. `POST /api/verify-payment` (alias `/api/payments/confirm`): HMAC-SHA256(`order_id|payment_id`, key secret) compared in constant time; mismatch → 400 and nothing is granted. It then fetches the payment from Razorpay and checks order, amount and currency before granting credits. Webhooks are signature-verified and de-duplicated. A ledger keyed by (user, type, reference) makes grants and spends idempotent.
 
 ## Plans
-Free ₹0 (2 basic ATS checks) · Starter ₹49 / 5 credits · Professional ₹149 / 20 · Premium ₹299 / 50. Higher tiers unlock optimizer, Naukri, DOCX, premium templates, advanced matching and version history.
+Free ₹0 (2 basic ATS) · Starter ₹49/5 credits · Professional ₹149/20 · Premium ₹299/50. 1 credit = 1 premium operation, valid 365 days from the latest purchase.
 
 ## Testing
-`backend/tests` (68 tests) cover auth, IDOR, upload attacks, credits, payments (signature, tampering, replay), jobs and every feature route against mock AI/Razorpay transports. `frontend/tests` has Vitest unit tests. Live Supabase, Razorpay and NVIDIA calls have **not** been exercised yet.
+`api/tests` (22 tests) run the real router with mocked Supabase, NVIDIA and Razorpay: auth, IDOR, upload attacks, credits and refunds on AI failure, payment signature/tampering/replay/webhook/refund, admin, optimizer guards, document generation, and write-conflict retries. PDF upload and ATS were also exercised in the real Cloudflare Workers runtime.
 
-## Disclaimers
-ATS scores are transparent rubric estimates, not official scores or hiring guarantees.
+ATS scores are rubric estimates, not official scores or hiring guarantees.

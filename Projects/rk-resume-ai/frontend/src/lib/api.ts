@@ -7,7 +7,17 @@ export const config = {
   razorpayKey: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "",
 };
 
-export const isConfigured = Boolean(config.apiUrl && config.supabaseUrl && config.supabaseKey);
+export const isConfigured = Boolean(config.supabaseUrl && config.supabaseKey);
+
+/** The API is served from the same origin (Cloudflare Pages Functions), so no API URL is needed. */
+export function saveFile(url: string, filename: string) {
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
 
 let client: SupabaseClient | null = null;
 export function supabase(): SupabaseClient | null {

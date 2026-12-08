@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { Copy, Download, Loader2, Trash2, Upload } from "lucide-react";
-import { api, config, supabase, waitForJob } from "@/lib/api";
+import { api, config, saveFile, supabase, waitForJob } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
 
@@ -47,7 +47,7 @@ function useJob() {
 const Busy = ({ busy, status, label }: { busy: boolean; status: string; label: string }) => busy ? <span className="muted inline-flex items-center gap-2 text-sm"><Loader2 className="animate-spin" size={14} />{label} ({status})</span> : null;
 
 async function openDoc(path: string, guard: (e: unknown) => void) {
-  try { const d = await api(path); window.open(d.url, "_blank", "noopener"); } catch (e) { guard(e); }
+  try { const d = await api(path); saveFile(d.url, d.filename || "download"); } catch (e) { guard(e); }
 }
 
 /* ---------- panes ---------- */
@@ -100,7 +100,7 @@ export function Analyzer() {
       <div className="flex items-center gap-3"><button className="btn btn-primary" disabled={!rid || job.busy} onClick={go}>Analyze</button><Busy {...job} label="Analyzing" /></div></Card>
     {res && <Card className="mt-6"><div className="flex flex-wrap items-center gap-6"><ScoreRing score={res.score} /><div className="flex-1 space-y-2">{Object.entries(res.report?.categories || res.report || {}).filter(([, v]) => typeof v === "object" || typeof v === "number").map(([k, v]: any) => <div key={k} className="text-sm"><span className="capitalize">{k.replace(/_/g, " ")}</span> <b>{typeof v === "number" ? v : v?.score ?? ""}</b></div>)}</div></div>
       {!!res.advice && <pre className="muted mt-4 whitespace-pre-wrap text-sm">{typeof res.advice === "string" ? res.advice : JSON.stringify(res.advice, null, 2)}</pre>}
-      <button className="btn btn-ghost mt-4" onClick={async () => { try { const d = await api(`/analyses/${res.id}/report`, { method: "POST" }); window.open((await api(`/documents/${d.id}/download`)).url, "_blank", "noopener"); } catch (e) { guard(e); } }}><Download size={14} />PDF report</button></Card>}
+      <button className="btn btn-ghost mt-4" onClick={async () => { try { const d = await api(`/analyses/${res.id}/report`, { method: "POST" }); saveFile(d.url, d.filename); } catch (e) { guard(e); } }}><Download size={14} />PDF report</button></Card>}
     <Card className="mt-6"><h2 className="font-semibold">History</h2>{hist.data?.length ? <ul className="mt-2 space-y-1 text-sm">{hist.data.map((a) => <li key={a.id} className="flex justify-between"><span className="muted">{new Date(a.created_at).toLocaleString()}</span><b>{a.score}</b></li>)}</ul> : <p className="muted mt-2 text-sm">No analyses yet.</p>}</Card>
   </>);
 }
@@ -179,7 +179,7 @@ export function Builder() {
 
   async function load(v: any) { const f = await api(`/versions/${v.id}`); setId(f.id); setTitle(f.title); setTemplate(f.template); setC({ ...c, ...f.content }); if (f.content.section_order?.length) setOrder(f.content.section_order); }
   async function improve() { try { const r = await api("/writing", { method: "POST", json: { text: c.summary, kind: "improve" } }); setSuggest(r.improved || r.text || JSON.stringify(r)); } catch (e) { guard(e); } }
-  async function exportDoc(format: "pdf" | "docx") { try { await save(); const d = await api("/documents", { method: "POST", json: { version_id: id, format, template } }); window.open(d.url, "_blank", "noopener"); } catch (e) { guard(e); } }
+  async function exportDoc(format: "pdf" | "docx") { try { await save(); const d = await api("/documents", { method: "POST", json: { version_id: id, format, template } }); saveFile(d.url, d.filename); } catch (e) { guard(e); } }
   const set = (k: string, v: any) => setC({ ...c, [k]: v });
   const reorder = (to: string) => { if (!drag || drag === to) return; const o = order.filter((x) => x !== drag); o.splice(o.indexOf(to), 0, drag); setOrder(o); };
 
@@ -225,8 +225,9 @@ export function Billing() {
       if (!(await loadRazorpay())) throw new Error("Could not load the payment window.");
       const o = await api("/payments/order", { method: "POST", json: { plan_id: planId } });
       const rz = new window.Razorpay({ key: o.key_id || config.razorpayKey, order_id: o.order_id, amount: o.amount, currency: o.currency, name: "RK Resume AI", description: o.plan?.name,
-        prefill: { email: me?.email }, theme: { color: "#6366f1" },
-        handler: async (r: any) => { try { await api("/payments/confirm", { method: "POST", json: { razorpay_order_id: r.razorpay_order_id, razorpay_payment_id: r.razorpay_payment_id, razorpay_signature: r.razorpay_signature } }); notify("Payment verified. Credits added."); await refresh(); bill.reload(); } catch (e) { guard(e); } } });
+        prefill: { email: me?.email }, theme: { color: "#6366f1" }, modal: { ondismiss: () => notify("Payment cancelled. You have not been charged.") },
+        handler: async (r: any) => { try { const v = await api("/verify-payment", { method: "POST", json: { razorpay_order_id: r.razorpay_order_id, razorpay_payment_id: r.razorpay_payment_id, razorpay_signature: r.razorpay_signature } }); notify(v.status === "paid" ? "Payment verified. Credits added." : "Payment is processing. Credits will appear shortly."); await refresh(); bill.reload(); } catch (e) { guard(e); } } });
+      rz.on("payment.failed", (r: any) => notify(r?.error?.description || "Payment failed. You have not been charged."));
       rz.open();
     } catch (e) { guard(e); }
   }
@@ -255,7 +256,17 @@ export function SettingsPane() {
 }
 
 export function Admin() {
+  const { notify, guard } = useApp();
   const ov = useLoad<any>("/admin/overview"); const hl = useLoad<any>("/admin/health"); const fl = useLoad<any>("/admin/failures");
-  return (<><Title sub="Operational overview. Access is controlled server-side.">Admin</Title>
-    <div className="grid gap-4 md:grid-cols-2">{[["Overview", ov], ["System health", hl], ["Recent failures", fl]].map(([t, q]: any) => <Card key={t}><h2 className="font-semibold">{t}</h2>{q.loading ? <Skeleton /> : <pre className="muted mt-2 overflow-auto text-xs">{JSON.stringify(q.data, null, 2)}</pre>}</Card>)}</div></>);
+  const data = useLoad<any>("/admin/data");
+  const [table, setTable] = useState<string>(""); const [rows, setRows] = useState<any[] | null>(null);
+  async function open(t: string) { setTable(t); setRows(null); try { setRows(await api(`/admin/table/${t}`)); } catch (e) { guard(e); } }
+  async function delUser(u: any) { if (!confirm(`Delete ${u.email} and ALL their data? This is written to the database file immediately.`)) return; try { await api(`/admin/users/${u.id}`, { method: "DELETE" }); notify("User deleted"); data.reload(); ov.reload(); } catch (e) { guard(e); } }
+  async function delRow(id: string) { if (!confirm("Delete this record? This is written to the database file immediately.")) return; try { await api(`/admin/records/${table}/${id}`, { method: "DELETE" }); notify("Record deleted"); open(table); data.reload(); ov.reload(); } catch (e) { guard(e); } }
+  return (<><Title sub="Operational overview and database browser. Deletes are applied to the database file immediately and audited. Access is enforced server-side.">Admin</Title>
+    <div className="grid gap-4 md:grid-cols-2">{[["Overview", ov], ["System health", hl], ["Recent failures", fl]].map(([t, q]: any) => <Card key={t}><h2 className="font-semibold">{t}</h2>{q.loading ? <Skeleton /> : <pre className="muted mt-2 overflow-auto text-xs">{JSON.stringify(q.data, null, 2)}</pre>}</Card>)}</div>
+    <Card className="mt-6"><h2 className="font-semibold">Users</h2>{data.loading ? <Skeleton /> : <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="muted"><tr><th>Email</th><th>Plan</th><th>Credits</th><th>Resumes</th><th /></tr></thead><tbody>{data.data?.users?.map((u: any) => <tr key={u.id} className="border-t border-white/5"><td className="py-1.5">{u.email}</td><td className="capitalize">{u.plan}</td><td>{u.credits}</td><td>{u.resumes}</td><td className="text-right"><button className="btn btn-ghost py-1 text-red-300" onClick={() => delUser(u)}><Trash2 size={13} />Delete</button></td></tr>)}</tbody></table></div>}</Card>
+    <Card className="mt-6"><h2 className="font-semibold">Database tables</h2>
+      <div className="mt-3 flex flex-wrap gap-2">{Object.entries(data.data?.tables || {}).filter(([k]) => k !== "users").map(([k, n]: any) => <button key={k} className={cn("btn btn-ghost", table === k && "border-indigo-400")} onClick={() => open(k)}>{k} ({n})</button>)}</div>
+      {table && (rows ? (rows.length ? <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-xs"><tbody>{rows.map((r) => <tr key={r.id} className="border-t border-white/5 align-top"><td className="py-1.5 pr-3"><pre className="muted max-w-xl whitespace-pre-wrap break-all">{JSON.stringify(r)}</pre></td><td><button className="btn btn-ghost py-1 text-red-300" onClick={() => delRow(r.id)}><Trash2 size={13} /></button></td></tr>)}</tbody></table></div> : <p className="muted mt-3 text-sm">No records.</p>) : <div className="skeleton mt-4 h-20" />)}</Card></>);
 }

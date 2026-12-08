@@ -46,7 +46,7 @@ export default function Dashboard() {
   if (!isConfigured) return (
     <main className="grid min-h-screen place-items-center px-5"><div className="glass max-w-md p-7 text-center">
       <ShieldAlert className="mx-auto text-amber-400" /><h1 className="mt-3 text-xl font-bold">Backend not configured</h1>
-      <p className="muted mt-2 text-sm">This deployment has no Supabase or API settings yet. Set NEXT_PUBLIC_API_URL, NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY and rebuild.</p>
+      <p className="muted mt-2 text-sm">This deployment has no Supabase settings yet. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY and rebuild.</p>
       <Link className="btn btn-primary mt-5" href="/">Back to home</Link></div></main>
   );
   if (!ready) return <main className="p-8"><div className="skeleton h-10 w-64" /><div className="skeleton mt-6 h-64" /></main>;

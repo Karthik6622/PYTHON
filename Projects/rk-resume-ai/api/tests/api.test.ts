@@ -1,0 +1,308 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { PDFDocument, StandardFonts } from "pdf-lib";
+import { handle, resetLimits } from "../src/index";
+import { MemoryStore } from "../src/store";
+import { hmacHex } from "../src/razorpay";
+import { buildChanges, enforceNaukriLimits, applyChanges } from "../src/services";
+import { Env } from "../src/types";
+
+const env: Env = {
+  SUPABASE_URL: "https://sb.test", SUPABASE_PUBLISHABLE_KEY: "pk", NVIDIA_API_KEY: "nv", RAZORPAY_KEY_ID: "rzp_test_x", RAZORPAY_KEY_SECRET: "secret123",
+  RAZORPAY_WEBHOOK_SECRET: "whsec", GITHUB_DB_TOKEN: "x", GITHUB_DB_REPO: "a/b", ADMIN_EMAILS: "boss@example.com",
+};
+const people: Record<string, { id: string; email: string; confirmed?: boolean }> = {
+  alice: { id: "u-alice", email: "alice@example.com" }, bob: { id: "u-bob", email: "bob@example.com" }, boss: { id: "u-boss", email: "boss@example.com" },
+  unverified: { id: "u-un", email: "un@example.com", confirmed: false },
+};
+let store: MemoryStore;
+let rzPayments: Record<string, any>;
+let aiReply: (prompt: string) => any;
+
+beforeEach(() => {
+  resetLimits();
+  store = new MemoryStore();
+  rzPayments = {};
+  aiReply = (p) => {
+    if (p.includes("Extract the hiring requirements")) return { title: "QA Engineer", required_skills: ["Playwright", "Python"], preferred_skills: ["Docker"], tools: [] };
+    if (p.includes("A scoring engine")) return { strengths: ["clear"], issues: [], recommendations: [1, 2, 3, 4, 5].map((i) => ({ area: "a" + i, severity: "high", issue: "i", why: "w", how: "h", suggested_wording: "s" })), keyword_suggestions: [] };
+    if (p.includes("Compare the resume")) return { experience_alignment: "ok", relevant_projects: [], gaps: [], suggestions: [] };
+    if (p.includes("Write Naukri")) return { resume_headline: "H".repeat(300), profile_summary: "S. ".repeat(600), key_skills: ["Python", "Python", "QA"], project_descriptions: [{ name: "p", role_description: "R".repeat(400) }] };
+    if (p.includes("Rewrite the summary")) return { summary: "Delivered 99% faster pipelines", experience: [{ index: 0, bullets: ["Built Playwright suites"] }], skills_order: ["Python", "Rust"], questions: ["Which CI?"] };
+    if (p.includes("Extract the resume")) return { name: "Alice", experience: [{ company: "Acme", title: "QA", bullets: ["Wrote tests"] }], skills: [{ group: "S", items: ["Python", "Playwright"] }] };
+    return {};
+  };
+  vi.stubGlobal("fetch", vi.fn(async (input: any, init: any = {}) => {
+    const url = String(input);
+    if (url.startsWith("https://sb.test/auth/v1/user")) {
+      const tok = String(init.headers?.Authorization || "").replace("Bearer ", "");
+      const p = people[tok];
+      if (!p) return new Response("{}", { status: 401 });
+      return Response.json({ id: p.id, email: p.email, email_confirmed_at: p.confirmed === false ? null : "2024-01-01", user_metadata: { name: tok } });
+    }
+    if (url.includes("/chat/completions")) {
+      const prompt = JSON.parse(init.body).messages[1].content;
+      return Response.json({ choices: [{ message: { content: JSON.stringify(aiReply(prompt)) } }] });
+    }
+    if (url === "https://api.razorpay.com/v1/orders") {
+      const b = JSON.parse(init.body);
+      return Response.json({ id: "order_" + Math.random().toString(36).slice(2, 10), amount: b.amount, currency: b.currency });
+    }
+    const m = url.match(/razorpay\.com\/v1\/payments\/(\w+)(\/capture)?$/);
+    if (m) {
+      const p = rzPayments[m[1]];
+      if (!p) return new Response("{}", { status: 400 });
+      if (m[2]) p.status = "captured";
+      return Response.json(p);
+    }
+    return new Response("nope", { status: 500 });
+  }));
+});
+
+async function call(method: string, path: string, o: { as?: string; body?: unknown; form?: FormData; raw?: string; headers?: Record<string, string> } = {}) {
+  const headers: Record<string, string> = { ...(o.headers || {}) };
+  if (o.as) headers.authorization = `Bearer ${o.as}`;
+  let body: any = o.raw;
+  if (o.body !== undefined) { body = JSON.stringify(o.body); headers["content-type"] = "application/json"; }
+  if (o.form) body = o.form;
+  const res = await handle(new Request("https://app.test" + path, { method, headers, body }), env, store);
+  return { status: res.status, data: await res.json().catch(() => null) as any };
+}
+
+async function pdfBytes(lines: string[]) {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([595, 842]);
+  lines.forEach((l, i) => page.drawText(l, { x: 40, y: 800 - i * 16, size: 11, font }));
+  return await doc.save();
+}
+const RESUME = ["Alice Tester", "alice@example.com  +91 98765 43210", "Summary", "QA engineer with Python and Playwright experience building reliable automated test suites for web products and APIs.",
+  "Experience", "QA Engineer, Acme  Jan 2021 - Present", "- Wrote Playwright tests for checkout flows", "- Automated regression with Python", "Education", "B.E. Computer Science 2016 - 2020", "Skills", "Python, Playwright, Selenium, SQL, Git, Docker, REST APIs, CI"];
+
+async function upload(as: string) {
+  const form = new FormData();
+  form.append("file", new File([await pdfBytes(RESUME) as BlobPart], "alice.pdf", { type: "application/pdf" }));
+  return call("POST", "/api/resumes", { as, form });
+}
+const grant = (id: string, tier: number, balance: number) => { store.db.users[id].tier = tier; store.db.users[id].balance = balance; store.db.users[id].expires_at = new Date(Date.now() + 86400_000).toISOString(); };
+
+describe("auth", () => {
+  it("rejects missing, invalid and unverified sessions", async () => {
+    expect((await call("GET", "/api/me")).status).toBe(401);
+    expect((await call("GET", "/api/me", { as: "nobody" })).status).toBe(401);
+    expect((await call("GET", "/api/me", { as: "unverified" })).status).toBe(403);
+  });
+  it("creates the account on first call with 2 free ATS checks", async () => {
+    const r = await call("GET", "/api/me", { as: "alice" });
+    expect(r.data).toMatchObject({ email: "alice@example.com", plan: "free", credits: 0, free_ats_remaining: 2, is_admin: false });
+  });
+});
+
+describe("uploads", () => {
+  it("parses a real PDF and lists it only for its owner", async () => {
+    const up = await upload("alice");
+    expect(up.status).toBe(200);
+    expect(up.data.sections).toContain("experience");
+    expect((await call("GET", "/api/resumes", { as: "alice" })).data).toHaveLength(1);
+    expect((await call("GET", "/api/resumes", { as: "bob" })).data).toHaveLength(0);
+  });
+  it("blocks IDOR: another user's resume looks like it does not exist", async () => {
+    const up = await upload("alice");
+    await call("GET", "/api/me", { as: "bob" });
+    const r = await call("GET", `/api/resumes/${up.data.id}`, { as: "bob" });
+    expect(r.status).toBe(404);
+    expect((await call("DELETE", `/api/resumes/${up.data.id}`, { as: "bob" })).status).toBe(404);
+  });
+  it("rejects fake and active-content files", async () => {
+    const f1 = new FormData(); f1.append("file", new File(["MZ not a pdf"], "evil.pdf", { type: "application/pdf" }));
+    expect((await call("POST", "/api/resumes", { as: "alice", form: f1 })).data.error.code).toBe("unsupported_file");
+    const f2 = new FormData(); f2.append("file", new File(["%PDF-1.4 /JavaScript (app.alert(1))"], "js.pdf", { type: "application/pdf" }));
+    expect((await call("POST", "/api/resumes", { as: "alice", form: f2 })).data.error.code).toBe("unsafe_file");
+  });
+});
+
+describe("ATS jobs and credits", () => {
+  it("free users get exactly 2 basic analyses, then are asked to upgrade", async () => {
+    const up = await upload("alice");
+    for (let i = 0; i < 2; i++) {
+      const j = await call("POST", "/api/jobs/ats", { as: "alice", body: { resume_id: up.data.id } });
+      expect(j.data.status).toBe("done");
+      const a = await call("GET", `/api/analyses/${j.data.result.analysis_id}`, { as: "alice" });
+      expect(a.data.score).toBeGreaterThan(30);
+      expect(a.data.advice.recommendations).toHaveLength(3);
+    }
+    const third = await call("POST", "/api/jobs/ats", { as: "alice", body: { resume_id: up.data.id } });
+    expect(third.status).toBe(402);
+    expect(third.data.error.code).toBe("free_limit_reached");
+  });
+  it("job-description scoring needs a paid plan and charges one credit", async () => {
+    const up = await upload("alice");
+    expect((await call("POST", "/api/jobs/ats", { as: "alice", body: { resume_id: up.data.id, job_description: "Need Playwright and Python" } })).data.error.code).toBe("upgrade_required");
+    grant("u-alice", 1, 3);
+    const j = await call("POST", "/api/jobs/ats", { as: "alice", body: { resume_id: up.data.id, job_description: "Need Playwright and Python" } });
+    expect(j.status).toBe(200);
+    expect((await call("GET", "/api/me", { as: "alice" })).data.credits).toBe(2);
+  });
+  it("restores the credit when the AI fails", async () => {
+    const up = await upload("alice");
+    grant("u-alice", 1, 3);
+    aiReply = () => { throw new Error("boom"); };
+    vi.stubGlobal("fetch", vi.fn(async (u: any) => String(u).includes("sb.test") ? Response.json({ id: "u-alice", email: "alice@example.com", email_confirmed_at: "x" }) : new Response("err", { status: 500 })));
+    const j = await call("POST", "/api/jobs/ats", { as: "alice", body: { resume_id: up.data.id } });
+    expect(j.status).toBe(502);
+    expect((await call("GET", "/api/me", { as: "alice" })).data.credits).toBe(3);
+  });
+  it("job matching scores from real skill evidence", async () => {
+    const up = await upload("alice");
+    grant("u-alice", 1, 2);
+    const j = await call("POST", "/api/jobs/match", { as: "alice", body: { resume_id: up.data.id, job_description: "We need Playwright, Python and Docker experience for QA.", job_title: "QA" } });
+    const m = await call("GET", `/api/matches/${j.data.result.match_id}`, { as: "alice" });
+    expect(m.data.result.existing_skills).toEqual(expect.arrayContaining(["Playwright", "Python"]));
+    expect(m.data.score).toBeGreaterThan(50);
+  });
+});
+
+describe("truthful optimizer", () => {
+  const original: any = { name: "A", headline: "", contact: { email: "", phone: "", location: "", links: [] }, summary: "I test things", experience: [{ company: "Acme", title: "QA", location: "", start: "", end: "", bullets: ["Wrote tests"] }], education: [], skills: [{ group: "S", items: ["Python"] }], projects: [], certifications: [], achievements: [], languages: [] };
+  it("drops invented numbers and unknown skills", () => {
+    const r = buildChanges(original, { summary: "Cut runtime by 87%", experience: [{ index: 0, bullets: ["Built suites"] }], skills_order: ["Python", "Rust"] }, []);
+    expect(r.changes.find((c: any) => c.id === "summary")).toBeUndefined();
+    expect(r.dropped_unverified.length).toBe(1);
+    expect(r.optimized.skills[0].items).toEqual(["Python"]);
+    expect(r.changes.find((c: any) => c.id === "exp-0")).toBeDefined();
+  });
+  it("applies only accepted changes and never adds skills", () => {
+    const r = buildChanges(original, { summary: "Clear summary", experience: [{ index: 0, bullets: ["Built suites"] }] }, []);
+    const out = applyChanges(original, r.changes, ["exp-0"], {});
+    expect(out.summary).toBe("I test things");
+    expect(out.experience[0].bullets).toEqual(["Built suites"]);
+    const sk = applyChanges(original, [{ id: "skills", optimized: "Python, Rust" }], ["skills"], {});
+    expect(sk.skills[0].items).toEqual(["Python"]);
+  });
+  it("end-to-end optimize needs Professional and makes a reviewable draft", async () => {
+    const up = await upload("alice");
+    grant("u-alice", 1, 2);
+    expect((await call("POST", "/api/jobs/optimize", { as: "alice", body: { resume_id: up.data.id } })).data.error.code).toBe("upgrade_required");
+    grant("u-alice", 2, 2);
+    const j = await call("POST", "/api/jobs/optimize", { as: "alice", body: { resume_id: up.data.id } });
+    const v = await call("GET", `/api/versions/${j.data.result.version_id}`, { as: "alice" });
+    expect(v.data.review.changes.some((c: any) => c.id === "summary")).toBe(false);
+    expect(v.data.review.questions).toContain("Which CI?");
+  });
+});
+
+describe("naukri", () => {
+  it("enforces character limits in code", () => {
+    const out = enforceNaukriLimits({ resume_headline: "x ".repeat(200), profile_summary: "word ".repeat(500), key_skills: ["a", "a", "b"], project_descriptions: [{ role_description: "y ".repeat(300) }] }, { headline: 120, summary: 1000, role_desc: 250, key_skills: 30 });
+    expect(out.resume_headline.length).toBeLessThanOrEqual(120);
+    expect(out.profile_summary.length).toBeLessThanOrEqual(1000);
+    expect(out.key_skills).toEqual(["a", "b"]);
+    expect(out.project_descriptions[0].role_description.length).toBeLessThan(250);
+  });
+});
+
+describe("documents", () => {
+  it("builds a draft and exports a real PDF and DOCX by plan", async () => {
+    await call("GET", "/api/me", { as: "alice" });
+    const d = await call("POST", "/api/versions", { as: "alice", body: { title: "T", template: "classic_ats", content: { name: "Alice", summary: "Hello", experience: [{ title: "QA", company: "Acme", bullets: ["Did a thing"] }] } } });
+    expect(d.status).toBe(200);
+    expect((await call("POST", "/api/documents", { as: "alice", body: { version_id: d.data.id, format: "pdf" } })).data.error.code).toBe("upgrade_required");
+    grant("u-alice", 2, 5);
+    const pdf = await call("POST", "/api/documents", { as: "alice", body: { version_id: d.data.id, format: "pdf" } });
+    expect(pdf.data.url.startsWith("data:application/pdf;base64,JVBER")).toBe(true);
+    const docx = await call("POST", "/api/documents", { as: "alice", body: { version_id: d.data.id, format: "docx" } });
+    expect(docx.data.url.startsWith("data:application/vnd.openxmlformats")).toBe(true);
+  });
+});
+
+describe("payments", () => {
+  async function order(as: string, plan = "professional") {
+    await call("GET", "/api/me", { as });
+    return (await call("POST", "/api/create-order", { as, body: { plan_id: plan } })).data;
+  }
+  const sign = (o: string, p: string) => hmacHex(env.RAZORPAY_KEY_SECRET, `${o}|${p}`);
+
+  it("prices come from the server, not the client", async () => {
+    await call("GET", "/api/me", { as: "alice" });
+    const o = await call("POST", "/api/create-order", { as: "alice", body: { plan_id: "professional", amount: 100 } });
+    expect(o.data.amount).toBe(14900);
+    expect(o.data.key_id).toBe("rzp_test_x");
+    expect(JSON.stringify(o.data)).not.toContain("secret123");
+    expect((await call("POST", "/api/create-order", { as: "alice", body: { plan_id: "free" } })).status).toBe(400);
+  });
+  it("rejects bad signatures and missing fields without granting", async () => {
+    const o = await order("alice");
+    rzPayments.pay_1 = { id: "pay_1", order_id: o.order_id, amount: o.amount, currency: "INR", status: "captured" };
+    expect((await call("POST", "/api/verify-payment", { as: "alice", body: { razorpay_order_id: o.order_id, razorpay_payment_id: "pay_1", razorpay_signature: "bad" } })).data.error.code).toBe("bad_signature");
+    expect((await call("POST", "/api/verify-payment", { as: "alice", body: { razorpay_order_id: o.order_id } })).data.error.code).toBe("missing_fields");
+    expect((await call("GET", "/api/me", { as: "alice" })).data.credits).toBe(0);
+  });
+  it("grants credits once for a verified payment, even if confirmed twice", async () => {
+    const o = await order("alice");
+    rzPayments.pay_2 = { id: "pay_2", order_id: o.order_id, amount: o.amount, currency: "INR", status: "captured", method: "card" };
+    const body = { razorpay_order_id: o.order_id, razorpay_payment_id: "pay_2", razorpay_signature: await sign(o.order_id, "pay_2") };
+    expect((await call("POST", "/api/verify-payment", { as: "alice", body })).data).toMatchObject({ status: "paid", granted: true });
+    expect((await call("POST", "/api/payments/confirm", { as: "alice", body })).data.granted).toBe(false);
+    const me = (await call("GET", "/api/me", { as: "alice" })).data;
+    expect(me).toMatchObject({ credits: 20, plan: "professional" });
+  });
+  it("captures authorized payments and rejects amount tampering and foreign orders", async () => {
+    const o = await order("alice");
+    rzPayments.pay_3 = { id: "pay_3", order_id: o.order_id, amount: o.amount, currency: "INR", status: "authorized" };
+    const sig = await sign(o.order_id, "pay_3");
+    expect((await call("POST", "/api/verify-payment", { as: "bob", body: { razorpay_order_id: o.order_id, razorpay_payment_id: "pay_3", razorpay_signature: sig } })).status).toBe(404);
+    expect((await call("POST", "/api/verify-payment", { as: "alice", body: { razorpay_order_id: o.order_id, razorpay_payment_id: "pay_3", razorpay_signature: sig } })).data.granted).toBe(true);
+    const o2 = await order("alice", "starter");
+    rzPayments.pay_4 = { id: "pay_4", order_id: o2.order_id, amount: 100, currency: "INR", status: "captured" };
+    expect((await call("POST", "/api/verify-payment", { as: "alice", body: { razorpay_order_id: o2.order_id, razorpay_payment_id: "pay_4", razorpay_signature: await sign(o2.order_id, "pay_4") } })).data.error.code).toBe("payment_mismatch");
+  });
+  it("webhooks need a valid signature, are idempotent, and refunds take credits back", async () => {
+    const o = await order("alice", "starter");
+    const ev = JSON.stringify({ event: "payment.captured", payload: { payment: { entity: { id: "pay_w", order_id: o.order_id, amount: o.amount, currency: "INR", status: "captured" } } } });
+    expect((await call("POST", "/api/payments/webhook", { raw: ev, headers: { "x-razorpay-signature": "bad" } })).status).toBe(400);
+    const hdr = { "x-razorpay-signature": await hmacHex("whsec", ev), "x-razorpay-event-id": "evt1" };
+    expect((await call("POST", "/api/payments/webhook", { raw: ev, headers: hdr })).data.ok).toBe(true);
+    expect((await call("POST", "/api/payments/webhook", { raw: ev, headers: hdr })).data.duplicate).toBe(true);
+    expect((await call("GET", "/api/me", { as: "alice" })).data.credits).toBe(5);
+    const rf = JSON.stringify({ event: "refund.processed", payload: { refund: { entity: { payment_id: "pay_w", amount: o.amount } } } });
+    await call("POST", "/api/payments/webhook", { raw: rf, headers: { "x-razorpay-signature": await hmacHex("whsec", rf), "x-razorpay-event-id": "evt2" } });
+    expect((await call("GET", "/api/me", { as: "alice" })).data).toMatchObject({ credits: 0, plan: "free" });
+  });
+});
+
+describe("admin", () => {
+  it("is limited to ADMIN_EMAILS and can delete data, which is audited", async () => {
+    const up = await upload("alice");
+    await call("GET", "/api/me", { as: "boss" });
+    expect((await call("GET", "/api/admin/data", { as: "alice" })).status).toBe(403);
+    const data = await call("GET", "/api/admin/data", { as: "boss" });
+    expect(data.data.tables.resumes).toBe(1);
+    expect(data.data.users.find((u: any) => u.email === "alice@example.com").resumes).toBe(1);
+    const rows = await call("GET", "/api/admin/table/resumes", { as: "boss" });
+    expect(rows.data[0].parsed).toBeUndefined();
+    expect((await call("DELETE", `/api/admin/records/resumes/${up.data.id}`, { as: "boss" })).data.deleted).toBe(true);
+    expect(Object.keys(store.db.resumes)).toHaveLength(0);
+    expect((await call("DELETE", "/api/admin/users/u-alice", { as: "boss" })).data.deleted).toBe(true);
+    expect(store.db.users["u-alice"]).toBeUndefined();
+    expect(store.db.audit.map((a: any) => a.action)).toEqual(["delete_record", "delete_user"]);
+  });
+});
+
+describe("account", () => {
+  it("exports and deletes only the caller's data", async () => {
+    await upload("alice"); await upload("bob");
+    const ex = await call("GET", "/api/account/export", { as: "alice" });
+    expect(ex.data.resumes).toHaveLength(1);
+    await call("DELETE", "/api/account", { as: "alice" });
+    expect(Object.values(store.db.resumes).every((r: any) => r.user_id === "u-bob")).toBe(true);
+  });
+});
+
+describe("store", () => {
+  it("retries on write conflicts without losing updates", async () => {
+    await call("GET", "/api/me", { as: "alice" });
+    await call("GET", "/api/me", { as: "bob" });
+    await Promise.all([call("PATCH", "/api/me", { as: "alice", body: { full_name: "A1" } }), call("PATCH", "/api/me", { as: "bob", body: { full_name: "B1" } })]);
+    expect(store.db.users["u-alice"].name).toBe("A1");
+    expect(store.db.users["u-bob"].name).toBe("B1");
+  });
+});
