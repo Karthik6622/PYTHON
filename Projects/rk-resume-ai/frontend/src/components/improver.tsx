@@ -30,7 +30,7 @@ export function Improver() {
     if (!rid) return;
     try {
       const p = await api("/improve/plan", { method: "POST", json: { resume_id: rid, job_description: jd, content } });
-      setPlan(p); setBase((b) => (b === null ? p.score : b));
+      setPlan(p); setBase((b) => (b === null ? p.score : b)); return p;
     } catch (e) { guard(e); }
   }, [rid, jd]); // eslint-disable-line
   useEffect(() => { setPlan(null); setBase(null); setApplied({}); setHistory([]); if (rid) load(); }, [rid]); // eslint-disable-line
@@ -58,7 +58,7 @@ export function Improver() {
     finally { setBusy(""); }
     if (hist.length) {
       setHistory((h) => [...h, ...hist]); setApplied((a) => ({ ...a, ...done }));
-      await load(cur); setGain(curScore - plan.score);
+      const np = await load(cur); if (np) setGain(np.score - plan.score);
       notify(hist.length > 1 ? `${hist.length} improvements applied` : "Improvement applied");
     }
   }

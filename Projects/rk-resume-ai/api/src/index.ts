@@ -542,10 +542,14 @@ route("POST", "/improve/plan", async (c) => {
   const b = await body(c);
   const jd = String(b.job_description || "").trim().slice(0, 12000);
   const resume = await view(c.store, (db) => owned(db.resumes, String(b.resume_id || ""), u.id, "resume"), ["resumes"]);
-  const structured: Structured = b.content && typeof b.content === "object" ? cleanStructured(b.content) : (await structuredFor(c, u, resume.id)).structured; // `content` re-plans from the user's current edits without any AI call
+  const original = (await structuredFor(c, u, resume.id)).structured;
+  const structured: Structured = b.content && typeof b.content === "object" ? cleanStructured(b.content) : original; // `content` re-plans from the user's current edits without any AI call
   const report = scoreOf(structured);
+  // Start from the score the user already saw in Resume Lab, then add only the real change this editing session made.
+  const last = await view(c.store, (db) => Object.values<any>(db.analyses).filter((a) => a.user_id === u.id && a.resume_id === resume.id && a.report?.mode !== "job_specific").sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0], ["results"]);
+  const shown = last ? Math.max(0, Math.min(100, Math.round(last.score + (report.score - scoreOf(original).score)))) : report.score;
   const photo = !!resume.photo;
-  return { content: structured, score: report.score, categories: Object.fromEntries(Object.entries<any>(report.categories).map(([k, v]) => [k, { score: v.score, max: v.max }])), suggestions: buildPlan(structured, jd.length >= 40), has_photo: photo, filename: resume.filename };
+  return { content: structured, score: shown, categories: Object.fromEntries(Object.entries<any>(report.categories).map(([k, v]) => [k, { score: v.score, max: v.max }])), suggestions: buildPlan(structured, jd.length >= 40), has_photo: photo, filename: resume.filename };
 });
 
 route("POST", "/improve/apply", async (c) => {
