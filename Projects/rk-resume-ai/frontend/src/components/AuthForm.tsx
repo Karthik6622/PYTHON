@@ -94,7 +94,7 @@ export default function AuthForm({ mode }: { mode: Mode }) {
           {mode !== "forgot" && <div><label className="text-sm">Password</label><input className="input mt-1" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} {...register("password")} />{err("password")}
             {mode === "signup" && pw && <div className="mt-2"><div className="flex gap-1">{[0, 1, 2, 3].map((i) => <span key={i} className={cn("h-1.5 flex-1 rounded", i < strength.score ? "bg-[#00c48c]" : "bg-black/10")} />)}</div><p className="muted mt-1 text-xs">{strength.label}</p></div>}</div>}
           {mode === "signup" && <div><label className="text-sm">Confirm password</label><input className="input mt-1" type="password" autoComplete="new-password" {...register("confirm")} />{err("confirm")}</div>}
-          {msg && <p role="status" className={cn("rounded-lg border-2 border-[var(--line)] p-3 text-sm font-semibold", msg.ok ? "bg-[#00c48c] text-[#121212]" : "bg-[#ff8fd0] text-[#121212]")}>{msg.text}</p>}
+          {msg && <p role="status" className={cn("rounded-xl border p-3 text-sm", msg.ok ? "border-[#c6ff3d]/40 bg-[#c6ff3d]/10 text-[#c6ff3d]" : "border-[#ff8c8c]/40 bg-[#ff8c8c]/10 text-[#ff8c8c]")}>{msg.text}</p>}
           {sentTo && mode !== "forgot" && <button type="button" className="btn btn-ghost w-full" disabled={busy} onClick={resend}>Resend verification email</button>}
           <button className="btn btn-primary w-full" disabled={busy || !isConfigured}>{busy ? "Please wait…" : title}</button>
         </form>

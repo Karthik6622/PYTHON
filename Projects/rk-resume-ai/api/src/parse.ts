@@ -18,16 +18,31 @@ export function validateUpload(name: string, mime: string, data: Uint8Array): Fi
   else if (ext === "png" && starts(data, [0x89, 0x50, 0x4e, 0x47]) && (!m || m === "image/png")) kind = "png";
   else if ((ext === "jpg" || ext === "jpeg") && starts(data, [0xff, 0xd8, 0xff]) && (!m || m === "image/jpeg")) kind = "jpg";
   else throw new ApiError(400, "unsupported_file", "Upload a PDF or DOCX resume (PNG/JPG images are read with OCR). The file type does not match its content.");
-  if (kind === "pdf") {
-    const head = new TextDecoder("latin1").decode(data);
-    if (/\/(JavaScript|JS|Launch|EmbeddedFile|OpenAction|AA)\b/.test(head)) throw new ApiError(400, "unsafe_file", "This PDF contains active or embedded content and was rejected for safety.");
-  }
   return kind;
+}
+
+/** Many ordinary PDFs (exports from Word, Canva, Google Docs) contain link/open actions. We only ever extract text and never run anything,
+ *  so these are not a risk: we note them for the user instead of rejecting the resume. */
+export function pdfNotes(data: Uint8Array): string[] {
+  const head = new TextDecoder("latin1").decode(data.subarray(0, Math.min(data.length, 600_000))).replace(/stream[\s\S]*?endstream/g, "");
+  return /\/(JavaScript|JS)\b\s*[(<\/]/.test(head) ? ["This PDF contains embedded scripts. They were ignored; only the text was read."] : [];
 }
 
 export const cleanFilename = (n: string) => (n.split(/[\\/]/).pop() || "resume").replace(/[^\w.\- ()]/g, "_").slice(0, 120) || "resume";
 
 const decodeEntities = (s: string) => s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n));
+
+/** First embedded picture of a DOCX (usually the candidate photo), as a data URL; null when there is none or it is large. */
+export function docxPhoto(data: Uint8Array): string | null {
+  try {
+    const files = unzipSync(data, { filter: (f) => /^word\/media\/[^/]+\.(png|jpe?g)$/i.test(f.name) });
+    const pic = Object.entries(files).map(([n, b]) => ({ n, b })).filter((x) => x.b.length > 4000 && x.b.length < 900_000).sort((a, b) => a.n.localeCompare(b.n))[0];
+    if (!pic) return null;
+    let bin = "";
+    for (let i = 0; i < pic.b.length; i += 0x8000) bin += String.fromCharCode(...pic.b.subarray(i, i + 0x8000));
+    return `data:image/${/png$/i.test(pic.n) ? "png" : "jpeg"};base64,${btoa(bin)}`;
+  } catch { return null; }
+}
 
 export function docxText(data: Uint8Array): string {
   let total = 0;

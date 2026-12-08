@@ -12,16 +12,20 @@ export interface Env {
   RAZORPAY_WEBHOOK_SECRET?: string;
   GITHUB_DB_TOKEN: string;
   GITHUB_DB_REPO: string; // owner/repo (must be PRIVATE)
-  GITHUB_DB_PATH?: string;
+  GITHUB_DB_PATH?: string; // legacy single-file database (read once for migration)
+  GITHUB_DB_DIR?: string; // folder for the split database files, default "data"
+  ADZUNA_APP_ID?: string; // optional: adds local job listings (India/US/UK...) to the job radar
+  ADZUNA_APP_KEY?: string;
   GITHUB_DB_BRANCH?: string;
   ADMIN_EMAILS?: string;
   ALLOWED_ORIGIN?: string;
   DEV_MEMORY_DB?: string; // "1" = throw-away in-memory database for LOCAL development only
+  DEV_TIER?: string; // with DEV_MEMORY_DB: start new local users on this plan tier (0-3)
 }
 
 export interface User {
   id: string; email: string; name: string; created_at: string;
-  tier: number; plan: string; balance: number; expires_at: string | null; free_ats: number;
+  tier: number; plan: string; balance: number; expires_at: string | null; free_ats: number; free_applies?: number; free_ai?: number; country?: string;
 }
 
 export interface DB {

@@ -1,5 +1,5 @@
 import { ApiError, DB, Env, nowIso, uid } from "./types";
-import { applyRefund, grantPurchase, planById } from "./credits";
+import { applyRefund, grantPurchase, planById, priceFor } from "./credits";
 import { Store, mutate, view } from "./store";
 
 const hex = (buf: ArrayBuffer) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -31,17 +31,25 @@ async function rz(env: Env, method: string, path: string, body?: unknown): Promi
   return res.json();
 }
 
-/** Step 1 — the price comes from the server-side plan table, never from the request. Minimum 100 paise. */
-export async function createOrder(env: Env, store: Store, userId: string, planId: string) {
+/** Step 1 — the price comes from the server-side price table, never from the request. Minimum 100 minor units (paise/cents). */
+export async function createOrder(env: Env, store: Store, userId: string, planId: string, currency = "INR") {
   const plan = planById(planId);
-  if (!plan || !plan.active || plan.price_inr <= 0) throw new ApiError(400, "invalid_plan", "That package is not available for purchase.");
-  const amount = plan.price_inr * 100;
-  if (amount < 100) throw new ApiError(400, "invalid_amount", "Amount must be at least 100 paise.");
-  const data = await rz(env, "POST", "/orders", { amount, currency: "INR", receipt: `rk_${userId.slice(0, 8)}_${Date.now()}`.slice(0, 40), notes: { user_id: userId, plan_id: plan.id } });
+  currency = String(currency || "INR").toUpperCase();
+  const price = priceFor(planId, currency);
+  if (!plan || !plan.active || plan.price_inr <= 0 || price === null) throw new ApiError(400, "invalid_plan", "That package is not available in this currency.");
+  const amount = Math.round(price * 100);
+  if (amount < 100) throw new ApiError(400, "invalid_amount", "Amount must be at least 100 minor units.");
+  let data: any;
+  try {
+    data = await rz(env, "POST", "/orders", { amount, currency, receipt: `rk_${userId.slice(0, 8)}_${Date.now()}`.slice(0, 40), notes: { user_id: userId, plan_id: plan.id } });
+  } catch (e) {
+    if (currency !== "INR" && e instanceof ApiError && e.status === 500) throw new ApiError(400, "currency_unavailable", `Payments in ${currency} are not enabled on this store yet. Please choose INR, or contact support.`);
+    throw e;
+  }
   await mutate(store, "order created", (db) => {
-    db.orders[data.id] = { id: data.id, razorpay_order_id: data.id, user_id: userId, plan_id: plan.id, amount_paise: amount, currency: "INR", credits: plan.credits, status: "created", created_at: nowIso() };
-  });
-  return { order_id: data.id, amount, currency: "INR", key_id: env.RAZORPAY_KEY_ID, plan: { id: plan.id, name: plan.name } };
+    db.orders[data.id] = { id: data.id, razorpay_order_id: data.id, user_id: userId, plan_id: plan.id, amount_paise: amount, currency, credits: plan.credits, status: "created", created_at: nowIso() };
+  }, ["billing"]);
+  return { order_id: data.id, amount, currency, key_id: env.RAZORPAY_KEY_ID, plan: { id: plan.id, name: plan.name } };
 }
 
 function recordPayment(db: DB, order: any, rp: any) {

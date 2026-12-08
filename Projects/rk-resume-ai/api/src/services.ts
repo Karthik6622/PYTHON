@@ -71,27 +71,46 @@ export class AiServices {
   async naukri(text: string, opts: any, only?: string) {
     const lim = opts.limits;
     const focus: any = { ai: "AI engineering (agents, RAG, LLM integration)", qa: "QA automation", python: "Python development", balanced: "a balance of AI engineering and QA automation" };
-    const user = `Write Naukri profile content for the candidate in the resume. Return ${only ? `ONLY the field '${only}'` : "all fields"}.\nFocus: ${focus[opts.focus] || focus.balanced}. Target role: ${opts.role || "as in resume"}. Total experience: ${opts.experience || "as in resume"}. Preferred technologies: ${opts.technologies || "from resume"}. Preferred industry: ${opts.industry || "from resume"}. Preferred location: ${opts.location || "not stated"}.\nLimits: headline <= ${lim.headline} characters; profile summary <= ${lim.summary} characters; each project role description < ${lim.role_desc} characters; key skills at most ${lim.key_skills} items.\nFields: {"resume_headline":"","profile_summary":"","key_skills":[],"employment_description":[{"company":"","description":""}],"it_skills":[{"skill":"","version":"","last_used":"","experience":""}],"project_descriptions":[{"name":"","description":"","role_description":"","skills_used":[]}],"education":[],"certifications":[],"accomplishments":[],"preferred_job_roles":[],"preferred_industry":[]}\nUse recruiter-friendly, natural English. No keyword stuffing. Use only facts in the resume. Do not claim any affiliation with Naukri. Leave a field empty rather than guess.\n\n${untrusted("resume", text)}`;
-    const o = await this.call(SYSTEM_RULES, user, "fast", 4000);
+    const user = `Write a complete Naukri profile for the candidate in the resume (mirror a real Naukri profile page). Return ${only ? `ONLY the field '${only}'` : "all fields"}.\nFocus: ${focus[opts.focus] || focus.balanced}. Target role: ${opts.role || "as in resume"}. Total experience: ${opts.experience || "as in resume"}. Preferred technologies: ${opts.technologies || "from resume"}. Preferred industry: ${opts.industry || "from resume"}. Preferred location: ${opts.location || "not stated"}.\nLimits: headline <= ${lim.headline} characters; profile summary <= ${lim.summary} characters; each project role description < ${lim.role_desc} characters; key skills at most ${lim.key_skills} items.\nFields: {"basics":{"name":"","current_role":"","current_company":"","location":"","total_experience":"e.g. 5 Years","notice_period":"","current_ctc":"","email":"","phone":""},"resume_headline":"","profile_summary":"","key_skills":[],"employment_description":[{"role":"","company":"","type":"Full-time","period":"Nov 2025 to Present","notice_period":"","description":""}],"it_skills":[{"skill":"","version":"","last_used":"","experience":""}],"project_descriptions":[{"name":"","client":"","duration":"","description":"","role_description":"","skills_used":[]}],"education":[{"degree":"","institute":"","year":"","course_type":"Full Time"}],"certifications":[],"accomplishments":[],"career_profile":{"industry":"","department":"","role_category":"","job_role":"","desired_job_type":"Permanent","desired_employment_type":"Full Time","desired_shift":"","desired_location":""},"personal_details":{"date_of_birth":"","gender":"","permanent_address":"","hometown":"","pin_code":""},"languages":[{"language":"","proficiency":"","read":true,"write":true,"speak":true}],"preferred_job_roles":[],"preferred_industry":[]}\nUse recruiter-friendly, natural English. No keyword stuffing. Use only facts in the resume; leave a field empty ("" or []) rather than guess — especially CTC, date of birth, gender and address. Do not claim any affiliation with Naukri.\n\n${untrusted("resume", text)}`;
+    const o = await this.call(SYSTEM_RULES, user, "default", 5000);
+    const bs = o.basics && typeof o.basics === "object" ? o.basics : {};
     return enforceNaukriLimits({
+      basics: Object.fromEntries(["name", "current_role", "current_company", "location", "total_experience", "notice_period", "current_ctc", "email", "phone"].map((k) => [k, str(bs[k], 160)])),
       resume_headline: str(o.resume_headline, 400), profile_summary: str(o.profile_summary, 5000), key_skills: arr(o.key_skills, 80),
       employment_description: objs(o.employment_description, 15), it_skills: objs(o.it_skills, 40), project_descriptions: objs(o.project_descriptions, 20),
-      education: arr(o.education, 10), certifications: arr(o.certifications, 20), accomplishments: arr(o.accomplishments, 20),
+      education: objs(o.education, 10), certifications: arr(o.certifications, 20), accomplishments: arr(o.accomplishments, 20),
+      career_profile: o.career_profile && typeof o.career_profile === "object" ? o.career_profile : {}, personal_details: o.personal_details && typeof o.personal_details === "object" ? o.personal_details : {}, languages: objs(o.languages, 10),
       preferred_job_roles: arr(o.preferred_job_roles, 10), preferred_industry: arr(o.preferred_industry, 10),
     }, lim);
   }
 
   async writing(text: string, kind: string, context: string) {
-    const tasks: any = { grammar: "Correct grammar, spelling and punctuation only. Keep the meaning and every fact unchanged.", improve: "Improve clarity and impact: start with a strong action verb, be concise, keep every fact and number unchanged.", summary: "Write a 3 to 4 sentence professional summary from these facts only." };
-    const user = `${tasks[kind]}\nReply JSON {"suggestion":"","notes":[]}. Add no facts, numbers or skills that are not in the text or context.\n\n${untrusted("text", text, 6000)}\n${context ? untrusted("context", context, 8000) : ""}`;
-    const o = await this.call(SYSTEM_RULES, user, "fast", 900);
-    let suggestion = str(o.suggestion, 3000);
+    const r = await this.suggest(kind === "summary" ? "summary" : kind === "grammar" ? "grammar" : "improve", { text, role: "", company: "", skills: [], resume: context, jd: "" });
+    return { suggestion: r.suggestions[0] || "", improved: r.suggestions[0] || "", notes: r.notes };
+  }
+
+  /** Builder assistant. Everything is grounded in what the user supplied; unknown metrics become [placeholders] the user fills in. */
+  async suggest(kind: string, x: { text: string; role: string; company: string; skills: string[]; resume: string; jd: string }) {
+    const rules = "Use ONLY facts in the supplied material. Where a number, tool or result is unknown write a [placeholder] for the user to fill in. Never invent employers, dates, degrees or certifications.";
+    const tasks: Record<string, string> = {
+      summary: "Write 3 alternative professional summaries (3-4 sentences each) for the candidate.",
+      bullets: `Write 5 strong achievement bullet points for the role "${x.role}"${x.company ? ` at ${x.company}` : ""}. Start each with an action verb. ${x.text ? "Build on the notes the user typed." : ""}`,
+      improve: "Rewrite the text 3 ways: clearer, more impactful, concise. Start with a strong action verb. Keep every fact and number unchanged.",
+      grammar: "Correct grammar, spelling and punctuation only. Return 1 corrected version. Keep the meaning and every fact unchanged.",
+      skills: "Suggest up to 12 additional skills or keywords the candidate could add ONLY IF they genuinely have them, based on their role and listed skills. These are suggestions for the user to confirm.",
+      headline: "Write 4 resume headlines (max 110 characters) for the candidate.",
+      tailor: "Compare the resume with the job description. Give 6 specific, truthful suggestions to tailor the resume (what to emphasise, reword or add if the user truly has it).",
+    };
+    const user = `${tasks[kind]}\n${rules}\nReply JSON: {"suggestions":["..."],"notes":["short tips"]}\n\n${x.text ? untrusted("text", x.text, 4000) : ""}\n${x.resume ? untrusted("resume_json", x.resume, 6000) : ""}\n${x.skills.length ? `Known skills: ${JSON.stringify(x.skills)}` : ""}\n${x.jd ? untrusted("job_description", x.jd, 6000) : ""}`;
+    const o = await this.call(SYSTEM_RULES, user, "fast", 1400);
+    let suggestions = arr(o.suggestions, 12).map((s) => s.replace(/^[\s\-•\d.)]+/, ""));
     const notes = arr(o.notes, 5);
-    if (numbers(suggestion).some((n) => !numbers(text + context).includes(n))) {
-      notes.push("Numbers that were not in your text were removed from the suggestion.");
-      suggestion = suggestion.replace(/\d[\d,.]*%?/g, "");
+    if (kind === "improve" || kind === "grammar") { // never allow new numbers into a rewrite
+      const before = numbers(x.text);
+      suggestions = suggestions.filter((s) => numbers(s).every((n) => before.includes(n)));
+      if (!suggestions.length) notes.push("Suggestions that introduced new numbers were removed.");
     }
-    return { suggestion, improved: suggestion, notes };
+    return { suggestions, notes };
   }
 }
 

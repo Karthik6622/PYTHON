@@ -47,6 +47,10 @@ beforeEach(() => {
       const b = JSON.parse(init.body);
       return Response.json({ id: "order_" + Math.random().toString(36).slice(2, 10), amount: b.amount, currency: b.currency });
     }
+    if (url.startsWith("https://remotive.com/api/remote-jobs")) return Response.json({ jobs: [
+      { id: 1, title: "QA Automation Engineer", company_name: "Acme", url: "https://jobs.test/1", candidate_required_location: "Worldwide", publication_date: new Date().toISOString(), tags: ["python", "playwright"], description: "<p>Python and Playwright automation</p>" },
+      { id: 2, title: "Chef", company_name: "Food", url: "https://jobs.test/2", candidate_required_location: "Remote", publication_date: new Date().toISOString(), tags: [], description: "cooking" }] });
+    if (url.includes("arbeitnow.com") || url.includes("remoteok.com")) return new Response("down", { status: 500 });
     const m = url.match(/razorpay\.com\/v1\/payments\/(\w+)(\/capture)?$/);
     if (m) {
       const p = rzPayments[m[1]];
@@ -115,8 +119,15 @@ describe("uploads", () => {
   it("rejects fake and active-content files", async () => {
     const f1 = new FormData(); f1.append("file", new File(["MZ not a pdf"], "evil.pdf", { type: "application/pdf" }));
     expect((await call("POST", "/api/resumes", { as: "alice", form: f1 })).data.error.code).toBe("unsupported_file");
-    const f2 = new FormData(); f2.append("file", new File(["%PDF-1.4 /JavaScript (app.alert(1))"], "js.pdf", { type: "application/pdf" }));
-    expect((await call("POST", "/api/resumes", { as: "alice", form: f2 })).data.error.code).toBe("unsafe_file");
+  });
+  it("reads PDFs that carry link/script actions instead of rejecting them", async () => {
+    const base = await pdfBytes(RESUME);
+    const tail = new TextEncoder().encode("\n% /JavaScript (app.alert(1))\n/OpenAction /AA\n");
+    const bytes = new Uint8Array(base.length + tail.length); bytes.set(base); bytes.set(tail, base.length);
+    const f = new FormData(); f.append("file", new File([bytes as BlobPart], "export.pdf", { type: "application/pdf" }));
+    const r = await call("POST", "/api/resumes", { as: "alice", form: f });
+    expect(r.status).toBe(200);
+    expect(r.data.sections).toContain("experience");
   });
 });
 
@@ -128,11 +139,24 @@ describe("ATS jobs and credits", () => {
       expect(j.data.status).toBe("done");
       const a = await call("GET", `/api/analyses/${j.data.result.analysis_id}`, { as: "alice" });
       expect(a.data.score).toBeGreaterThan(30);
-      expect(a.data.advice.recommendations).toHaveLength(3);
+      expect(a.data.advice.recommendations).toHaveLength(4);
     }
+    // after the 2 AI-reviewed checks the score is still free, rule-based and instant (no AI, no charge)
     const third = await call("POST", "/api/jobs/ats", { as: "alice", body: { resume_id: up.data.id } });
-    expect(third.status).toBe(402);
-    expect(third.data.error.code).toBe("free_limit_reached");
+    expect(third.status).toBe(200);
+    expect(third.data.result.ai).toBe(false);
+    const a3 = await call("GET", `/api/analyses/${third.data.result.analysis_id}`, { as: "alice" });
+    expect(a3.data.score).toBeGreaterThan(30);
+    expect(a3.data.advice.recommendations.length).toBeGreaterThan(0);
+  });
+  it("streams real progress events and a final result", async () => {
+    const up = await upload("alice");
+    const res = await handle(new Request("https://app.test/api/jobs/ats?stream=1", { method: "POST", headers: { authorization: "Bearer alice", "content-type": "application/json" }, body: JSON.stringify({ resume_id: up.data.id }) }), env, store);
+    const events = (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
+    const pcts = events.filter((e) => e.type === "progress").map((e) => e.pct);
+    expect(pcts.length).toBeGreaterThan(4);
+    expect([...pcts].sort((a, b) => a - b)).toEqual(pcts);
+    expect(events.at(-1)).toMatchObject({ type: "done", job: { status: "done" } });
   });
   it("job-description scoring needs a paid plan and charges one credit", async () => {
     const up = await upload("alice");
@@ -148,8 +172,9 @@ describe("ATS jobs and credits", () => {
     aiReply = () => { throw new Error("boom"); };
     vi.stubGlobal("fetch", vi.fn(async (u: any) => String(u).includes("sb.test") ? Response.json({ id: "u-alice", email: "alice@example.com", email_confirmed_at: "x" }) : new Response("err", { status: 500 })));
     const j = await call("POST", "/api/jobs/ats", { as: "alice", body: { resume_id: up.data.id } });
-    expect(j.status).toBe(502);
-    expect((await call("GET", "/api/me", { as: "alice" })).data.credits).toBe(3);
+    expect(j.status).toBe(200); // the rule-based score and tips are still delivered
+    expect(j.data.result.ai).toBe(false);
+    expect((await call("GET", "/api/me", { as: "alice" })).data.credits).toBe(3); // and nothing is charged
   });
   it("job matching scores from real skill evidence", async () => {
     const up = await upload("alice");
@@ -304,5 +329,56 @@ describe("store", () => {
     await Promise.all([call("PATCH", "/api/me", { as: "alice", body: { full_name: "A1" } }), call("PATCH", "/api/me", { as: "bob", body: { full_name: "B1" } })]);
     expect(store.db.users["u-alice"].name).toBe("A1");
     expect(store.db.users["u-bob"].name).toBe("B1");
+  });
+});
+
+describe("job radar", () => {
+  it("shows ranked live jobs, keeps apply links locked, and meters unlocks", async () => {
+    const r = await call("GET", "/api/radar/search?q=QA%20Automation%20Engineer&skills=Python,Playwright", { as: "alice" });
+    expect(r.status).toBe(200);
+    expect(r.data.jobs.map((j: any) => j.title)).toEqual(["QA Automation Engineer"]); // irrelevant listings are filtered out
+    expect(r.data.jobs[0].url).toBeUndefined();
+    expect(r.data.jobs[0].matched).toEqual(expect.arrayContaining(["Python", "Playwright"]));
+    expect(r.data.failed).toEqual(expect.arrayContaining(["Arbeitnow", "RemoteOK"])); // one source being down never breaks search
+    const id = r.data.jobs[0].id;
+    const u1 = await call("POST", "/api/radar/unlock", { as: "alice", body: { id } });
+    expect(u1.data).toMatchObject({ url: "https://jobs.test/1", free_applies: 4 });
+    expect((await call("POST", "/api/radar/unlock", { as: "alice", body: { id } })).data.free_applies).toBe(4); // re-opening is free
+    store.db.users["u-alice"].free_applies = 0;
+    expect((await call("POST", "/api/radar/unlock", { as: "alice", body: { id: "nope" } })).status).toBe(404);
+    const other = await call("GET", "/api/radar/search?q=QA%20Automation", { as: "alice" });
+    store.db.ledger = store.db.ledger.filter((l: any) => l.type !== "apply");
+    expect((await call("POST", "/api/radar/unlock", { as: "alice", body: { id: other.data.jobs[0].id } })).data.error.code).toBe("insufficient_credits");
+    grant("u-alice", 1, 2);
+    const paid = await call("POST", "/api/radar/unlock", { as: "alice", body: { id: other.data.jobs[0].id } });
+    expect(paid.data.free_applies).toBe(4); // 1 credit bought 5 applies, 1 used
+    expect((await call("GET", "/api/me", { as: "alice" })).data.credits).toBe(1);
+  });
+});
+
+describe("currencies", () => {
+  it("prices orders in the visitor's currency from a server table", async () => {
+    await call("GET", "/api/me", { as: "alice" });
+    const usd = await call("POST", "/api/create-order", { as: "alice", body: { plan_id: "professional", currency: "USD", amount: 1 } });
+    expect(usd.data).toMatchObject({ amount: 500, currency: "USD" });
+    expect((await call("POST", "/api/create-order", { as: "alice", body: { plan_id: "professional", currency: "XYZ" } })).status).toBe(400);
+    const plans = await call("GET", "/api/plans");
+    expect(plans.data.plans.find((p: any) => p.id === "starter").prices).toMatchObject({ INR: 49, USD: 2 });
+    expect((await call("PATCH", "/api/me", { as: "alice", body: { country: "ae" } })).data.country).toBe("AE");
+  });
+});
+
+describe("builder AI", () => {
+  it("gives free users a few assists, grounds improvements, and meters the draft for free", async () => {
+    aiReply = () => ({ suggestions: ["Automated regression using Playwright", "Cut runtime by 90%"], notes: [] });
+    const r = await call("POST", "/api/ai/suggest", { as: "alice", body: { kind: "improve", text: "Did regression with Playwright" } });
+    expect(r.data.suggestions).toEqual(["Automated regression using Playwright"]); // the invented 90% is dropped
+    expect((await call("GET", "/api/me", { as: "alice" })).data.free_ai).toBe(7);
+    store.db.users["u-alice"].free_ai = 0;
+    expect((await call("POST", "/api/ai/suggest", { as: "alice", body: { kind: "summary" } })).data.error.code).toBe("upgrade_required");
+    const d = await call("POST", "/api/versions", { as: "alice", body: { title: "T", template: "classic_ats", content: { name: "Alice", summary: "QA engineer with Python experience building reliable automated test suites for web products.", experience: [{ title: "QA", company: "Acme", bullets: ["Automated 40 regression tests"] }] } } });
+    const m = await call("POST", `/api/versions/${d.data.id}/ats`, { as: "alice", body: {} });
+    expect(m.data.score).toBeGreaterThan(0);
+    expect(m.data.tips.length).toBeGreaterThan(0);
   });
 });

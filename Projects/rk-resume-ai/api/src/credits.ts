@@ -1,6 +1,6 @@
 import { ApiError, DB, User, nowIso, uid } from "./types";
 
-export const COSTS: Record<string, number> = { ats_detailed: 1, job_match: 1, optimize: 1, naukri: 1 };
+export const COSTS: Record<string, number> = { ats_detailed: 1, job_match: 1, optimize: 1, naukri: 1, apply_pack: 1 };
 
 export const FEATURES: Record<string, number> = {
   ats_basic: 0, ats_detailed: 1, job_match: 1, download_pdf: 1,
@@ -18,6 +18,20 @@ export const PLANS = [
 export const POLICY = "1 credit = 1 premium AI operation. Credits are valid for 365 days from your latest purchase. If an AI operation fails, the credit is returned automatically. Payments are one-time; there is no subscription.";
 
 export const planById = (id: string) => PLANS.find((p) => p.id === id);
+
+/** Display prices per currency (major units). Razorpay must have international payments enabled for non-INR currencies. */
+export const PRICES: Record<string, Record<string, number>> = {
+  starter: { INR: 49, USD: 2, EUR: 2, GBP: 2, AED: 8, SGD: 3, AUD: 3, CAD: 3 },
+  professional: { INR: 149, USD: 5, EUR: 5, GBP: 4, AED: 19, SGD: 7, AUD: 8, CAD: 7 },
+  premium: { INR: 299, USD: 9, EUR: 9, GBP: 8, AED: 35, SGD: 13, AUD: 14, CAD: 13 },
+};
+export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "SGD", "AUD", "CAD"];
+export const COUNTRIES: [string, string, string][] = [
+  ["IN", "India", "INR"], ["US", "United States", "USD"], ["GB", "United Kingdom", "GBP"], ["AE", "United Arab Emirates", "AED"], ["SG", "Singapore", "SGD"],
+  ["AU", "Australia", "AUD"], ["CA", "Canada", "CAD"], ["DE", "Germany", "EUR"], ["FR", "France", "EUR"], ["NL", "Netherlands", "EUR"], ["IT", "Italy", "EUR"], ["ES", "Spain", "EUR"],
+  ["IE", "Ireland", "EUR"], ["NZ", "New Zealand", "USD"], ["ZA", "South Africa", "USD"], ["BR", "Brazil", "USD"], ["MX", "Mexico", "USD"], ["PL", "Poland", "USD"], ["XX", "Other country", "USD"],
+];
+export const priceFor = (planId: string, currency: string): number | null => PRICES[planId]?.[currency] ?? null;
 
 export function creditsValid(u: User): boolean {
   return !u.expires_at || new Date(u.expires_at).getTime() > Date.now();
@@ -53,6 +67,7 @@ export function restore(db: DB, u: User, ref: string): void {
 }
 
 export function useFreeAts(db: DB, u: User, ref: string): void {
+  if (hasLedger(db, u.id, "free_ats", ref)) return; // idempotent: a retried write must not use a second free check
   if (u.free_ats <= 0) throw new ApiError(402, "free_limit_reached", "You have used your 2 free ATS analyses. Buy a package for more.", { required_plan: "starter" });
   u.free_ats -= 1;
   addLedger(db, u.id, "free_ats", 0, ref, u.balance);

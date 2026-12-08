@@ -1,15 +1,16 @@
 import { ApiError, DB, Env, User, nowIso, uid } from "./types";
 import { CachedStore, GitHubStore, MemoryStore, Store, mutate, view } from "./store";
+import { findJob, searchJobs } from "./jobsearch";
 import { authenticate, isAdminEmail } from "./auth";
 import * as credits from "./credits";
 import * as pay from "./razorpay";
 import { AiServices, Structured, applyChanges, cleanStructured } from "./services";
 import { atsReportPdf, naukriText, resumeDocx, resumePdf, TEMPLATES, toDataUrl } from "./docs";
-import { buildParsed, cleanFilename, docxText, pdfText, validateUpload } from "./parse";
+import { buildParsed, cleanFilename, docxPhoto, docxText, pdfNotes, pdfText, validateUpload } from "./parse";
 import { keywordScore, scoreResume } from "./ats";
 import { ocrImage } from "./ai";
 
-type Ctx = { req: Request; env: Env; store: Store; url: URL; params: Record<string, string>; ip: string };
+type Ctx = { req: Request; env: Env; store: Store; url: URL; params: Record<string, string>; ip: string; wait?: (p: Promise<unknown>) => void };
 type Handler = (c: Ctx) => Promise<unknown>;
 const routes: { method: string; re: RegExp; fn: Handler; public?: boolean }[] = [];
 const route = (method: string, path: string, fn: Handler, isPublic = false) =>
@@ -46,9 +47,12 @@ async function currentUser(c: Ctx): Promise<User> {
   limit(`u:${a.id}`, 240);
   return mutate(c.store, "user", (db) => {
     let u = db.users[a.id];
-    if (!u) u = db.users[a.id] = { id: a.id, email: a.email, name: a.name, created_at: nowIso(), tier: 0, plan: "free", balance: 0, expires_at: null, free_ats: 2 };
+    if (!u) {
+      const dev = c.env.DEV_MEMORY_DB === "1" && c.env.DEV_TIER ? Number(c.env.DEV_TIER) : 0; // local testing only; production never sets DEV_MEMORY_DB
+      u = db.users[a.id] = { id: a.id, email: a.email, name: a.name, created_at: nowIso(), tier: dev, plan: credits.PLAN_FOR_TIER[dev], balance: dev ? 20 : 0, expires_at: dev ? new Date(Date.now() + 86400_000 * 30).toISOString() : null, free_ats: 2, free_applies: 5, free_ai: 8, country: "" };
+    }
     return u;
-  });
+  }, ["users"]);
 }
 const requireAdmin = async (c: Ctx) => {
   const u = await currentUser(c);
@@ -58,11 +62,11 @@ const requireAdmin = async (c: Ctx) => {
 
 const mePayload = (env: Env, u: User) => ({
   id: u.id, email: u.email, name: u.name, tier: u.tier, plan: credits.PLAN_FOR_TIER[u.tier], credits: credits.effectiveBalance(u), credits_expire_at: u.expires_at,
-  free_ats_remaining: u.free_ats, is_admin: isAdminEmail(env, u.email),
+  free_ats_remaining: u.free_ats, free_applies: u.free_applies ?? 5, free_ai: u.free_ai ?? 8, country: u.country || "", is_admin: isAdminEmail(env, u.email),
   features: Object.fromEntries(Object.entries(credits.FEATURES).map(([f, t]) => [f, u.tier >= t])),
 });
 
-const resumeOut = (r: any) => ({ id: r.id, filename: r.filename, file_type: r.file_type, size_bytes: r.size_bytes, created_at: r.created_at, pages: r.parsed.pages, sections: Object.keys(r.parsed.sections).filter((k) => k !== "header").sort(), words: r.parsed.text.split(/\s+/).filter(Boolean).length, source: r.source, parse_notes: r.parsed.parse_notes });
+const resumeOut = (r: any) => ({ id: r.id, filename: r.filename, file_type: r.file_type, size_bytes: r.size_bytes, created_at: r.created_at, pages: r.parsed.pages, sections: Object.keys(r.parsed.sections).filter((k) => k !== "header").sort(), words: r.parsed.text.split(/\s+/).filter(Boolean).length, source: r.source, parse_notes: r.parsed.parse_notes, has_photo: !!r.photo });
 
 const ai = (c: Ctx, log: any[] = []) => new AiServices(c.env, (e) => log.push(e));
 
@@ -73,9 +77,10 @@ route("GET", "/me", async (c) => mePayload(c.env, await currentUser(c)));
 route("PATCH", "/me", async (c) => {
   const u0 = await currentUser(c);
   const b = await body(c);
-  const name = String(b.full_name || "").trim().slice(0, 120);
-  if (!name) throw new ApiError(400, "invalid_name", "Please enter your name.");
-  const u = await mutate(c.store, "profile", (db) => { db.users[u0.id].name = name; return db.users[u0.id]; });
+  const patch: Partial<User> = {};
+  if (b.full_name !== undefined) { const name = String(b.full_name || "").trim().slice(0, 120); if (!name) throw new ApiError(400, "invalid_name", "Please enter your name."); patch.name = name; }
+  if (b.country !== undefined) { const cc = String(b.country).toUpperCase(); if (!credits.COUNTRIES.some((x) => x[0] === cc)) throw new ApiError(400, "invalid_country", "Unknown country."); patch.country = cc; }
+  const u = await mutate(c.store, "profile", (db) => Object.assign(db.users[u0.id], patch), ["users"]);
   return mePayload(c.env, u);
 });
 
@@ -103,25 +108,25 @@ route("POST", "/resumes", async (c) => {
   const data = new Uint8Array(await file.arrayBuffer());
   const name = cleanFilename(file.name);
   const kind = validateUpload(name, file.type, data);
-  let text = "", pages = 0, source = "text";
+  let text = "", pages = 0, source = "text", photo: string | null = null;
   const notes: string[] = [];
-  if (kind === "pdf") { const r = await pdfText(data); text = r.text; pages = r.pages; }
-  else if (kind === "docx") { text = docxText(data); pages = Math.max(1, Math.round(text.split(/\s+/).length / 500)); }
+  if (kind === "pdf") { const r = await pdfText(data); text = r.text; pages = r.pages; notes.push(...pdfNotes(data)); }
+  else if (kind === "docx") { text = docxText(data); pages = Math.max(1, Math.round(text.split(/\s+/).length / 500)); photo = docxPhoto(data); }
   else { text = await ocrImage(c.env, kind === "png" ? "image/png" : "image/jpeg", data); source = "ocr"; pages = 1; notes.push("Read from an image using OCR. Check the text for mistakes."); }
   const parsed = buildParsed(text, pages, notes);
   if (parsed.text.length < 50) throw new ApiError(400, "unreadable_file", kind === "pdf" ? "We could not find readable text. If this is a scanned PDF, upload it as a PNG/JPG image or a DOCX." : "We could not find readable text in that file.");
-  const row = { id: uid(), user_id: u.id, filename: name, file_type: kind, size_bytes: data.length, parsed, structured: null, source, created_at: nowIso() };
+  const row = { id: uid(), user_id: u.id, filename: name, file_type: kind, size_bytes: data.length, parsed, structured: null, source, photo: photo && photo.length < 400_000 ? photo : null, created_at: nowIso() };
   await mutate(c.store, "resume uploaded", (db) => {
     if (list(db.resumes, u.id).length >= 20) throw new ApiError(409, "limit_reached", "You have reached the limit of 20 resumes. Delete one first.");
     db.resumes[row.id] = row;
-  });
+  }, ["resumes"]);
   return resumeOut(row);
 });
-route("GET", "/resumes", async (c) => { const u = await currentUser(c); return view(c.store, (db) => list(db.resumes, u.id).map(resumeOut)); });
-route("GET", "/resumes/:id", async (c) => { const u = await currentUser(c); return view(c.store, (db) => { const r = owned(db.resumes, c.params.id, u.id, "resume"); return { ...resumeOut(r), text: r.parsed.text, structured: r.structured }; }); });
+route("GET", "/resumes", async (c) => { const u = await currentUser(c); return view(c.store, (db) => list(db.resumes, u.id).map(resumeOut), ["resumes"]); });
+route("GET", "/resumes/:id", async (c) => { const u = await currentUser(c); return view(c.store, (db) => { const r = owned(db.resumes, c.params.id, u.id, "resume"); return { ...resumeOut(r), text: r.parsed.text, structured: r.structured }; }, ["resumes"]); });
 route("GET", "/resumes/:id/download", async (c) => {
   const u = await currentUser(c);
-  const r = await view(c.store, (db) => owned(db.resumes, c.params.id, u.id, "resume"));
+  const r = await view(c.store, (db) => owned(db.resumes, c.params.id, u.id, "resume"), ["resumes"]);
   return { url: toDataUrl(new TextEncoder().encode(r.parsed.text), "text/plain"), filename: r.filename.replace(/\.\w+$/, "") + "-extracted.txt" };
 });
 const dropResume = (db: DB, id: string) => {
@@ -130,8 +135,57 @@ const dropResume = (db: DB, id: string) => {
 };
 route("DELETE", "/resumes/:id", async (c) => { const u = await currentUser(c); await mutate(c.store, "resume deleted", (db) => { owned(db.resumes, c.params.id, u.id, "resume"); dropResume(db, c.params.id); }); return { deleted: true }; });
 
-// ------------------------------------------------------------------ AI jobs (run inline; result stored under the job id)
-async function runJob(c: Ctx, u: User, kind: string, charge: { op?: string; free?: boolean }, exec: () => Promise<{ result: any; save: (db: DB) => void }>) {
+/** Career profile derived from a resume: target title, a short description and the skills. Used to pre-fill the job radar. */
+async function structuredFor(c: Ctx, u: User, resumeId: string): Promise<{ resume: any; structured: Structured }> {
+  const resume = await view(c.store, (db) => owned(db.resumes, resumeId, u.id, "resume"), ["resumes"]);
+  if (resume.structured) return { resume, structured: cleanStructured(resume.structured) };
+  limit(`ai:${u.id}`, 12);
+  const structured = await ai(c).extractStructure(resume.parsed.text);
+  await mutate(c.store, "structure saved", (db) => { if (db.resumes[resume.id]) db.resumes[resume.id].structured = structured; }, ["resumes"]);
+  return { resume, structured };
+}
+route("POST", "/resumes/:id/profile", async (c) => {
+  const u = await currentUser(c);
+  const { structured: s } = await structuredFor(c, u, c.params.id);
+  const title = s.experience[0]?.title || s.headline.split(/[|•\-–,]/)[0].trim() || "";
+  const skills = [...new Set(s.skills.flatMap((g) => g.items))].slice(0, 40);
+  const description = s.summary || s.experience[0]?.bullets.slice(0, 2).join(" ") || "";
+  return { title, headline: s.headline, description: description.slice(0, 600), skills, location: s.contact.location, name: s.name };
+});
+
+// ------------------------------------------------------------------ AI jobs: charged first, refunded on failure, optional live progress (?stream=1)
+type Prog = (pct: number, label: string) => void;
+
+/** Smoothly advances the progress bar while a slow AI call is running. */
+async function ticking<T>(p: Prog, from: number, to: number, label: string, work: Promise<T>): Promise<T> {
+  let v = from;
+  p(from, label);
+  const t = setInterval(() => { v = Math.min(to, v + (to - v) * 0.1 + 0.3); p(Math.round(v), label); }, 700);
+  try { return await work; } finally { clearInterval(t); }
+}
+
+function respond(c: Ctx, work: (p: Prog) => Promise<any>): Promise<any> | Response {
+  if (c.url.searchParams.get("stream") !== "1") return work(() => {});
+  const { readable, writable } = new TransformStream();
+  const w = writable.getWriter();
+  const enc = new TextEncoder();
+  const send = (o: unknown) => w.write(enc.encode(JSON.stringify(o) + "\n")).catch(() => {});
+  const run = (async () => {
+    try {
+      await send({ type: "progress", pct: 3, label: "Starting" });
+      const job = await work((pct, label) => { void send({ type: "progress", pct, label }); });
+      await send({ type: "done", job });
+    } catch (e) {
+      if (e instanceof ApiError) await send({ type: "error", status: e.status, code: e.code, message: e.message, ...e.extra });
+      else await send({ type: "error", status: 500, code: "server_error", message: "Something went wrong on our side. Please try again." });
+    } finally { await w.close().catch(() => {}); }
+  })();
+  c.wait?.(run);
+  return new Response(readable, { headers: { "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no", ...SEC } });
+}
+
+type Exec = (p: Prog) => Promise<{ result: any; save: (db: DB) => void; refund?: boolean }>;
+async function runJob(c: Ctx, u: User, kind: string, charge: { op?: string; free?: boolean }, exec: Exec, p: Prog) {
   limit(`ai:${u.id}`, 12);
   const id = uid();
   await mutate(c.store, `charge ${kind}`, (db) => {
@@ -140,8 +194,14 @@ async function runJob(c: Ctx, u: User, kind: string, charge: { op?: string; free
     db.jobs[id] = { id, user_id: u.id, kind, status: "running", result: null, error: "", created_at: nowIso() };
   });
   try {
-    const { result, save } = await exec();
-    await mutate(c.store, `done ${kind}`, (db) => { save(db); db.jobs[id].status = "done"; db.jobs[id].result = result; });
+    const { result, save, refund } = await exec(p);
+    p(96, "Saving your results");
+    await mutate(c.store, `done ${kind}`, (db) => {
+      save(db);
+      db.jobs[id].status = "done"; db.jobs[id].result = result;
+      if (refund) { const user = db.users[u.id]; if (charge.free) credits.restoreFreeAts(db, user, id); else credits.restore(db, user, id); }
+    });
+    p(100, "Done");
     return { id, kind, status: "done", result, error: "" };
   } catch (e) {
     const msg = e instanceof ApiError ? e.message : "The AI service could not complete this request.";
@@ -158,22 +218,58 @@ async function runJob(c: Ctx, u: User, kind: string, charge: { op?: string; free
 
 const saveJd = (db: DB, userId: string, text: string, title: string) => { const id = uid(); db.jds[id] = { id, user_id: userId, title: title.slice(0, 160), text: text.slice(0, 20000), requirements: null, created_at: nowIso() }; return id; };
 
+/** Advice written by rules, used when the AI is unavailable or the user is out of free AI reviews. The score itself is always rule-based. */
+const RULES: [RegExp, string, string, string, string][] = [
+  [/quantified/i, "Impact", "Numbers make achievements believable and memorable.", "Add a real figure (%, time saved, volume) to your 2-3 strongest bullets.", "Reduced [task] time by [X]% by [action]"],
+  [/summary/i, "Summary", "A summary is the first thing recruiters and ATS read.", "Add a 3-4 line summary: role, years of experience, strongest skills and one result.", "[Role] with [N] years of experience in [skills], known for [result]."],
+  [/skills section/i, "Skills", "ATS matches your skills list against the job post.", "List 8+ relevant tools and technologies under a clear 'Skills' heading.", ""],
+  [/action verbs/i, "Wording", "Strong verbs show ownership.", "Start every bullet with a verb such as Built, Automated, Led, Reduced.", ""],
+  [/bullet/i, "Formatting", "Bullets are easier to scan than paragraphs.", "Use bullets for achievements under each role.", ""],
+  [/email|phone/i, "Contact", "Recruiters must be able to reach you.", "Add a professional email and a phone number in the header.", ""],
+  [/link/i, "Links", "A LinkedIn or GitHub link adds credibility.", "Add your LinkedIn, GitHub or portfolio URL to the header.", ""],
+  [/dates/i, "Dates", "ATS builds your timeline from dates.", "Give month and year for every role and degree.", ""],
+  [/weak phrases/i, "Wording", "Phrases like 'responsible for' hide your impact.", "Replace them with what you actually achieved.", ""],
+  [/Education/i, "Structure", "Education is a standard ATS section.", "Add an 'Education' heading with degree, institute and year.", ""],
+  [/Experience or Projects/i, "Structure", "ATS needs a work history or projects section.", "Add an 'Experience' or 'Projects' heading.", ""],
+];
+function ruleAdvice(report: any) {
+  const failed = Object.values<any>(report.categories).flatMap((cat) => cat.checks.filter((k: any) => !k.passed));
+  const recs = failed.slice(0, 8).map((k: any) => {
+    const r = RULES.find((x) => x[0].test(k.check));
+    return { area: r?.[1] || "Improvement", severity: k.max >= 6 ? "high" : k.max >= 4 ? "medium" : "low", issue: k.check, why: r?.[2] || "This check affects how ATS systems read your resume.", how: r?.[3] || "Review this item and update your resume.", suggested_wording: r?.[4] || "" };
+  });
+  return { strengths: [], issues: failed.map((k: any) => k.check).slice(0, 8), recommendations: recs, keyword_suggestions: [] };
+}
+
 route("POST", "/jobs/ats", async (c) => {
   const u = await currentUser(c);
   const b = await body(c);
   const jd = String(b.job_description || "").trim().slice(0, 20000);
-  const resume = await view(c.store, (db) => owned(db.resumes, String(b.resume_id), u.id, "resume"));
+  const resume = await view(c.store, (db) => owned(db.resumes, String(b.resume_id), u.id, "resume"), ["resumes"]);
   if (jd) credits.requireFeature(u, "ats_detailed");
-  const basic = u.tier === 0;
-  return runJob(c, u, "ats", basic ? { free: true } : { op: "ats_detailed" }, async () => {
+  // free users: 2 AI-reviewed checks, then an instant rule-based score (always free); paid users: 1 credit per AI-reviewed check
+  const mode: "free" | "rules" | "paid" = u.tier === 0 ? (u.free_ats > 0 ? "free" : "rules") : "paid";
+  return respond(c, (p) => runJob(c, u, "ats", mode === "free" ? { free: true } : mode === "paid" ? { op: "ats_detailed" } : {}, async (p) => {
     const svc = ai(c);
-    const req = jd ? await svc.extractRequirements(jd, String(b.job_title || "")) : undefined;
+    p(10, "Reading your resume");
+    const req = jd ? await ticking(p, 14, 28, "Understanding the job description", svc.extractRequirements(jd, String(b.job_title || ""))) : undefined;
+    p(32, "Scoring structure, contact details and dates");
     const report = scoreResume(resume.parsed, req);
-    const advice = await svc.advice(resume.parsed.text, report);
-    if (basic) advice.recommendations = advice.recommendations.slice(0, 3);
+    p(44, "Checking keywords and wording strength");
+    let advice: any, aiUsed = false;
+    if (mode === "rules") advice = ruleAdvice(report);
+    else {
+      try { advice = await ticking(p, 50, 90, "AI career agent is reviewing your resume", svc.advice(resume.parsed.text, report)); aiUsed = true; }
+      catch { advice = ruleAdvice(report); }
+    }
+    if (mode === "free") advice.recommendations = advice.recommendations.slice(0, 4);
     const aid = uid();
-    return { result: { analysis_id: aid, score: report.score }, save: (db) => { db.analyses[aid] = { id: aid, user_id: u.id, resume_id: resume.id, mode: basic ? "basic" : "detailed", score: report.score, report, advice, created_at: nowIso() }; } };
-  });
+    return {
+      result: { analysis_id: aid, score: report.score, ai: aiUsed },
+      refund: mode !== "rules" && !aiUsed, // the AI part failed: score and rule-based tips are still delivered, but nothing is charged
+      save: (db) => { db.analyses[aid] = { id: aid, user_id: u.id, resume_id: resume.id, mode: mode === "paid" ? "detailed" : "basic", score: report.score, report, advice, ai: aiUsed, created_at: nowIso() }; },
+    };
+  }, p));
 });
 
 route("POST", "/jobs/match", async (c) => {
@@ -182,23 +278,24 @@ route("POST", "/jobs/match", async (c) => {
   const b = await body(c);
   const jd = String(b.job_description || "").trim();
   if (jd.length < 40) throw new ApiError(400, "jd_too_short", "Paste the full job description (at least 40 characters).");
-  const resume = await view(c.store, (db) => owned(db.resumes, String(b.resume_id), u.id, "resume"));
+  const resume = await view(c.store, (db) => owned(db.resumes, String(b.resume_id), u.id, "resume"), ["resumes"]);
   const title = String(b.job_title || "").slice(0, 160);
-  return runJob(c, u, "match", { op: "job_match" }, async () => {
+  return respond(c, (p) => runJob(c, u, "match", { op: "job_match" }, async (p) => {
     const svc = ai(c);
-    const req = await svc.extractRequirements(jd, title);
+    p(10, "Reading the job requirements");
+    const req = await ticking(p, 12, 45, "Extracting required skills", svc.extractRequirements(jd, title));
     const [, , detail] = keywordScore(req, resume.parsed.text);
     const wr = req.required_skills.length * 3 + [...req.preferred_skills, ...req.tools].length;
-    const got = detail.weighted_got;
-    const score = wr ? Math.round((100 * got) / wr) : 0;
-    const insight = await svc.matchInsight(resume.parsed.text, req, detail);
+    const score = wr ? Math.round((100 * detail.weighted_got) / wr) : 0;
+    p(50, "Comparing with your resume");
+    const insight = await ticking(p, 55, 92, "AI agent is judging your fit", svc.matchInsight(resume.parsed.text, req, detail));
     const mid = uid();
     const result = {
       requirements: req, existing_skills: detail.matching, unverified_skills: [...detail.missing_required, ...detail.missing_preferred], missing_required: detail.missing_required, required_coverage: detail.required_coverage, insight,
       note: "Existing skills are supported by your resume. Unverified skills appear in the job description but are not established by your resume and will never be added automatically.",
     };
     return { result: { match_id: mid, score }, save: (db) => { db.matches[mid] = { id: mid, user_id: u.id, resume_id: resume.id, job_title: title || req.title, score, result, created_at: nowIso() }; } };
-  });
+  }, p));
 });
 
 route("POST", "/jobs/optimize", async (c) => {
@@ -207,13 +304,14 @@ route("POST", "/jobs/optimize", async (c) => {
   const b = await body(c);
   const template = String(b.template || "classic_ats");
   if (!TEMPLATES[template]) throw new ApiError(400, "invalid_template", "That template does not exist.");
-  const resume = await view(c.store, (db) => owned(db.resumes, String(b.resume_id), u.id, "resume"));
+  const resume = await view(c.store, (db) => owned(db.resumes, String(b.resume_id), u.id, "resume"), ["resumes"]);
   const confirmed = (Array.isArray(b.confirmed_facts) ? b.confirmed_facts : []).map((x: any) => String(x).trim().slice(0, 300)).filter(Boolean).slice(0, 20);
   const jd = String(b.job_description || "").trim().slice(0, 20000);
-  return runJob(c, u, "optimize", { op: "optimize" }, async () => {
+  return respond(c, (p) => runJob(c, u, "optimize", { op: "optimize" }, async (p) => {
     const svc = ai(c);
-    const structured: Structured = resume.structured ? cleanStructured(resume.structured) : await svc.extractStructure(resume.parsed.text);
-    const out = await svc.optimize(structured, jd, String(b.job_title || ""), confirmed);
+    p(8, "Reading your resume");
+    const structured: Structured = resume.structured ? cleanStructured(resume.structured) : await ticking(p, 10, 30, "Structuring your resume", svc.extractStructure(resume.parsed.text));
+    const out = await ticking(p, 32, 92, "Premium AI agent is rewriting your bullets (truth-checked)", svc.optimize(structured, jd, String(b.job_title || ""), confirmed));
     const vid = uid();
     const content = { ...out.optimized, _review: { original: structured, changes: out.changes, questions: out.questions, dropped_unverified: out.dropped_unverified, confirmed } };
     return {
@@ -223,7 +321,7 @@ route("POST", "/jobs/optimize", async (c) => {
         db.versions[vid] = { id: vid, user_id: u.id, resume_id: resume.id, title: `${structured.name || "Resume"} - optimized`, template, content, kind: "optimized", version_no: 1, history: [], created_at: nowIso(), updated_at: nowIso() };
       },
     };
-  });
+  }, p));
 });
 
 const naukriOptions = (o: any = {}) => {
@@ -234,21 +332,78 @@ const naukriOptions = (o: any = {}) => {
     limits: { headline: n(o.headline_limit, 120, 30, 250), summary: n(o.summary_limit, 1000, 100, 4000), role_desc: n(o.role_desc_limit, 250, 60, 250), key_skills: n(o.key_skills, 30, 5, 50) },
   };
 };
+const okPhoto = (p: any) => (typeof p === "string" && /^data:image\/(png|jpeg|webp);base64,/.test(p) && p.length < 420_000 ? p : null);
 
 route("POST", "/jobs/naukri", async (c) => {
   const u = await currentUser(c);
   credits.requireFeature(u, "naukri");
   const b = await body(c);
-  const resume = await view(c.store, (db) => owned(db.resumes, String(b.resume_id), u.id, "resume"));
+  const resume = await view(c.store, (db) => owned(db.resumes, String(b.resume_id), u.id, "resume"), ["resumes"]);
   const options = naukriOptions(b.options);
-  return runJob(c, u, "naukri", { op: "naukri" }, async () => {
-    const sections = await ai(c).naukri(resume.parsed.text, options);
-    const nid = uid();
-    return { result: { naukri_id: nid }, save: (db) => { db.naukri[nid] = { id: nid, user_id: u.id, resume_id: resume.id, options, sections, created_at: nowIso() }; } };
+  const existingId = b.mode === "update" && b.existing_id ? String(b.existing_id) : "";
+  if (existingId) await view(c.store, (db) => owned(db.naukri, existingId, u.id, "profile"), ["results"]);
+  return respond(c, (p) => runJob(c, u, "naukri", { op: "naukri" }, async (p) => {
+    p(8, "Reading your resume");
+    const sections = await ticking(p, 12, 92, "AI agent is building your Naukri-style profile", ai(c).naukri(resume.parsed.text, options));
+    const contact = resume.parsed.contact || {};
+    const basics = { ...(sections.basics || {}), email: sections.basics?.email || contact.email || "", phone: sections.basics?.phone || contact.phone || "" };
+    const nid = existingId || uid();
+    return {
+      result: { naukri_id: nid, updated: !!existingId },
+      save: (db) => {
+        const prev = db.naukri[nid];
+        db.naukri[nid] = { id: nid, user_id: u.id, resume_id: resume.id, options, sections, basics, photo: prev?.photo ?? okPhoto(resume.photo), created_at: prev?.created_at || nowIso(), updated_at: nowIso() };
+      },
+    };
+  }, p));
+});
+
+route("GET", "/jobs/:id", async (c) => { const u = await currentUser(c); return view(c.store, (db) => { const j = owned(db.jobs, c.params.id, u.id, "job"); return { id: j.id, kind: j.kind, status: j.status, result: j.status === "done" ? j.result : null, error: j.status === "failed" ? j.error : "" }; }, ["results"]); });
+
+// ------------------------------------------------------------------ job radar (live listings)
+route("GET", "/radar/search", async (c) => {
+  const u = await currentUser(c);
+  limit(`radar:${u.id}`, 40);
+  const sp = c.url.searchParams;
+  const q = (sp.get("q") || "").trim();
+  if (q.length < 2) throw new ApiError(400, "query_required", "Enter a job title to search.");
+  const res = await searchJobs(c.env, { q, location: sp.get("location") || "", country: u.country || sp.get("country") || "", remote: sp.get("remote") === "1", days: Number(sp.get("days")) || 0, source: sp.get("source") || "", skills: (sp.get("skills") || "").split(",").map((s) => s.trim()).filter(Boolean) });
+  const unlocked = await view(c.store, (db) => new Set(db.ledger.filter((l) => l.user_id === u.id && l.type === "apply").map((l) => l.ref)), ["billing"]);
+  return { jobs: res.jobs.map(({ url, ...j }) => ({ ...j, unlocked: unlocked.has(j.id), url: unlocked.has(j.id) ? url : undefined })), sources: res.sources, failed: res.failed, free_applies: u.free_applies ?? 5, fetched_at: nowIso() };
+});
+route("POST", "/radar/unlock", async (c) => {
+  const u = await currentUser(c);
+  const b = await body(c);
+  const job = findJob(String(b.id || ""));
+  if (!job) throw new ApiError(404, "job_expired", "That listing expired from our cache. Search again to refresh the results.");
+  return mutate(c.store, "apply unlocked", (db) => {
+    const user = db.users[u.id];
+    if (db.ledger.some((l) => l.user_id === u.id && l.type === "apply" && l.ref === job.id)) return { url: job.url, free_applies: user.free_applies ?? 5, charged: false };
+    user.free_applies ??= 5;
+    if (user.free_applies <= 0) { credits.spend(db, user, "apply_pack", `pack:${uid()}`); user.free_applies += 5; } // 1 credit = 5 more applies
+    user.free_applies -= 1;
+    db.ledger.push({ id: uid(), user_id: u.id, type: "apply", change: 0, ref: job.id, balance_after: user.balance, at: nowIso() });
+    return { url: job.url, free_applies: user.free_applies, charged: false };
   });
 });
 
-route("GET", "/jobs/:id", async (c) => { const u = await currentUser(c); return view(c.store, (db) => { const j = owned(db.jobs, c.params.id, u.id, "job"); return { id: j.id, kind: j.kind, status: j.status, result: j.status === "done" ? j.result : null, error: j.status === "failed" ? j.error : "" }; }); });
+// ------------------------------------------------------------------ builder AI
+route("POST", "/ai/suggest", async (c) => {
+  const u = await currentUser(c);
+  limit(`ai:${u.id}`, 20);
+  const b = await body(c);
+  const kind = String(b.kind || "improve");
+  if (!["summary", "bullets", "improve", "skills", "headline", "tailor", "grammar"].includes(kind)) throw new ApiError(400, "invalid_kind", "Unknown AI action.");
+  await mutate(c.store, "ai assist", (db) => {
+    const user = db.users[u.id];
+    if (user.tier >= 1) return; // paid plans: unlimited assists (rate-limited)
+    user.free_ai ??= 8;
+    if (user.free_ai <= 0) throw new ApiError(402, "upgrade_required", "You have used your free AI writing assists. Upgrade for unlimited AI help in the builder.", { required_plan: "starter" });
+    user.free_ai -= 1;
+  }, ["users"]);
+  return ai(c).suggest(kind, { text: String(b.text || "").slice(0, 4000), role: String(b.role || "").slice(0, 160), company: String(b.company || "").slice(0, 160), skills: Array.isArray(b.skills) ? b.skills.map((s: any) => String(s).slice(0, 60)).slice(0, 40) : [], resume: b.resume && typeof b.resume === "object" ? JSON.stringify(cleanStructured(b.resume)).slice(0, 6000) : "", jd: String(b.jd || "").slice(0, 6000) });
+});
+
 
 // ------------------------------------------------------------------ results
 route("GET", "/analyses", async (c) => { const u = await currentUser(c); return view(c.store, (db) => list(db.analyses, u.id).slice(0, 50).map((a: any) => ({ id: a.id, resume_id: a.resume_id, score: a.score, mode: a.mode, created_at: a.created_at }))); });
@@ -273,13 +428,19 @@ route("POST", "/analyses/:id/report", async (c) => {
 route("GET", "/matches", async (c) => { const u = await currentUser(c); return view(c.store, (db) => list(db.matches, u.id).slice(0, 50).map((m: any) => ({ id: m.id, resume_id: m.resume_id, score: m.score, created_at: m.created_at }))); });
 route("GET", "/matches/:id", async (c) => { const u = await currentUser(c); return view(c.store, (db) => { const m = owned(db.matches, c.params.id, u.id, "match"); return { id: m.id, score: m.score, result: m.result, job_title: m.job_title, created_at: m.created_at }; }); });
 
-route("GET", "/naukri", async (c) => { const u = await currentUser(c); return view(c.store, (db) => list(db.naukri, u.id).slice(0, 30).map((n: any) => ({ id: n.id, resume_id: n.resume_id, created_at: n.created_at }))); });
-route("GET", "/naukri/:id", async (c) => { const u = await currentUser(c); return view(c.store, (db) => { const n = owned(db.naukri, c.params.id, u.id, "profile"); return { id: n.id, options: n.options, sections: n.sections, created_at: n.created_at }; }); });
+route("GET", "/naukri", async (c) => { const u = await currentUser(c); return view(c.store, (db) => list(db.naukri, u.id).slice(0, 30).map((n: any) => ({ id: n.id, resume_id: n.resume_id, name: n.basics?.name || "", headline: n.sections?.resume_headline || "", created_at: n.created_at, updated_at: n.updated_at || n.created_at }))); });
+route("GET", "/naukri/:id", async (c) => { const u = await currentUser(c); return view(c.store, (db) => { const n = owned(db.naukri, c.params.id, u.id, "profile"); return { id: n.id, resume_id: n.resume_id, options: n.options, sections: n.sections, basics: n.basics || {}, photo: n.photo || null, created_at: n.created_at, updated_at: n.updated_at || n.created_at }; }); });
 route("PUT", "/naukri/:id", async (c) => {
   const u = await currentUser(c);
-  const b = await body(c);
+  const b = await body(c, 700_000);
   if (!b.sections || typeof b.sections !== "object") throw new ApiError(400, "invalid", "Nothing to save.");
-  await mutate(c.store, "naukri edit", (db) => { owned(db.naukri, c.params.id, u.id, "profile").sections = b.sections; });
+  await mutate(c.store, "naukri edit", (db) => {
+    const n = owned(db.naukri, c.params.id, u.id, "profile");
+    n.sections = b.sections;
+    if (b.basics && typeof b.basics === "object") n.basics = Object.fromEntries(Object.entries(b.basics).map(([k, v]) => [k.slice(0, 40), String(v).slice(0, 200)]));
+    if (b.photo !== undefined) n.photo = b.photo === null ? null : okPhoto(b.photo);
+    n.updated_at = nowIso();
+  });
   return { saved: true };
 });
 route("POST", "/naukri/:id/regenerate", async (c) => {
@@ -357,7 +518,40 @@ route("POST", "/writing", async (c) => {
   return ai(c).writing(text, kind, String(b.context || "").slice(0, 8000));
 });
 
-route("GET", "/templates", async (c) => { const u = await currentUser(c); return Object.entries(TEMPLATES).map(([id, t]) => ({ id, name: t.name, premium: t.premium, description: t.desc, accent: t.accent, locked: t.premium && u.tier < credits.FEATURES.premium_templates })); });
+route("GET", "/templates", async (c) => { const u = await currentUser(c); return Object.entries(TEMPLATES).map(([id, t]) => ({ id, name: t.name, premium: t.premium, description: t.desc, accent: t.accent, serif: !!t.serif, locked: t.premium && u.tier < credits.FEATURES.premium_templates })); });
+
+// draft helpers: build from an uploaded resume, and a free instant ATS meter for the builder
+route("POST", "/versions/from-resume", async (c) => {
+  const u = await currentUser(c);
+  const b = await body(c);
+  const tpl = String(b.template || "classic_ats");
+  if (!TEMPLATES[tpl]) throw new ApiError(400, "invalid_template", "That template does not exist.");
+  const { structured } = await structuredFor(c, u, String(b.resume_id || ""));
+  return mutate(c.store, "draft from resume", (db) => {
+    if (list(db.versions, u.id).length >= 50) throw new ApiError(409, "limit_reached", "You have reached the limit of saved resumes. Delete one first.");
+    const id = uid();
+    return versionOut(db.versions[id] = { id, user_id: u.id, resume_id: String(b.resume_id), title: `${structured.name || "My resume"} - draft`, template: tpl, content: structured, kind: "builder", version_no: 1, history: [], created_at: nowIso(), updated_at: nowIso() }, true);
+  });
+});
+const draftText = (r: Structured) => [
+  r.name, r.headline, [r.contact.email, r.contact.phone, r.contact.location, ...r.contact.links].filter(Boolean).join(" | "),
+  r.summary && `Summary\n${r.summary}`,
+  r.experience.length ? `Experience\n${r.experience.map((e: any) => `${e.title}, ${e.company} ${e.start} - ${e.end}\n${e.bullets.map((x: string) => "? " + x).join("\n")}`).join("\n")}` : "",
+  r.education.length ? `Education\n${r.education.map((e: any) => `${e.degree}, ${e.institution} ${e.start} - ${e.end}`).join("\n")}` : "",
+  r.skills.some((g) => g.items.length) ? `Skills\n${r.skills.map((g) => g.items.join(", ")).join(", ")}` : "",
+  r.projects.length ? `Projects\n${r.projects.map((p: any) => `${p.name}\n${[p.description, ...p.bullets.map((x: string) => "? " + x)].filter(Boolean).join("\n")}`).join("\n")}` : "",
+  r.certifications.length ? `Certifications\n${r.certifications.join("\n")}` : "",
+  r.achievements.length ? `Achievements\n${r.achievements.join("\n")}` : "",
+].filter(Boolean).join("\n");
+route("POST", "/versions/:id/ats", async (c) => {
+  const u = await currentUser(c);
+  limit(`meter:${u.id}`, 60);
+  const b = await body(c);
+  const content = b.content && typeof b.content === "object" ? cleanStructured(b.content) : cleanStructured(publicContent((await view(c.store, (db) => owned(db.versions, c.params.id, u.id, "resume draft"), ["drafts"])).content));
+  const report = scoreResume(buildParsed(draftText(content), 1), undefined);
+  const tips = Object.values<any>(report.categories).flatMap((cat: any) => cat.checks.filter((k: any) => !k.passed).map((k: any) => ({ check: k.check, points: k.max }))).sort((a: any, b2: any) => b2.points - a.points).slice(0, 6);
+  return { score: report.score, categories: Object.fromEntries(Object.entries<any>(report.categories).map(([k, v]) => [k, { score: v.score, max: v.max }])), tips, missing_sections: report.missing_sections };
+});
 
 route("POST", "/documents", async (c) => {
   const u = await currentUser(c);
@@ -374,9 +568,9 @@ route("POST", "/documents", async (c) => {
 });
 
 // ------------------------------------------------------------------ billing
-route("GET", "/plans", async (c) => ({ plans: credits.PLANS, policy: credits.POLICY, payments_enabled: pay.configured(c.env) }), true);
+route("GET", "/plans", async (c) => ({ plans: credits.PLANS.map((p) => ({ ...p, prices: credits.PRICES[p.id] || { INR: 0, USD: 0, EUR: 0, GBP: 0, AED: 0, SGD: 0, AUD: 0, CAD: 0 } })), currencies: credits.CURRENCIES, countries: credits.COUNTRIES, policy: credits.POLICY, payments_enabled: pay.configured(c.env) }), true);
 
-const orderRoute: Handler = async (c) => { const u = await currentUser(c); limit(`pay:${u.id}`, 10); const b = await body(c); return pay.createOrder(c.env, c.store, u.id, String(b.plan_id || "")); };
+const orderRoute: Handler = async (c) => { const u = await currentUser(c); limit(`pay:${u.id}`, 10); const b = await body(c); return pay.createOrder(c.env, c.store, u.id, String(b.plan_id || ""), String(b.currency || "INR")); };
 const verifyRoute: Handler = async (c) => { const u = await currentUser(c); limit(`pay:${u.id}`, 20); const b = await body(c); return pay.verifyPayment(c.env, c.store, u.id, String(b.razorpay_order_id || ""), String(b.razorpay_payment_id || ""), String(b.razorpay_signature || "")); };
 route("POST", "/payments/order", orderRoute);
 route("POST", "/payments/confirm", verifyRoute);
@@ -456,7 +650,7 @@ route("DELETE", "/admin/records/:table/:id", async (c) => {
 
 // ------------------------------------------------------------------ entry point
 let defaultStore: Store | null = null;
-export async function handle(req: Request, env: Env, store?: Store): Promise<Response> {
+export async function handle(req: Request, env: Env, store?: Store, wait?: (p: Promise<unknown>) => void): Promise<Response> {
   try {
     const url = new URL(req.url);
     const ip = req.headers.get("cf-connecting-ip") || "local";
@@ -469,8 +663,8 @@ export async function handle(req: Request, env: Env, store?: Store): Promise<Res
       if (r.method !== req.method) continue;
       const m = r.re.exec(url.pathname);
       if (!m) continue;
-      const out = await r.fn({ req, env, store, url, params: m.groups || {}, ip });
-      return json(out);
+      const out = await r.fn({ req, env, store, url, params: m.groups || {}, ip, wait });
+      return out instanceof Response ? out : json(out);
     }
     throw new ApiError(404, "not_found", "That endpoint does not exist.");
   } catch (e) {

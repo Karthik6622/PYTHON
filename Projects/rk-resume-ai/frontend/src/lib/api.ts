@@ -58,6 +58,43 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
   return res.json();
 }
 
+export type ProgressEvent = { pct: number; label: string };
+
+/** Runs an AI job and reports REAL server-side progress. Resolves with the finished job; throws ApiFailure on errors (402 etc. keep their status). */
+export async function streamJob(path: string, json: unknown, onProgress: (e: ProgressEvent) => void): Promise<any> {
+  const sb = supabase();
+  if (!sb) throw new ApiFailure(0, "not_configured", "The backend is not configured yet.");
+  const { data } = await sb.auth.getSession();
+  const res = await fetch(`${config.apiUrl}/api${path}${path.includes("?") ? "&" : "?"}stream=1`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(data.session ? { Authorization: `Bearer ${data.session.access_token}` } : {}) },
+    body: JSON.stringify(json),
+  });
+  if (!res.ok || !res.body) {
+    let code = "error", message = "Something went wrong. Please try again.";
+    try { const j = await res.json(); code = j?.error?.code || code; message = j?.error?.message || message; } catch {}
+    throw new ApiFailure(res.status, code, message);
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) buf += dec.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const ev = JSON.parse(line);
+      if (ev.type === "progress") onProgress({ pct: ev.pct, label: ev.label });
+      else if (ev.type === "done") return ev.job;
+      else if (ev.type === "error") throw new ApiFailure(ev.status || 500, ev.code || "error", ev.message || "Something went wrong.");
+    }
+    if (done) break;
+  }
+  throw new ApiFailure(502, "stream_ended", "The connection closed before the result arrived. Please try again.");
+}
+
 export async function waitForJob(id: string, onTick?: (s: string) => void): Promise<any> {
   for (let i = 0; i < 120; i++) {
     const job = await api(`/jobs/${id}`);

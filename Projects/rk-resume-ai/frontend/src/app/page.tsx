@@ -1,133 +1,143 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowUpRight, BarChart3, ChevronDown, FileText, Lock, Menu, ShieldCheck, Sparkles, Target, UserSquare2, X, Zap } from "lucide-react";
+import { ArrowUpRight, BarChart3, Bot, Check, ChevronDown, FileText, Globe2, Lock, Menu, Radar, ScanLine, ShieldCheck, Sparkles, UserSquare2, X, Zap } from "lucide-react";
 import { CountUp, Reveal, Stage, Tilt, Typer } from "@/components/fx";
+import { CountryPicker } from "@/components/country";
+import { PRICES, currencyOf, detectCountry, money } from "@/lib/geo";
 
 const nav = [["Features", "#features"], ["How it works", "#how"], ["Pricing", "#pricing"], ["FAQ", "#faq"]];
-const INK = { color: "#121212" } as const;
+const ticker = ["AUTO ATS CHECK", "LIVE JOB RADAR", "NAUKRI-STYLE PROFILE", "AI RESUME BUILDER", "TRUTH-CHECKED REWRITES", "6 ATS-SAFE TEMPLATES", "PAY ONCE · GLOBAL"];
 
-const features = [
-  [BarChart3, "ATS Checker", "A transparent 100-point rubric across parsing, structure, completeness, keywords and clarity — with fixes you can act on.", "bg-[#ffd93d]"],
-  [Sparkles, "Resume Optimizer", "Side-by-side rewrites. You accept, reject or edit every change. Nothing is invented — ever.", "bg-[#ff8fd0]"],
-  [Target, "Job Matcher", "Paste a job post. See matched and missing keywords, skill gaps and honest next steps.", "bg-[#00c48c]"],
-  [UserSquare2, "Naukri Generator", "Headline, summary, key skills and role blurbs that respect Naukri's character limits.", "bg-[#ff6b2c]"],
-  [FileText, "Resume Builder", "Drag-and-drop sections, live preview, autosave and six ATS-safe templates. PDF or DOCX.", "bg-[#7f9bff]"],
-  [ShieldCheck, "Private by design", "Per-user isolation, rate limits, verified payments, one-click data export and deletion.", "bg-white"],
+const bento = [
+  [ScanLine, "Auto ATS the moment you upload", "Drop a PDF or DOCX. We read every page and an AI agent scores it on a transparent 100-point rubric — with a live progress bar and fixes you can act on.", "col-span-2", "53,232,255"],
+  [Radar, "Live Job Radar", "Your title and skills become a live search across job boards. Filter, see match %, apply directly.", "", "198,255,61"],
+  [UserSquare2, "Naukri-style profile studio", "Photo, headline, skills, employment, education, IT skills — built like the real thing and fully editable.", "", "139,92,246"],
+  [Bot, "AI Resume Builder", "Section-by-section AI writing help, live preview, and an instant ATS meter while you type.", "", "255,95,200"],
+  [ShieldCheck, "Truth-checked AI", "Numbers and skills not in your resume are blocked. Unknown results become [placeholders] you fill in.", "col-span-2", "255,184,77"],
 ] as const;
 
-const plans = [
-  ["Free", "0", "2 basic ATS checks", ["Basic ATS score", "Upload PDF / DOCX", "Dashboard"], "bg-white"],
-  ["Starter", "49", "5 credits", ["Detailed ATS report", "Job matching", "PDF download"], "bg-[#ffd93d]"],
-  ["Professional", "149", "20 credits", ["Resume optimizer", "Naukri generator", "DOCX + premium templates"], "bg-[#00c48c]"],
-  ["Premium", "299", "50 credits", ["Advanced matching", "Version history", "Everything in Professional"], "bg-[#ff8fd0]"],
-] as const;
+const pipeline = [
+  ["Read", "Full-text extraction from PDF, DOCX or scanned images (AI vision OCR)."],
+  ["Score", "Deterministic 100-point ATS rubric — never an LLM guess."],
+  ["Reason", "Fast agent reviews wording, impact and gaps."],
+  ["Rewrite", "Premium agent proposes changes; you approve each one."],
+  ["Match & apply", "Live jobs ranked against your skills."],
+];
 
 const faqs = [
   ["Is the ATS score official?", "No. It is a transparent rubric-based estimate, not an official score from any employer's ATS."],
   ["Will AI invent experience for me?", "No. Numbers and skills that are not in your original resume are blocked. The AI asks you a question instead."],
-  ["How do credits work?", "1 credit = 1 premium operation. Credits last 365 days from your latest purchase and come back automatically if an AI job fails."],
+  ["Which countries can pay?", "Everyone. Choose your country at the top right and prices switch to your currency (INR, USD, EUR, GBP, AED, SGD, AUD, CAD). Cards, UPI and wallets are supported."],
+  ["How do credits work?", "1 credit = 1 premium operation. Credits last 365 days and come back automatically if an AI job fails. Your first AI-reviewed ATS checks and job applies are free."],
+  ["Can you create my Naukri account?", "No — Naukri has no public API and we never log in for you. We build a complete, Naukri-formatted profile and give you copy-ready sections to paste in about three minutes."],
   ["Is my resume private?", "Your data is only visible to you. You can export or delete it at any time from Settings."],
 ];
 
-const ticker = ["ATS SCORE", "TRUTHFUL AI", "NAUKRI READY", "JOB MATCH", "PDF + DOCX", "NO FAKE EXPERIENCE", "6 TEMPLATES", "PAY ONCE"];
+const planInfo = [
+  ["free", "Free", "2 AI-reviewed ATS checks", ["Instant rule-based ATS score, always", "5 free job applies", "8 free AI writing assists"]],
+  ["starter", "Starter", "5 credits", ["Detailed ATS + job-targeted scoring", "Job fit checks", "PDF export · unlimited AI assists"]],
+  ["professional", "Professional", "20 credits", ["Resume optimizer (premium agent)", "Naukri Profile Studio", "DOCX + premium templates"]],
+  ["premium", "Premium", "50 credits", ["Advanced matching", "Version history", "Everything in Professional"]],
+] as const;
 
 export default function Home() {
   const [open, setOpen] = useState(false);
+  const [country, setCountry] = useState("IN");
   useEffect(() => { // Supabase may return a login token to the site root; hand it to the dashboard
     if (location.hash.includes("access_token")) location.replace("/dashboard/" + location.hash);
+    setCountry(detectCountry());
   }, []);
+  const pick = (cc: string) => { setCountry(cc); try { localStorage.setItem("rk_country", cc); } catch {} };
+  const cur = currencyOf(country);
   return (
     <main>
       <Stage />
-      <header className="sticky top-0 z-30 border-b-2 border-[var(--line)] bg-[var(--bg)]/90 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3">
-          <Link href="/" className="flex items-center gap-2 text-xl font-extrabold tracking-tight"><span className="grid h-9 w-9 place-items-center rounded-lg border-2 border-[var(--line)] bg-[#ff6b2c] shadow-[3px_3px_0_var(--shadow)]" style={INK}><Zap size={18} /></span>RK Resume<span className="sticker ml-1 bg-[#ffd93d] text-xs">AI</span></Link>
-          <nav className="hidden gap-7 text-sm font-semibold md:flex">{nav.map(([n, h]) => <a key={n} href={h} className="hover:underline hover:decoration-4 hover:decoration-[#ff6b2c] hover:underline-offset-4">{n}</a>)}</nav>
-          <div className="hidden gap-3 md:flex"><Link className="btn btn-ghost" href="/login/">Log in</Link><Link className="btn btn-primary" href="/signup/">Sign up free</Link></div>
-          <button className="md:hidden" aria-label="Menu" onClick={() => setOpen(!open)}>{open ? <X /> : <Menu />}</button>
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#05070f]/60 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 py-3">
+          <Link href="/" className="flex items-center gap-2 text-lg font-extrabold tracking-tight"><span className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-[#c6ff3d] to-[#35e8ff] text-[#04110a]"><Zap size={16} /></span>RK Resume <span className="neon">AI</span></Link>
+          <nav className="hidden gap-7 text-sm md:flex">{nav.map(([n, h]) => <a key={n} href={h} className="muted transition hover:text-white">{n}</a>)}</nav>
+          <div className="flex items-center gap-2">
+            <CountryPicker value={country} onChange={pick} />
+            <Link className="btn hidden sm:inline-flex" href="/login/">Log in</Link><Link className="btn btn-primary hidden sm:inline-flex" href="/signup/">Start free</Link>
+            <button className="md:hidden" aria-label="Menu" onClick={() => setOpen(!open)}>{open ? <X /> : <Menu />}</button>
+          </div>
         </div>
-        {open && <div className="flex flex-col gap-3 px-5 pb-4 font-semibold md:hidden">{nav.map(([n, h]) => <a key={n} href={h} onClick={() => setOpen(false)}>{n}</a>)}<Link className="btn btn-primary" href="/signup/">Sign up free</Link><Link className="btn btn-ghost" href="/login/">Log in</Link></div>}
+        {open && <div className="flex flex-col gap-3 px-5 pb-4 md:hidden">{nav.map(([n, h]) => <a key={n} href={h} onClick={() => setOpen(false)}>{n}</a>)}<Link className="btn btn-primary" href="/signup/">Start free</Link><Link className="btn" href="/login/">Log in</Link></div>}
       </header>
 
       {/* HERO */}
-      <section className="relative px-5 pb-20 pt-12 md:pt-20">
-        <div className="mx-auto grid max-w-6xl items-center gap-14 md:grid-cols-[1.15fr_.85fr]">
+      <section className="relative px-5 pb-20 pt-14 md:pt-24">
+        <div className="mx-auto grid max-w-6xl items-center gap-14 lg:grid-cols-[1.1fr_.9fr]">
           <div>
-            <span className="sticker inline-flex items-center gap-2 bg-white text-xs"><span className="pulse-dot" /> <span className="font-mono">ATS-FIRST · TRUTHFUL AI · MADE FOR INDIA</span></span>
-            <h1 className="mt-6 text-5xl font-extrabold leading-[1.05] tracking-tight md:text-7xl">Resumes that <span className="mark">actually</span> get read, built with <Typer words={["honesty.", "AI.", "precision.", "speed."]} /></h1>
-            <p className="muted mt-6 max-w-xl text-lg font-medium">Score your resume like an ATS would, rewrite every bullet without losing the truth, match any job post and generate a Naukri-ready profile — in minutes.</p>
-            <div className="mt-9 flex flex-wrap gap-4"><Link className="btn btn-primary text-base" href="/signup/">Check my resume free <ArrowUpRight size={18} /></Link><a className="btn btn-ghost text-base" href="#features">See what you get</a></div>
-            <div className="mt-10 flex flex-wrap gap-4 font-mono text-sm">
-              {[[100, "point rubric", "bg-[#7f9bff]"], [6, "ATS-safe templates", "bg-[#00c48c]"], [0, "invented facts", "bg-[#ff8fd0]"]].map(([n, l, bg]) => <div key={l as string} className={`glass px-4 py-2 ${bg}`} style={INK}><div className="text-3xl font-extrabold"><CountUp to={n as number} /></div><div className="text-xs font-semibold">{l}</div></div>)}
+            <span className="chip"><span className="pulse-dot" /><span className="font-mono text-[11px] tracking-wider text-[#c6ff3d]">AGENTIC AI · BUILT FOR JOB SEEKERS WORLDWIDE</span></span>
+            <h1 className="mt-6 text-5xl font-extrabold leading-[1.03] tracking-tight md:text-7xl">Your resume,<br />reviewed by an <br /><Typer words={["AI agent.", "ATS engine.", "career coach.", "job radar."]} /></h1>
+            <p className="muted mt-6 max-w-xl text-lg">Upload once. We read it completely, score it like an ATS, find live jobs that fit, build a Naukri-ready profile and help you rewrite every line — without ever inventing facts.</p>
+            <div className="mt-9 flex flex-wrap gap-4"><Link className="btn btn-primary !px-6 !py-3 text-base" href="/signup/">Analyze my resume free <ArrowUpRight size={18} /></Link><a className="btn !px-6 !py-3 text-base" href="#how">See how it works</a></div>
+            <div className="mt-10 grid max-w-md grid-cols-3 gap-4 font-mono">
+              {[[100, "point ATS rubric"], [5, "AI models, one per job"], [0, "invented facts"]].map(([n, l]) => <div key={l as string}><div className="neon text-4xl font-bold"><CountUp to={n as number} /></div><div className="muted text-[11px] leading-tight">{l}</div></div>)}
             </div>
           </div>
 
-          {/* paper resume with stickers */}
-          <div className="relative mx-auto w-full max-w-md" aria-label="Illustrative resume scan">
-            <div className="float">
-              <div className="glass relative -rotate-2 overflow-hidden bg-white p-6" style={INK}>
-                <div className="font-mono text-[11px] font-bold text-[#2b50ff]">● SCANNING resume.pdf</div>
-                <div className="mt-1 text-xl font-extrabold">Alex Tester</div>
-                <div className="text-xs text-black/60">QA Automation Engineer</div>
-                <div className="relative mt-4 overflow-hidden rounded-lg border-2 border-black/80 bg-[#fffdf8] p-4">
-                  <div className="scanbeam" />
-                  {[85, 62, 92, 50, 74, 66, 88, 54].map((w, i) => <div key={i} className="mb-2.5 h-2 rounded bg-black/15" style={{ width: `${w}%` }} />)}
-                  <div className="mt-3 flex flex-wrap gap-2">{["Python", "Playwright", "APIs", "CI/CD"].map((t) => <span key={t} className="sticker bg-[#ffd93d] text-[10px]">{t}</span>)}</div>
-                </div>
+          {/* command-center mock */}
+          <div className="relative mx-auto w-full max-w-lg" aria-label="Illustrative product preview">
+            <div className="float"><div className="glass hud overflow-hidden p-5">
+              <div className="flex items-center justify-between font-mono text-[11px]"><span className="text-[#35e8ff]">● resume.pdf — ATS SCAN</span><span className="muted">illustrative</span></div>
+              <div className="relative mt-3 overflow-hidden rounded-xl border border-white/10 bg-[#070a16] p-4">
+                <div className="scanbeam" />
+                {[88, 62, 94, 50, 76, 68, 90, 56].map((w, i) => <div key={i} className="mb-2.5 h-2 rounded bg-white/10" style={{ width: `${w}%` }} />)}
+                <div className="mt-3 flex flex-wrap gap-1.5">{["Python", "Playwright", "LLMs", "CI/CD"].map((t) => <span key={t} className="chip text-[#c6ff3d]">{t}</span>)}</div>
               </div>
-            </div>
-            <div className="float b absolute -right-3 -top-6 z-10 rotate-6"><div className="sticker grid h-24 w-24 place-items-center rounded-full bg-[#00c48c] text-center leading-none"><div><div className="text-3xl font-extrabold"><CountUp to={82} /></div><div className="font-mono text-[10px]">/ 100</div></div></div></div>
-            <div className="wiggle absolute -bottom-5 -left-4 z-10"><div className="sticker bg-[#ff8fd0] text-sm">↑ add metrics here!</div></div>
-            <div className="wiggle absolute -right-2 bottom-10 z-10" style={{ animationDelay: "-1.4s" }}><div className="sticker bg-[#7f9bff] text-xs">keywords ✓</div></div>
+              <div className="mt-4 flex items-center gap-4">
+                <div className="relative h-24 w-24 shrink-0"><svg viewBox="0 0 100 100" className="-rotate-90"><circle cx="50" cy="50" r="42" fill="none" stroke="rgba(255,255,255,.1)" strokeWidth="9" /><circle cx="50" cy="50" r="42" fill="none" stroke="#c6ff3d" strokeWidth="9" strokeLinecap="round" strokeDasharray="216 264" style={{ filter: "drop-shadow(0 0 8px #c6ff3d)" }} /></svg><div className="absolute inset-0 grid place-items-center text-2xl font-extrabold"><CountUp to={82} /></div></div>
+                <ul className="flex-1 space-y-2 font-mono text-[11px]">{[["PARSING", 92], ["STRUCTURE", 80], ["KEYWORDS", 68], ["CLARITY", 74]].map(([k, v]) => <li key={k as string}><div className="muted flex justify-between"><span>{k}</span><span>{v}</span></div><div className="bar !h-1.5"><i style={{ width: `${v}%` }} /></div></li>)}</ul>
+              </div>
+            </div></div>
+            <div className="float b absolute -bottom-6 -left-6 hidden w-60 sm:block"><div className="glass p-3 text-xs"><div className="flex items-center gap-2 font-semibold"><Radar size={14} className="text-[#c6ff3d]" />Job Radar</div><div className="mt-2 flex items-center justify-between"><span>Automation Engineer</span><span className="font-mono text-[#c6ff3d]">91%</span></div><div className="muted">Remote · 2d ago</div></div></div>
+            <div className="float absolute -right-4 -top-5 hidden sm:block"><div className="glass p-3 text-xs"><div className="flex items-center gap-2 font-semibold"><Sparkles size={14} className="text-[#35e8ff]" />AI agent</div><div className="muted mt-1">Reviewing wording… <span className="font-mono text-[#35e8ff]">64%</span></div><div className="bar mt-1.5 !h-1.5"><i style={{ width: "64%" }} /></div></div></div>
           </div>
         </div>
       </section>
 
-      {/* TAPE */}
-      <div className="relative z-10 -my-2 overflow-hidden" aria-hidden="true">
-        <div className="tape overflow-hidden py-3"><div className="marquee font-mono text-sm font-bold tracking-[.2em]">{[...ticker, ...ticker].map((t, i) => <span key={i} className="mx-6 flex items-center gap-6">{t}<span>✦</span></span>)}</div></div>
-        <div className="tape alt -mt-1 overflow-hidden py-3"><div className="marquee rev font-mono text-sm font-bold tracking-[.2em]">{[...ticker, ...ticker].reverse().map((t, i) => <span key={i} className="mx-6 flex items-center gap-6">{t}<span>★</span></span>)}</div></div>
+      {/* MARQUEE */}
+      <div className="overflow-hidden border-y border-white/10 bg-white/[.02] py-4" aria-hidden="true">
+        <div className="marquee font-mono text-xs tracking-[.3em]">{[...ticker, ...ticker].map((t, i) => <span key={i} className="mx-7 flex items-center gap-7 text-white/70">{t}<span className="text-[#35e8ff]">✦</span></span>)}</div>
       </div>
 
-      {/* FEATURES */}
+      {/* FEATURES — bento */}
       <section id="features" className="mx-auto max-w-6xl px-5 py-24">
-        <Reveal><span className="sticker bg-[#ff6b2c] font-mono text-xs">WHAT YOU GET</span><h2 className="mt-4 text-4xl font-extrabold md:text-6xl">Everything to get <span className="mark">shortlisted</span></h2></Reveal>
-        <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-          {features.map(([Icon, t, d, bg], i) => (
-            <Reveal key={t} delay={i * 70}><Tilt className={`h-full p-6 ${bg}`}>
-              <div style={INK}>
-                <div className="grid h-12 w-12 place-items-center rounded-xl border-2 border-black bg-white shadow-[3px_3px_0_#121212]"><Icon size={22} /></div>
-                <h3 className="mt-5 text-2xl font-extrabold">{t}</h3><p className="mt-2 text-sm font-medium leading-relaxed opacity-80">{d}</p>
-              </div>
+        <Reveal><p className="font-mono text-sm text-[#35e8ff]">// CAPABILITIES</p><h2 className="mt-2 text-4xl font-bold md:text-5xl">One upload. <span className="neon">A whole career toolkit.</span></h2></Reveal>
+        <div className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          {bento.map(([Icon, t, d, span, glow], i) => (
+            <Reveal key={t} delay={i * 70} className={span === "col-span-2" ? "lg:col-span-2" : ""}><Tilt className="h-full p-6" glow={glow}>
+              <div className="grid h-12 w-12 place-items-center rounded-xl border border-white/10 bg-white/5" style={{ color: `rgb(${glow})`, boxShadow: `0 0 30px -8px rgba(${glow},.7)` }}><Icon size={22} /></div>
+              <h3 className="mt-5 text-xl font-bold">{t}</h3><p className="muted mt-2 text-sm leading-relaxed">{d}</p>
             </Tilt></Reveal>
           ))}
         </div>
       </section>
 
-      {/* HOW */}
+      {/* HOW — agent pipeline */}
       <section id="how" className="mx-auto max-w-6xl px-5 py-24">
-        <Reveal><span className="sticker bg-[#00c48c] font-mono text-xs">4 STEPS</span><h2 className="mt-4 text-4xl font-extrabold md:text-6xl">From upload to <span className="mark">offer-ready</span></h2></Reveal>
-        <ol className="mt-12 grid gap-6 md:grid-cols-4">
-          {["Upload your PDF or DOCX", "Get a transparent ATS report", "Review every AI suggestion", "Download and apply"].map((s, i) => (
-            <Reveal key={s} delay={i * 90}><li className="glass glow-card h-full p-6"><span className="font-mono text-6xl font-extrabold text-[#2b50ff]">0{i + 1}</span><p className="mt-3 text-lg font-bold">{s}</p></li></Reveal>
+        <Reveal><p className="font-mono text-sm text-[#c6ff3d]">// THE AGENT PIPELINE</p><h2 className="mt-2 text-4xl font-bold md:text-5xl">Five steps. <span className="neon">Every one visible.</span></h2><p className="muted mt-3 max-w-2xl">You watch a real progress bar as each agent works — no black box. Right model for each job: Nemotron 3.5 Super for fast reading and advice, Nemotron 3 Ultra for premium rewrites, vision models for scanned files.</p></Reveal>
+        <ol className="relative mt-12 grid gap-4 md:grid-cols-5">
+          {pipeline.map(([t, d], i) => (
+            <Reveal key={t} delay={i * 90}><li className="glass glow-card h-full p-5"><div className="grid h-9 w-9 place-items-center rounded-full bg-gradient-to-br from-[#c6ff3d] to-[#35e8ff] font-mono text-sm font-bold text-[#04110a]">{i + 1}</div><h3 className="mt-4 font-bold">{t}</h3><p className="muted mt-1 text-xs leading-relaxed">{d}</p></li></Reveal>
           ))}
         </ol>
-        <Reveal><div className="glass mt-8 flex flex-wrap items-center gap-4 bg-[#ffd93d] p-6" style={INK}><Lock /><p className="text-sm font-semibold">You stay in control: every AI change is shown to you first, and facts that are not in your resume are never added.</p></div></Reveal>
+        <Reveal><div className="glass mt-6 flex flex-wrap items-center gap-4 p-5"><Lock className="text-[#c6ff3d]" /><p className="muted text-sm">You stay in control: every AI change is shown to you first, and facts that are not in your resume are never added.</p></div></Reveal>
       </section>
 
       {/* PRICING */}
       <section id="pricing" className="mx-auto max-w-6xl px-5 py-24">
-        <Reveal><span className="sticker bg-[#ff8fd0] font-mono text-xs">PRICING</span><h2 className="mt-4 text-4xl font-extrabold md:text-6xl">Pay once. <span className="mark">No subscription.</span></h2><p className="muted mt-3 font-medium">Credits last 365 days. Failed AI jobs are refunded automatically.</p></Reveal>
-        <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-          {plans.map(([n, p, c, f, bg], i) => (
-            <Reveal key={n} delay={i * 80}><Tilt className={`relative h-full p-6 ${bg}`}>
-              {n === "Professional" && <span className="sticker absolute -right-3 -top-4 rotate-6 bg-[#ff6b2c] font-mono text-[11px]">MOST POPULAR</span>}
-              <div style={INK}>
-                <h3 className="text-lg font-extrabold">{n}</h3><div className="mt-3 text-6xl font-extrabold"><span className="align-top text-2xl">₹</span>{p}</div><div className="font-mono text-xs font-semibold">{c}</div>
-                <ul className="mt-5 space-y-2 text-sm font-semibold">{f.map((x) => <li key={x} className="flex gap-2"><span>✓</span>{x}</li>)}</ul>
-                <Link href="/signup/" className={`btn mt-6 w-full ${n === "Professional" ? "btn-primary" : ""}`} style={n === "Professional" ? { borderColor: "#121212" } : { background: "#fff", color: "#121212", borderColor: "#121212", boxShadow: "3px 3px 0 #121212" }}>Get started</Link>
-              </div>
+        <Reveal><p className="flex items-center gap-2 font-mono text-sm text-[#8b5cf6]"><Globe2 size={15} />// PRICING · SHOWN IN {cur}</p><h2 className="mt-2 text-4xl font-bold md:text-5xl">Pay once. <span className="neon">Use anywhere.</span></h2><p className="muted mt-3">No subscription. Credits last 365 days and are refunded automatically if an AI job fails.</p></Reveal>
+        <div className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          {planInfo.map(([id, n, c, f], i) => (
+            <Reveal key={id} delay={i * 80}><Tilt className={`relative h-full p-6 ${id === "professional" ? "hud" : ""}`} glow={id === "professional" ? "198,255,61" : "53,232,255"}>
+              {id === "professional" && <span className="absolute -top-3 right-4 rounded-full bg-gradient-to-r from-[#c6ff3d] to-[#35e8ff] px-3 py-0.5 font-mono text-[10px] font-bold text-[#04110a]">MOST POPULAR</span>}
+              <h3 className="font-bold">{n}</h3><div className="mt-3 text-4xl font-extrabold">{id === "free" ? money(0, cur) : money(PRICES[id][cur], cur)}</div><div className="muted font-mono text-xs">{c}</div>
+              <ul className="muted mt-5 space-y-2 text-sm">{f.map((x) => <li key={x} className="flex gap-2"><Check size={15} className="mt-0.5 shrink-0 text-[#c6ff3d]" />{x}</li>)}</ul>
+              <Link href="/signup/" className={`btn mt-6 w-full ${id === "professional" ? "btn-primary" : ""}`}>Get started</Link>
             </Tilt></Reveal>
           ))}
         </div>
@@ -135,15 +145,16 @@ export default function Home() {
 
       {/* FAQ */}
       <section id="faq" className="mx-auto max-w-3xl px-5 py-24">
-        <Reveal><h2 className="text-4xl font-extrabold md:text-5xl">Questions? <span className="mark">Answered.</span></h2></Reveal>
-        <div className="mt-8 space-y-4">{faqs.map(([q, a]) => <Reveal key={q}><details className="glass group p-5"><summary className="flex cursor-pointer items-center justify-between text-lg font-bold">{q}<ChevronDown size={20} className="transition group-open:rotate-180" /></summary><p className="muted mt-3 font-medium">{a}</p></details></Reveal>)}</div>
+        <Reveal><h2 className="text-4xl font-bold">Questions, <span className="neon">answered.</span></h2></Reveal>
+        <div className="mt-8 space-y-3">{faqs.map(([q, a]) => <Reveal key={q}><details className="glass group p-5"><summary className="flex cursor-pointer items-center justify-between font-semibold">{q}<ChevronDown size={18} className="text-[#35e8ff] transition group-open:rotate-180" /></summary><p className="muted mt-3 text-sm">{a}</p></details></Reveal>)}</div>
       </section>
 
-      <footer id="contact" className="border-t-2 border-[var(--line)] bg-[#121212] px-5 py-14 text-[#f4efe6]">
-        <div className="mx-auto max-w-6xl">
-          <div className="text-5xl font-extrabold leading-none md:text-8xl">Build a resume<br /><span className="text-[#ffd93d]">you can trust.</span></div>
-          <div className="mt-8 flex flex-wrap items-center justify-between gap-4"><Link href="/signup/" className="btn border-[#f4efe6] bg-[#ff6b2c]" style={{ boxShadow: "3px 3px 0 #f4efe6", color: "#121212" }}>Start free <ArrowUpRight size={18} /></Link><span className="text-sm opacity-70">© RK Resume AI · Scores are estimates, not guarantees of interviews or hiring.</span></div>
-        </div>
+      <section className="mx-auto max-w-6xl px-5 pb-16">
+        <Reveal><div className="glass hud overflow-hidden p-10 text-center"><div className="pointer-events-none absolute left-1/2 top-0 h-48 w-96 -translate-x-1/2 rounded-full bg-[#35e8ff]/20 blur-[80px]" /><h2 className="relative text-4xl font-extrabold md:text-6xl">Get shortlisted <span className="neon">faster.</span></h2><p className="muted relative mx-auto mt-3 max-w-lg">Your first AI-reviewed ATS check is free. No card needed.</p><Link href="/signup/" className="btn btn-primary relative mt-7 !px-7 !py-3 text-base">Start free <ArrowUpRight size={18} /></Link></div></Reveal>
+      </section>
+
+      <footer className="border-t border-white/10 px-5 py-10 text-sm">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3"><span className="flex items-center gap-2"><FileText size={16} /> RK Resume AI</span><span className="muted">Scores are estimates, not guarantees of interviews or hiring.</span></div>
       </footer>
     </main>
   );

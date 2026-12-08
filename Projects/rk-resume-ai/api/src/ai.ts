@@ -30,8 +30,12 @@ function extractJson(raw: string): any {
 }
 
 export type Role = "default" | "fast" | "premium";
+// Benchmarked on this account: Super VL (thinking off) answers in ~8 s with the best fact-grounded wording; Ultra 550B writes best but takes ~40 s,
+// so it is reserved for the resume optimizer. Override any of these with the AI_MODEL* secrets.
+export const DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
+export const PREMIUM_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
 export const modelFor = (env: Env, role: Role) =>
-  (role === "fast" && env.AI_MODEL_FAST) || (role === "premium" && env.AI_MODEL_PREMIUM) || env.AI_MODEL || "nvidia/nemotron-3.5-super-vl-120b-a12b";
+  (role === "fast" && (env.AI_MODEL_FAST || env.AI_MODEL || DEFAULT_MODEL)) || (role === "premium" && (env.AI_MODEL_PREMIUM || PREMIUM_MODEL)) || env.AI_MODEL || DEFAULT_MODEL;
 
 export interface AiCall { system: string; user: string; role?: Role; maxTokens?: number }
 
@@ -41,8 +45,9 @@ async function complete(env: Env, model: string, messages: any[], maxTokens: num
   const res = await fetch(`${base}/chat/completions`, {
     method: "POST",
     headers: { Authorization: `Bearer ${env.NVIDIA_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model, messages, temperature: 0.2, max_tokens: maxTokens }),
-    signal: AbortSignal.timeout(100_000),
+    // "thinking" is switched off: it multiplies latency (35 s vs 8 s measured) and can exhaust the token budget before any answer is written
+    body: JSON.stringify({ model, messages, temperature: 0.2, max_tokens: maxTokens, chat_template_kwargs: { enable_thinking: false } }),
+    signal: AbortSignal.timeout(110_000),
   });
   if (!res.ok) throw new Error(`AI HTTP ${res.status}`);
   const j: any = await res.json();
