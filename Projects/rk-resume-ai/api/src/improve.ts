@@ -62,7 +62,7 @@ export function buildPlan(r: Structured, hasJd: boolean): Suggestion[] {
     const weak = e.bullets.length && (e.bullets.filter((b: string) => !STRONG.test(b)).length >= Math.ceil(e.bullets.length / 2) || !e.bullets.some(hasNum));
     if (e.bullets.length && (weak || i === 0)) out.push({ id: `ai_bullets_${i}`, kind: "ai_bullets", index: i, title: `Rewrite achievements — ${e.title || "role"}${e.company ? ` at ${e.company}` : ""}`, why: "Lead with action verbs and keep every fact. Metrics are only used if they are already in your resume.", impact: 5, paid: true, target: e.title || "Experience" });
   });
-  r.projects.slice(0, 2).forEach((p: any, i: number) => { if (p.bullets.length || p.description) out.push({ id: `ai_project_${i}`, kind: "ai_project", index: i, title: `Polish project — ${p.name || "project"}`, why: "Clear, outcome-focused project lines stand out for technical roles.", impact: 2, paid: true, target: p.name || "Projects" }); });
+  r.projects.slice(0, 2).forEach((p: any, i: number) => { if (p.bullets.length) out.push({ id: `ai_project_${i}`, kind: "ai_project", index: i, title: `Polish project — ${p.name || "project"}`, why: "Clear, outcome-focused project lines stand out for technical roles.", impact: 2, paid: true, target: p.name || "Projects" }); });
   if (hasJd) out.push({ id: "ai_tailor", kind: "ai_tailor", title: "Tailor to the job description", why: "Re-emphasise the experience that matches this role, using only what your resume already says.", impact: 6, paid: true, target: "Whole resume" });
   return out;
 }
@@ -75,3 +75,66 @@ export function applyFree(kind: Kind, r: Structured): Structured {
   else if (kind === "section_order") n.section_order = RECOMMENDED_ORDER;
   return n;
 }
+
+/* ------------------------------------------------------------------ persistent improvement session */
+export interface Applied { id: string; kind: Kind; title: string; paid: boolean; gain: number; summary: string[]; changes: { before: string; after: string }[]; at: string }
+export interface ImproveState { id: string; user_id: string; resume_id: string; base: number; content: Structured; applied: Applied[]; history: { id: string; content: Structured }[]; jd: string; updated_at: string }
+
+const bulletsOf = (r: Structured) => [...r.experience, ...r.projects].flatMap((x: any) => x.bullets as string[]);
+const lines = (a: string[], b: string[]) => { const out: { before: string; after: string }[] = []; for (let i = 0; i < Math.min(a.length, b.length) && out.length < 3; i++) if (a[i] !== b[i]) out.push({ before: a[i], after: b[i] }); return out; };
+
+/** Exactly what a FREE improvement will do to this resume, written from the user's own content. Premium details are never produced here. */
+export function describeFree(kind: Kind, r: Structured): { detail: string[]; example?: { before: string; after: string } } {
+  const next = applyFree(kind, r);
+  if (kind === "normalize_bullets") {
+    const a = bulletsOf(r), b = bulletsOf(next);
+    const symbols = a.filter((x) => /^[\s•\-–—*▪●◦]/.test(x)).length, merged = Math.max(0, b.length - a.length), dupes = Math.max(0, a.length - b.length);
+    const detail = [`Reviews ${a.length} bullet${a.length === 1 ? "" : "s"} across your roles and projects.`];
+    if (merged) detail.push(`Splits ${merged} run-together bullet${merged === 1 ? "" : "s"} into separate lines.`);
+    if (symbols) detail.push(`Removes leading symbols from ${symbols} bullet${symbols === 1 ? "" : "s"}.`);
+    if (dupes) detail.push(`Removes ${dupes} duplicate line${dupes === 1 ? "" : "s"}.`);
+    detail.push("Capitalises each bullet. Your wording and facts are not changed.");
+    const ex = lines(a, b)[0];
+    return { detail, example: ex };
+  }
+  if (kind === "skills_cleanup") {
+    const cur = r.skills.flatMap((g) => g.items), nx = next.skills.flatMap((g) => g.items);
+    const added = nx.filter((s) => !cur.some((c) => c.toLowerCase() === s.toLowerCase()));
+    const dupes = cur.length - new Set(cur.map((s) => s.toLowerCase())).size;
+    const detail = [`Combines your skills into one clear, scannable list (${nx.length} skills).`];
+    if (dupes > 0) detail.push(`Merges ${dupes} duplicate skill${dupes === 1 ? "" : "s"}.`);
+    if (added.length) detail.push(`Adds ${added.length} technolog${added.length === 1 ? "y" : "ies"} you already named in your projects: ${added.slice(0, 6).join(", ")}${added.length > 6 ? "…" : ""}.`);
+    return { detail };
+  }
+  return { detail: ["Reorders sections to: " + RECOMMENDED_ORDER.map((s) => s[0].toUpperCase() + s.slice(1)).join(" → ") + ".", "No text is changed, only the order."] };
+}
+
+const GAIN: Record<string, number> = {};
+export const scoreFor = (s: ImproveState) => Math.max(0, Math.min(100, Math.round(s.base + s.applied.reduce((a, x) => a + x.gain, 0))));
+
+/** The API view of a session. Paid suggestions are returned LOCKED: no description of the change, only its headline. */
+export function stateView(s: ImproveState, hasJd: boolean, extra: Record<string, unknown> = {}) {
+  const done = new Set(s.applied.map((a) => a.id));
+  const pending = buildPlan(s.content, hasJd).filter((x) => !done.has(x.id));
+  const score = scoreFor(s);
+  const suggestions = pending.map((x) => x.paid
+    ? { id: x.id, kind: x.kind, title: x.title, impact: x.impact, paid: true, locked: true, target: x.target }
+    : { ...x, locked: false, ...describeFree(x.kind, s.content) });
+  return { content: s.content, score, base: s.base, potential: Math.min(100, score + pending.reduce((a, x) => a + x.impact, 0)), applied: s.applied, suggestions, tips: manualTips(s.content), can_undo: s.history.length > 0, ...extra };
+}
+
+/** Things only the user can fix (we never invent facts). */
+export function manualTips(r: Structured): string[] {
+  const t: string[] = [];
+  if (!r.contact.email) t.push("Add a professional email address to your header.");
+  if (!r.contact.phone) t.push("Add a phone number so recruiters can reach you.");
+  if (!r.contact.links.length) t.push("Add your LinkedIn or portfolio link — it builds trust.");
+  if (!r.contact.location) t.push("Add your city and country; many roles filter by location.");
+  if (!r.education.length) t.push("Add an Education section with degree, institution and year.");
+  if (r.experience.some((e: any) => !e.start || !e.end)) t.push("Give a start and end date (month and year) for every role.");
+  if (r.experience.some((e: any) => e.bullets.length > 7)) t.push("Keep each role to 4–6 bullets; trim older or minor ones.");
+  if (!bulletsOf(r).some((b) => /\d/.test(b))) t.push("Add real numbers (%, time saved, volume) to your strongest 2–3 bullets — only figures you can stand behind.");
+  if (!r.certifications.length) t.push("List relevant certifications if you have any.");
+  return t.slice(0, 6);
+}
+export { lines as changedLines };

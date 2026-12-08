@@ -9,7 +9,7 @@ import { atsReportPdf, naukriText, resumeDocx, resumePdf, TEMPLATES, toDataUrl }
 import { buildParsed, cleanFilename, docxPhoto, docxText, pdfNotes, pdfText, validateUpload } from "./parse";
 import { keywordScore, scoreResume } from "./ats";
 import { ocrImage } from "./ai";
-import { applyFree, buildPlan, scoreOf } from "./improve";
+import { ImproveState, Applied, applyFree, buildPlan, changedLines, describeFree, scoreOf, stateView } from "./improve";
 
 type Ctx = { req: Request; env: Env; store: Store; url: URL; params: Record<string, string>; ip: string; wait?: (p: Promise<unknown>) => void };
 type Handler = (c: Ctx) => Promise<unknown>;
@@ -95,7 +95,7 @@ route("GET", "/dashboard", async (c) => {
       ...mine(db.versions).map((v: any) => ({ kind: "resume", label: `Resume draft — ${v.title}`, at: v.created_at })),
       ...mine(db.resumes).map((r: any) => ({ kind: "upload", label: `Uploaded ${r.filename}`, at: r.created_at })),
     ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 10);
-    return { me: mePayload(c.env, db.users[u.id]), counts: { resumes: mine(db.resumes).length, analyses: mine(db.analyses).length, matches: mine(db.matches).length, documents: 0, naukri: mine(db.naukri).length }, recent };
+    return { me: mePayload(c.env, db.users[u.id]), counts: { resumes: mine(db.resumes).length, analyses: mine(db.analyses).length, matches: mine(db.matches).length, documents: 0, naukri: mine(db.naukri).length, improved: Object.values<any>(db.improve).filter((x) => x.user_id === u.id && x.applied?.length).length }, recent };
   });
 });
 
@@ -541,54 +541,90 @@ route("POST", "/improve/plan", async (c) => {
   const u = await currentUser(c);
   const b = await body(c);
   const jd = String(b.job_description || "").trim().slice(0, 12000);
-  const resume = await view(c.store, (db) => owned(db.resumes, String(b.resume_id || ""), u.id, "resume"), ["resumes"]);
-  const original = (await structuredFor(c, u, resume.id)).structured;
-  const structured: Structured = b.content && typeof b.content === "object" ? cleanStructured(b.content) : original; // `content` re-plans from the user's current edits without any AI call
-  const report = scoreOf(structured);
-  // Start from the score the user already saw in Resume Lab, then add only the real change this editing session made.
-  const last = await view(c.store, (db) => Object.values<any>(db.analyses).filter((a) => a.user_id === u.id && a.resume_id === resume.id && a.report?.mode !== "job_specific").sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0], ["results"]);
-  const shown = last ? Math.max(0, Math.min(100, Math.round(last.score + (report.score - scoreOf(original).score)))) : report.score;
-  const photo = !!resume.photo;
-  return { content: structured, score: shown, categories: Object.fromEntries(Object.entries<any>(report.categories).map(([k, v]) => [k, { score: v.score, max: v.max }])), suggestions: buildPlan(structured, jd.length >= 40), has_photo: photo, filename: resume.filename };
+  const st = await loadSession(c, u, String(b.resume_id || ""), !!b.reset);
+  return { ...stateView(st, jd.length >= 40), filename: st.filename, has_photo: st.has_photo };
+});
+
+/** The saved improvement session for this resume (created on first visit, so applied work survives leaving the page). */
+async function loadSession(c: Ctx, u: User, resumeId: string, reset: boolean): Promise<ImproveState & { filename: string; has_photo: boolean }> {
+  const { resume, structured } = await structuredFor(c, u, resumeId);
+  const key = `${u.id}:${resume.id}`;
+  let st: ImproveState | undefined = reset ? undefined : await view(c.store, (db) => db.improve[key], ["drafts"]);
+  if (!st) {
+    const last = await view(c.store, (db) => Object.values<any>(db.analyses).filter((a) => a.user_id === u.id && a.resume_id === resume.id && a.report?.mode !== "job_specific").sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0], ["results"]);
+    const fresh: ImproveState = { id: key, user_id: u.id, resume_id: resume.id, base: last ? last.score : scoreOf(structured).score, content: structured, applied: [], history: [], jd: "", updated_at: nowIso() };
+    await mutate(c.store, "improve session", (db) => { db.improve[key] = fresh; }, ["drafts"]);
+    st = fresh;
+  }
+  return { ...st, filename: resume.filename, has_photo: !!resume.photo };
+}
+const saveSession = (db: DB, st: ImproveState) => { const { filename: _f, has_photo: _p, ...clean } = st as any; clean.history = clean.history.slice(-8); clean.updated_at = nowIso(); db.improve[clean.id] = clean; };
+
+route("POST", "/improve/undo", async (c) => {
+  const u = await currentUser(c);
+  const b = await body(c);
+  const st = await loadSession(c, u, String(b.resume_id || ""), false);
+  await mutate(c.store, "improve undo", (db) => {
+    const cur = db.improve[st.id] as ImproveState; const last = cur?.history.pop();
+    if (!cur || !last) return;
+    cur.content = last.content; cur.applied = cur.applied.filter((a) => a.id !== last.id); cur.updated_at = nowIso();
+  }, ["drafts"]);
+  const next = await loadSession(c, u, st.resume_id, false);
+  return { ...stateView(next, String(b.job_description || "").length >= 40), filename: next.filename, has_photo: next.has_photo };
 });
 
 route("POST", "/improve/apply", async (c) => {
   const u = await currentUser(c);
-  const b = await body(c, 400_000);
-  const kind = String(b.kind || "");
-  const index = Number.isInteger(b.index) ? Number(b.index) : 0;
-  const content = cleanStructured(b.content);
+  const b = await body(c);
+  const sid = String(b.id || "");
   const jd = String(b.job_description || "").trim().slice(0, 12000);
-  if (["normalize_bullets", "skills_cleanup", "section_order"].includes(kind)) {
-    const next = applyFree(kind as any, content);
-    return { content: next, score: scoreOf(next).score, before: scoreOf(content).score, charged: false };
+  const st = await loadSession(c, u, String(b.resume_id || ""), false);
+  if (st.applied.some((a) => a.id === sid)) return { ...stateView(st, jd.length >= 40), filename: st.filename, has_photo: st.has_photo };
+  const sug = buildPlan(st.content, jd.length >= 40).find((x) => x.id === sid);
+  if (!sug) throw new ApiError(404, "suggestion_not_found", "That improvement is no longer available.");
+  if (sug.kind === "ai_tailor" && jd.length < 40) throw new ApiError(400, "jd_required", "Paste a job description to tailor your resume.");
+  // the score only rises in proportion to what really changed (see `ratio`)
+  const finish = (next: Structured, summary: string[], changes: { before: string; after: string }[], charged: boolean, ratio = 1) => {
+    const changed = JSON.stringify(next) !== JSON.stringify(st.content);
+    const rec: Applied = { id: sug.id, kind: sug.kind, title: sug.title, paid: sug.paid, gain: changed ? Math.max(1, Math.round(sug.impact * Math.min(1, ratio))) : 0, summary, changes, at: nowIso() };
+    const after: ImproveState = { ...st, content: next, applied: [...st.applied, rec], history: [...st.history, { id: sug.id, content: st.content }] };
+    return { after, view: { ...stateView(after, jd.length >= 40, { charged, last: rec }), filename: st.filename, has_photo: st.has_photo } };
+  };
+  if (!sug.paid) {
+    const next = applyFree(sug.kind, st.content);
+    const d = describeFree(sug.kind, st.content);
+    const { after, view: v } = finish(next, d.detail.slice(0, -1).length ? d.detail : ["Applied."], d.example ? [d.example] : [], false);
+    await mutate(c.store, "improve free", (db) => saveSession(db, after), ["drafts"]);
+    return v;
   }
-  if (!["ai_summary", "ai_headline", "ai_bullets", "ai_project", "ai_tailor"].includes(kind)) throw new ApiError(400, "invalid_kind", "Unknown improvement.");
-  if (kind === "ai_tailor" && jd.length < 40) throw new ApiError(400, "jd_required", "Paste a job description to tailor your resume.");
   return respond(c, (p) => runJob(c, u, "improve", { op: "improve" }, async (p) => {
     const svc = ai(c);
-    const next: Structured = structuredClone(content);
+    const next: Structured = structuredClone(st.content);
+    let summary: string[] = [], changes: { before: string; after: string }[] = [], ratio = 1;
     p(12, "Reviewing your resume");
-    if (kind === "ai_summary") next.summary = await ticking(p, 15, 90, "Writing your summary", svc.oneShot("summary", content));
-    else if (kind === "ai_headline") next.headline = await ticking(p, 15, 90, "Crafting your headline", svc.oneShot("headline", content));
-    else if (kind === "ai_bullets") {
-      const e = next.experience[index];
+    if (sug.kind === "ai_summary") { const before = next.summary; next.summary = await ticking(p, 15, 90, "Writing your summary", svc.oneShot("summary", st.content)); summary = ["Rewrote your professional summary."]; changes = [{ before: before || "(none)", after: next.summary }]; }
+    else if (sug.kind === "ai_headline") { const before = next.headline; next.headline = await ticking(p, 15, 90, "Crafting your headline", svc.oneShot("headline", st.content)); summary = ["Replaced your headline with a sharper one."]; changes = [{ before: before || "(none)", after: next.headline }]; }
+    else if (sug.kind === "ai_bullets") {
+      const e = next.experience[sug.index || 0];
       if (!e || !e.bullets.length) throw new ApiError(400, "nothing_to_improve", "That role has no bullet points to improve.");
+      const before = [...e.bullets];
       e.bullets = await ticking(p, 15, 90, "Rewriting your achievements", svc.rewriteLines(e.bullets, { role: e.title, company: e.company, jd }));
-    } else if (kind === "ai_project") {
-      const pr = next.projects[index];
+      const n = before.filter((x, i) => x !== e.bullets[i]).length; ratio = n / before.length; changes = changedLines(before, e.bullets); summary = [n ? `Rewrote ${n} of ${before.length} bullets; every fact kept. The rest were already strong.` : "Your bullets were already strong, so nothing needed to change."];
+    } else if (sug.kind === "ai_project") {
+      const pr = next.projects[sug.index || 0];
       if (!pr || !pr.bullets.length) throw new ApiError(400, "nothing_to_improve", "That project has no bullet points to improve.");
+      const before = [...pr.bullets];
       pr.bullets = await ticking(p, 15, 90, "Polishing your project", svc.rewriteLines(pr.bullets, { role: pr.name }));
+      const n = before.filter((x, i) => x !== pr.bullets[i]).length; ratio = n / before.length; changes = changedLines(before, pr.bullets); summary = [n ? `Polished ${n} of ${before.length} project lines.` : "These lines were already strong, so nothing needed to change."];
     } else {
-      const out = await ticking(p, 15, 90, "Tailoring to the job", svc.optimize(content, jd, "", []));
-      const applied = applyChanges(content, out.changes, out.changes.map((x: any) => x.id), {});
-      Object.assign(next, applied);
+      const out = await ticking(p, 15, 90, "Tailoring to the job", svc.optimize(st.content, jd, "", []));
+      Object.assign(next, applyChanges(st.content, out.changes, out.changes.map((x: any) => x.id), {}));
+      summary = [`Re-emphasised your experience for this role (${out.changes.length} change${out.changes.length === 1 ? "" : "s"}).`];
     }
-    const score = scoreOf(next).score;
-    return { result: { content: next, score, before: scoreOf(content).score, charged: true }, save: () => {} };
+    const { after, view: v } = finish(next, summary, changes, true, ratio);
+    return { result: v, save: (db) => saveSession(db, after) };
   }, p));
 });
-
 const draftText = (r: Structured) => [
   r.name, r.headline, [r.contact.email, r.contact.phone, r.contact.location, ...r.contact.links].filter(Boolean).join(" | "),
   r.summary && `Summary\n${r.summary}`,

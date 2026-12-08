@@ -7,7 +7,7 @@ export const PARTS: Record<Part, (keyof DB)[]> = {
   billing: ["orders", "payments", "ledger", "audit"],
   resumes: ["resumes"],
   results: ["analyses", "matches", "naukri", "jds", "jobs", "ai_log"],
-  drafts: ["versions"],
+  drafts: ["versions", "improve"],
 };
 export const ALL_PARTS = Object.keys(PARTS) as Part[];
 

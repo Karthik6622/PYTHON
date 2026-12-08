@@ -403,23 +403,37 @@ describe("resume improver", () => {
     const kinds = plan.data.suggestions.map((s: any) => s.kind);
     expect(kinds).toEqual(expect.arrayContaining(["section_order", "ai_summary", "ai_bullets"]));
     expect(plan.data.suggestions.find((s: any) => s.kind === "section_order").paid).toBe(false);
-    const free = await call("POST", "/api/improve/apply", { as: "alice", body: { kind: "section_order", content: plan.data.content } });
+    expect(plan.data.suggestions.find((s: any) => s.kind === "ai_bullets")).toMatchObject({ locked: true });
+    expect(plan.data.suggestions.find((s: any) => s.kind === "ai_bullets").why).toBeUndefined();
+    expect(plan.data.suggestions.find((s: any) => s.kind === "section_order").detail.length).toBeGreaterThan(0);
+    const base = plan.data.score;
+    const free = await call("POST", "/api/improve/apply", { as: "alice", body: { resume_id: up.data.id, id: "section_order" } });
     expect(free.data).toMatchObject({ charged: false });
     expect(free.data.content.section_order[0]).toBe("summary");
-    const noCredit = await call("POST", "/api/improve/apply", { as: "alice", body: { kind: "ai_bullets", index: 0, content: plan.data.content } });
+    expect(free.data.score).toBe(base + 1);
+    const noCredit = await call("POST", "/api/improve/apply", { as: "alice", body: { resume_id: up.data.id, id: "ai_bullets_0" } });
     expect(noCredit.status).toBe(402);
     grant("u-alice", 1, 2);
-    const paid = await call("POST", "/api/improve/apply", { as: "alice", body: { kind: "ai_bullets", index: 0, content: plan.data.content } });
+    const paid = await call("POST", "/api/improve/apply", { as: "alice", body: { resume_id: up.data.id, id: "ai_bullets_0" } });
     expect(paid.data.status).toBe("done");
     expect(paid.data.result.content.experience[0].bullets[0]).toBe("Built automated regression suites using Playwright");
+    expect(paid.data.result.score).toBe(base + 1 + 5);
     expect((await call("GET", "/api/me", { as: "alice" })).data.credits).toBe(1);
+    // leaving and coming back keeps the work, the score and the applied list
+    const again = await call("POST", "/api/improve/plan", { as: "alice", body: { resume_id: up.data.id } });
+    expect(again.data.score).toBe(base + 6);
+    expect(again.data.applied.map((x: any) => x.id)).toEqual(["section_order", "ai_bullets_0"]);
+    expect(again.data.suggestions.some((s: any) => s.id === "section_order")).toBe(false);
+    const undone = await call("POST", "/api/improve/undo", { as: "alice", body: { resume_id: up.data.id } });
+    expect(undone.data.score).toBe(base + 1);
+    expect((await call("POST", "/api/improve/plan", { as: "alice", body: { resume_id: up.data.id, reset: true } })).data.score).toBe(base);
   });
   it("never lets AI add facts: invented numbers fall back to the original line", async () => {
     const up = await upload("alice");
-    const plan = await call("POST", "/api/improve/plan", { as: "alice", body: { resume_id: up.data.id } });
+    await call("POST", "/api/improve/plan", { as: "alice", body: { resume_id: up.data.id } });
     aiReply = (p) => (p.includes("Rewrite these resume lines") ? { lines: ["Cut regression time by 87%"] } : p.includes("Extract the resume") ? { name: "Alice", experience: [{ company: "Acme", title: "QA", bullets: ["Wrote tests"] }], skills: [] } : {});
     grant("u-alice", 1, 2);
-    const r = await call("POST", "/api/improve/apply", { as: "alice", body: { kind: "ai_bullets", index: 0, content: plan.data.content } });
+    const r = await call("POST", "/api/improve/apply", { as: "alice", body: { resume_id: up.data.id, id: "ai_bullets_0" } });
     expect(r.data.result.content.experience[0].bullets).toEqual(["Wrote tests"]);
   });
   it("cleans inline bullets and gives each account one free PDF", async () => {

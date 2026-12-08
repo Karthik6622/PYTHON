@@ -31,8 +31,8 @@ const SCHEMA = '{"name":"","headline":"","contact":{"email":"","phone":"","locat
 
 export class AiServices {
   constructor(private env: Env, private log: (e: any) => void = () => {}) {}
-  private call(system: string, user: string, role: "default" | "fast" | "premium", maxTokens: number) {
-    return chatJson(this.env, { system, user, role, maxTokens }, this.log);
+  private call(system: string, user: string, role: "default" | "fast" | "premium", maxTokens: number, timeoutMs?: number) {
+    return chatJson(this.env, { system, user, role, maxTokens, timeoutMs }, this.log);
   }
 
   async extractStructure(text: string): Promise<Structured> {
@@ -86,8 +86,8 @@ export class AiServices {
 
   /** Rewrites a list of bullets without adding facts. Used by the improver: unverifiable output falls back to the original line. */
   async rewriteLines(lines: string[], ctx: { role: string; company?: string; jd?: string }): Promise<string[]> {
-    const user = `Rewrite these resume lines for the role "${ctx.role}"${ctx.company ? ` at ${ctx.company}` : ""}. Start each with a strong action verb, make them concise and achievement-focused. Keep the SAME number of lines in the SAME order. Use ONLY facts that appear in the lines: never add numbers, tools, employers or results that are not there, and never use placeholders or brackets.\nReply JSON: {"lines":["..."]}\n\n${untrusted("text", lines.map((l, i) => `${i + 1}. ${l}`).join("\n"), 4000)}${ctx.jd ? "\n" + untrusted("job_description", ctx.jd, 4000) : ""}`;
-    const o = await this.call(SYSTEM_RULES, user, "premium", 2500);
+    const user = `Rewrite these resume lines for the role "${ctx.role}"${ctx.company ? ` at ${ctx.company}` : ""}. Replace weak or vague openings with a strong action verb and tighten the wording. KEEP the original verb tense (past for past roles, present for current ones) and keep a line unchanged if it is already strong. Keep the SAME number of lines in the SAME order. Use ONLY facts that appear in the lines: never add numbers, tools, employers or results that are not there, and never use placeholders or brackets.\nReply JSON: {"lines":["..."]}\n\n${untrusted("text", lines.map((l, i) => `${i + 1}. ${l}`).join("\n"), 4000)}${ctx.jd ? "\n" + untrusted("job_description", ctx.jd, 4000) : ""}`;
+    const o = await this.call(SYSTEM_RULES, user, "fast", 2500, 50_000); // fast model + hard timeout: an improvement must never hang
     const out = arr(o.lines, lines.length);
     const known = new Set(numbers(lines.join(" ")));
     return lines.map((orig, i) => {
@@ -101,7 +101,7 @@ export class AiServices {
     const facts = JSON.stringify({ name: r.name, headline: r.headline, summary: r.summary, experience: r.experience.map((e: any) => ({ title: e.title, company: e.company, bullets: e.bullets.slice(0, 4) })), skills: r.skills.flatMap((g) => g.items).slice(0, 25), education: r.education.map((e: any) => e.degree) });
     const task = kind === "summary" ? "Write ONE professional summary of 3 to 4 sentences" : "Write ONE resume headline of at most 100 characters (role | specialty | years if stated)";
     const user = `${task} using ONLY the facts below. Never add numbers, tools or results that are not present; never use placeholders or brackets.\nReply JSON: {"text":""}\n\n${untrusted("resume_json", facts, 6000)}`;
-    const o = await this.call(SYSTEM_RULES, user, "default", 700);
+    const o = await this.call(SYSTEM_RULES, user, "fast", 700, 50_000);
     const text = str(o.text, 900);
     const known = new Set(numbers(JSON.stringify(r)));
     if (!text || /[\[\]{}]/.test(text) || numbers(text).some((n) => !known.has(n)) || injectionSuspected(text)) throw new ApiError(502, "ai_failed", "We could not produce a reliable improvement this time. Your credit has been returned — please try again.");

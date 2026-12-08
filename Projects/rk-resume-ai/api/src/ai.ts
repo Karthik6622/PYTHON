@@ -37,9 +37,9 @@ export const PREMIUM_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
 export const modelFor = (env: Env, role: Role) =>
   (role === "fast" && (env.AI_MODEL_FAST || env.AI_MODEL || DEFAULT_MODEL)) || (role === "premium" && (env.AI_MODEL_PREMIUM || PREMIUM_MODEL)) || env.AI_MODEL || DEFAULT_MODEL;
 
-export interface AiCall { system: string; user: string; role?: Role; maxTokens?: number }
+export interface AiCall { system: string; user: string; role?: Role; maxTokens?: number; timeoutMs?: number }
 
-async function complete(env: Env, model: string, messages: any[], maxTokens: number): Promise<string> {
+async function complete(env: Env, model: string, messages: any[], maxTokens: number, timeoutMs = 110_000): Promise<string> {
   if (!env.NVIDIA_API_KEY) throw new ApiError(503, "ai_unavailable", "This feature is temporarily unavailable. Please try again shortly.");
   const base = (env.AI_BASE_URL || "https://integrate.api.nvidia.com/v1").replace(/\/$/, "");
   const res = await fetch(`${base}/chat/completions`, {
@@ -47,7 +47,7 @@ async function complete(env: Env, model: string, messages: any[], maxTokens: num
     headers: { Authorization: `Bearer ${env.NVIDIA_API_KEY}`, "Content-Type": "application/json" },
     // "thinking" is switched off: it multiplies latency (35 s vs 8 s measured) and can exhaust the token budget before any answer is written
     body: JSON.stringify({ model, messages, temperature: 0.2, max_tokens: maxTokens, chat_template_kwargs: { enable_thinking: false } }),
-    signal: AbortSignal.timeout(110_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) throw new Error(`AI HTTP ${res.status}`);
   const j: any = await res.json();
@@ -63,7 +63,7 @@ export async function chatJson(env: Env, call: AiCall, log?: (e: any) => void): 
   let last: unknown;
   for (let i = 0; i < 2; i++) {
     try {
-      const out = extractJson(await complete(env, model, messages, call.maxTokens || 3000));
+      const out = extractJson(await complete(env, model, messages, call.maxTokens || 3000, call.timeoutMs));
       log?.({ model, ok: true });
       return out;
     } catch (e) {

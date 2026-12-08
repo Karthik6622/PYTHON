@@ -264,12 +264,13 @@ export function Overview() {
   const first = (me?.name || "").split(" ")[0];
   const steps: [string, string, boolean, string][] = [
     ["Upload your resume", "We read it completely and run the ATS check automatically.", (c.resumes ?? 0) > 0, "resumes"],
+    ["Improve your resume", "Apply free and premium fixes and watch your ATS score rise.", (c.improved ?? 0) > 0, "improver"],
     ["Find jobs that fit", "Live listings matched to your title and skills.", (c.matches ?? 0) > 0, "radar"],
     ["Build your Naukri-style profile", "Photo, headline, skills and employment, ready to copy.", (c.naukri ?? 0) > 0, "naukri"],
     ["Polish it in the AI Resume Builder", "Live ATS meter and AI suggestions on every section.", false, "builder"],
   ];
   const done = steps.filter((s) => s[2]).length;
-  const next = steps.find((s) => !s[2]) || steps[3];
+  const next = steps.find((s) => !s[2]) || steps[4];
   return (<div>
     <div className="glass hud relative overflow-hidden p-6 md:p-9">
       <div className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full bg-[#8b5cf6]/30 blur-[90px]" />

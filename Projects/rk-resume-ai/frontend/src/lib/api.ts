@@ -65,8 +65,14 @@ export async function streamJob(path: string, json: unknown, onProgress: (e: Pro
   const sb = supabase();
   if (!sb) throw new ApiFailure(0, "not_configured", "The service is temporarily unavailable. Please try again shortly.");
   const { data } = await sb.auth.getSession();
+  // Watchdog: if the server goes silent for 90 s the request is abandoned, so the screen can never stay stuck on a loader.
+  const ctl = new AbortController();
+  let idle = setTimeout(() => ctl.abort(), 90_000);
+  const beat = () => { clearTimeout(idle); idle = setTimeout(() => ctl.abort(), 90_000); };
+  try {
   const res = await fetch(`${config.apiUrl}/api${path}${path.includes("?") ? "&" : "?"}stream=1`, {
     method: "POST",
+    signal: ctl.signal,
     headers: { "Content-Type": "application/json", ...(data.session ? { Authorization: `Bearer ${data.session.access_token}` } : {}) },
     body: JSON.stringify(json),
   });
@@ -80,7 +86,7 @@ export async function streamJob(path: string, json: unknown, onProgress: (e: Pro
   let buf = "";
   for (;;) {
     const { value, done } = await reader.read();
-    if (value) buf += dec.decode(value, { stream: true });
+    if (value) { buf += dec.decode(value, { stream: true }); beat(); }
     let nl: number;
     while ((nl = buf.indexOf("\n")) >= 0) {
       const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
@@ -93,6 +99,10 @@ export async function streamJob(path: string, json: unknown, onProgress: (e: Pro
     if (done) break;
   }
   throw new ApiFailure(502, "stream_ended", "The connection closed before the result arrived. Please try again.");
+  } catch (e) {
+    if (e instanceof ApiFailure) throw e;
+    throw new ApiFailure(504, "timeout", "This is taking longer than expected. Your work is saved; please check again in a moment.");
+  } finally { clearTimeout(idle); }
 }
 
 export async function waitForJob(id: string, onTick?: (s: string) => void): Promise<any> {

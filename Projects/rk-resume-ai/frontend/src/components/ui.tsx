@@ -67,7 +67,7 @@ export function useStreamJob() {
   const { guard, refresh } = useApp();
   const [state, setState] = useState<{ running: boolean; pct: number; label: string }>({ running: false, pct: 0, label: "" });
   const alive = useRef(true);
-  useEffect(() => () => { alive.current = false; }, []);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const run = useCallback(async (path: string, body: unknown): Promise<any | null> => {
     setState({ running: true, pct: 2, label: "Starting" });
     try {
