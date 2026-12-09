@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://rk-resume-ai.pages.dev/sitemap.xml

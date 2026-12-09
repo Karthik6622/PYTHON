@@ -1,12 +1,14 @@
 "use client";
 import Link from "next/link";
-import { Logo, LogoMark } from "@/components/logo";
+import { Logo } from "@/components/logo";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, BarChart3, Bot, Check, ChevronDown, FileText, Globe2, Lock, Menu, Radar, ScanLine, ShieldCheck, Sparkles, UserSquare2, X, Zap } from "lucide-react";
 import { CountUp, Reveal, Stage, Tilt, Typer } from "@/components/fx";
 import { CountryPicker } from "@/components/country";
 import { PRICES, currencyOf, detectCountry, money } from "@/lib/geo";
 import { supabase } from "@/lib/api";
+import { SiteFooter } from "@/components/seopage";
+import { HOME_DESC, SITE_NAME, abs } from "@/lib/seo";
 
 const nav = [["Features", "#features"], ["How it works", "#how"], ["Pricing", "#pricing"], ["FAQ", "#faq"]];
 const ticker = ["FREE ATS SCORE", "JOB MATCH CHECKER", "LIVE JOB FINDER", "NAUKRI PROFILE BUILDER", "RESUME BUILDER", "23 RESUME TEMPLATES", "PAY ONCE · NO SUBSCRIPTION"];
@@ -43,16 +45,16 @@ const faqs = [
   ["Is my resume private?", "Your data is only visible to you. You can export or delete it at any time from Settings."],
 ];
 
-const SITE = "https://rk-resume-ai.pages.dev/";
+const SITE = abs("/");
 const ldJson = {
   "@context": "https://schema.org",
   "@graph": [
-    { "@type": "WebSite", "@id": SITE + "#website", url: SITE, name: "ResumeNova AI" },
-    { "@type": "WebApplication", "@id": SITE + "#app", name: "ResumeNova AI", url: SITE, applicationCategory: "BusinessApplication", operatingSystem: "Any", description: "AI-powered resume analysis and ATS resume checking tool." },
+    { "@type": "WebSite", "@id": SITE + "#website", url: SITE, name: SITE_NAME, alternateName: ["ResumeNova", "Resume Nova AI"], description: HOME_DESC, inLanguage: "en", publisher: { "@id": SITE + "#org" } },
+    { "@type": "Organization", "@id": SITE + "#org", name: SITE_NAME, url: SITE, logo: { "@type": "ImageObject", url: abs("/icon-512.png"), width: 512, height: 512 } },
+    { "@type": "WebApplication", "@id": SITE + "#app", name: SITE_NAME, url: SITE, applicationCategory: "BusinessApplication", operatingSystem: "Any", description: "AI-powered ATS resume checker, resume builder, job finder and interview preparation tool.", isAccessibleForFree: true, publisher: { "@id": SITE + "#org" }, offers: { "@type": "Offer", price: "0", priceCurrency: "USD" } },
     { "@type": "FAQPage", mainEntity: faqs.slice(0, 7).map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) },
   ],
 };
-
 const planInfo = [
   ["free", "Free", "2 AI-reviewed ATS checks", ["Instant ATS score, always free", "Free Resume Improver fixes", "5 job applies · 4 free templates"]],
   ["starter", "Starter", "5 credits", ["AI-reviewed ATS & job match checks", "All premium templates", "Unlimited AI writing help"]],
@@ -186,9 +188,7 @@ export default function Home() {
         <Reveal><div className="glass hud overflow-hidden p-10 text-center"><div className="pointer-events-none absolute left-1/2 top-0 h-48 w-96 -translate-x-1/2 rounded-full bg-[#35e8ff]/20 blur-[80px]" /><h2 className="relative text-4xl font-extrabold md:text-6xl">Get shortlisted <span className="neon">faster.</span></h2><p className="muted relative mx-auto mt-3 max-w-lg">Your first AI-reviewed ATS check is free. No card needed.</p><Link href={start} className="btn btn-primary relative mt-7 !px-7 !py-3 text-base">{signedIn ? "Open my dashboard" : "Start free"} <ArrowUpRight size={18} /></Link></div></Reveal>
       </section>
 
-      <footer className="border-t border-white/10 px-5 py-10 text-sm">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3"><span className="flex items-center gap-2"><LogoMark size={20} /> ResumeNova AI</span><span className="muted">Scores are estimates, not guarantees of interviews or hiring.</span></div>
-      </footer>
+      <SiteFooter />
     </main>
   );
 }
