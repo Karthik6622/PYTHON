@@ -126,7 +126,7 @@ export function Resumes() {
     {!uploading && job.running && <div className="mt-5"><AgentProgress pct={job.pct} label={job.label} steps={ATS_STEPS} title="Checking your resume" /></div>}
     {report && !job.running && <div className="mt-6"><div className="mb-3 flex items-center gap-2"><span className="chip text-[#c6ff3d]">✓ Check complete</span><b className="truncate">{active?.filename}</b></div><AtsReport a={report} />
       <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto]"><button className="glass glow-card flex items-center justify-between gap-4 p-5 text-left !border-[#c6ff3d]/40" onClick={() => go("improver", { resume: active?.id })}><span><b className="text-lg neon">Improve my resume →</b><span className="muted mt-1 block text-sm">See exactly what to fix, apply each improvement in one click and download the upgraded resume.</span></span><Sparkles className="shrink-0 text-[#c6ff3d]" /></button>
-        <div className="flex flex-wrap items-center gap-2"><button className="btn" onClick={() => go("ats", { resume: active?.id })}>Match to a job</button><button className="btn" onClick={() => go("radar", { resume: active?.id })}>Find jobs</button></div></div></div>}
+        <div className="flex flex-wrap items-center gap-2"><button className="btn" onClick={() => go("ats", { resume: active?.id })}>Match to a job</button><button className="btn" onClick={() => go("interview", { resume: active?.id })}>Interview prep</button><button className="btn" onClick={() => go("radar", { resume: active?.id })}>Find jobs</button></div></div></div>}
 
     <h2 className="mb-3 mt-10 text-lg font-bold">Your resumes</h2>
     <div className="space-y-3">{list.loading ? <Skeleton /> : list.data?.length ? list.data.map((r) => (
@@ -389,6 +389,7 @@ export function Overview() {
     ["Improve your resume", "Apply the suggested fixes and watch your score rise.", (c.improved ?? 0) > 0, "improver"],
     ["Find jobs that fit", "Live openings matched to your title and skills.", (c.matches ?? 0) > 0, "radar"],
     ["Build your Naukri profile", "Photo, headline, skills and employment — ready to paste.", (c.naukri ?? 0) > 0, "naukri"],
+    ["Prepare for interviews", "Personalised questions, mock interviews and instant feedback.", false, "interview"],
     ["Polish it in the Resume Builder", "Edit any section with AI help and download a clean PDF.", false, "builder"],
   ];
   const done = steps.filter((s) => s[2]).length;
@@ -413,7 +414,7 @@ export function Overview() {
             <span><b className="block">{t}</b><span className="muted text-xs">{d}</span></span></button></li>))}</ul>
       </Card>
       <div className="space-y-6">
-        <Card><h2 className="text-xl font-bold">Quick actions</h2><div className="mt-3 flex flex-wrap gap-2">{[["resumes", "Check ATS score"], ["ats", "Match to a job"], ["radar", "Find jobs"], ["builder", "Resume builder"], ["templates", "Resume templates"]].map(([id, l]) => <button key={id} className="btn" onClick={() => go(id)}>{l}</button>)}</div></Card>
+        <Card><h2 className="text-xl font-bold">Quick actions</h2><div className="mt-3 flex flex-wrap gap-2">{[["resumes", "Check ATS score"], ["ats", "Match to a job"], ["radar", "Find jobs"], ["interview", "Interview prep"], ["builder", "Resume builder"], ["templates", "Resume templates"]].map(([id, l]) => <button key={id} className="btn" onClick={() => go(id)}>{l}</button>)}</div></Card>
         <Card><h2 className="text-xl font-bold">Recent activity</h2>{data?.recent?.length ? <ul className="mt-2 space-y-1.5 text-sm">{data.recent.map((r: any, i: number) => <li key={i} className="flex gap-2"><span className="text-[#35e8ff]">●</span><span className="muted">{r.label || r.kind}</span></li>)}</ul> : <p className="muted mt-2 text-sm">Nothing yet — your activity will appear here.</p>}</Card>
         <Card className="flex items-start gap-3"><ShieldCheck className="shrink-0 text-[#c6ff3d]" /><p className="muted text-xs">Your resumes are private to you. Export or delete everything any time from Settings.</p></Card>
       </div>

@@ -126,3 +126,31 @@ export async function waitForJob(id: string, onTick?: (s: string) => void): Prom
   }
   throw new ApiFailure(504, "timeout", "This is taking longer than expected. Your credit is returned automatically if it does not finish.");
 }
+
+/** POSTs JSON and reads a newline-delimited stream of events (used for the live interview chat). Abort the signal to cancel. */
+export async function streamEvents(path: string, json: unknown, onEvent: (e: any) => void, signal?: AbortSignal): Promise<void> {
+  const sb = supabase();
+  if (!sb) throw new ApiFailure(0, "not_configured", "The service is temporarily unavailable. Please try again shortly.");
+  const { data } = await sb.auth.getSession();
+  let res: Response;
+  try {
+    res = await fetch(`${config.apiUrl}/api${path}`, { method: "POST", signal, headers: { "Content-Type": "application/json", ...(data.session ? { Authorization: `Bearer ${data.session.access_token}` } : {}) }, body: JSON.stringify(json) });
+  } catch (e) { if (signal?.aborted) return; throw new ApiFailure(0, "network", "We could not reach the server. Please check your internet connection and try again."); }
+  if (!res.ok || !res.body) {
+    let code = "error", message = "Something went wrong. Please try again.";
+    try { const j = await res.json(); code = j?.error?.code || code; message = j?.error?.message || message; } catch {}
+    throw new ApiFailure(res.status, code, message);
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (value) buf += dec.decode(value, { stream: true });
+      let nl: number;
+      while ((nl = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1); if (line) onEvent(JSON.parse(line)); }
+      if (done) break;
+    }
+  } catch (e) { if (!signal?.aborted) throw new ApiFailure(0, "network", "The connection was interrupted."); }
+}

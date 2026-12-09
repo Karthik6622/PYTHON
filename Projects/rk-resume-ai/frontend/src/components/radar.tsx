@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Briefcase, Clock, ExternalLink, Gauge, GraduationCap, Wallet, Loader2, MapPin, Search, Sparkles, Unlock, Wifi, X } from "lucide-react";
+import { Briefcase, Clock, ExternalLink, Gauge, GraduationCap, Wallet, Loader2, MapPin, Mic, Search, Sparkles, Unlock, Wifi, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
@@ -17,7 +17,7 @@ const COUNTRY_NAME: Record<string, string> = { IN: "India", US: "the United Stat
 const PAGE = 25;
 
 export function JobRadar() {
-  const { me, refresh, guard, nav, country, setCountry } = useApp();
+  const { me, refresh, guard, nav, country, setCountry, go } = useApp();
   const [rid, setRid] = useState<string>(nav.arg?.resume || "");
   const [profile, setProfile] = useState<any>(null);
   const [profLoading, setProfLoading] = useState(false);
@@ -152,7 +152,7 @@ export function JobRadar() {
         <div className="glass sticky top-4 max-h-[calc(100vh-2rem)] overflow-auto p-5">
           {!sel ? <div className="py-16 text-center"><Sparkles className="mx-auto text-[#35e8ff]" /><p className="muted mt-3 text-sm">Click a job to see the full description, salary, skills and how well you match.</p></div>
             : <><div className="flex items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-lg font-bold">{sel.title}</h3><p className="muted text-sm">{sel.company} · {sel.location}</p></div><div className="flex shrink-0 items-center gap-2"><ScoreRing score={sel.match} size={64} label="match" /><button className="btn !p-1.5" aria-label="Close job details" title="Close" onClick={() => setSel(null)}><X size={16} /></button></div></div>
-              <div className="mt-3 flex flex-wrap gap-2"><ApplyBtn j={sel} /><FitBtn j={sel} /></div>
+              <div className="mt-3 flex flex-wrap gap-2"><ApplyBtn j={sel} /><FitBtn j={sel} /><button className="btn" title="Practise interview questions for this job" onClick={() => go("interview", { preset: "jd", resume: rid, role: sel.title, jd: `${sel.title} at ${sel.company}\n${detail[sel.id]?.description || sel.snippet || ""}`.slice(0, 12000) })}><Mic size={15} />Interview prep</button></div>
               <div className="mt-4"><JobDetail d={detail[sel.id]} /></div></>}
         </div>
       </div>

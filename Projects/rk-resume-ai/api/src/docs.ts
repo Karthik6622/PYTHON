@@ -248,6 +248,32 @@ export function resumeDocx(r: Structured, template = "classic_ats"): Uint8Array 
   });
 }
 
+/* ------------------------------------------------------------------ interview questions and answers (PDF export) */
+export async function interviewPdf(sess: any): Promise<Uint8Array> {
+  const c = sess.config || {};
+  const p = new Pdf();
+  await p.init();
+  const sub = "#5b6475";
+  p.text(sess.title || "Interview preparation", { size: 18, bold: true, color: "#4f46e5", gap: 2 });
+  p.text(`Role: ${c.role}   |   ${c.level}   |   Difficulty: ${c.difficulty}   |   ${sess.questions.length} questions`, { size: 9, color: sub, gap: 10 });
+  const label = (t: string) => p.text(t, { size: 9.5, bold: true, color: "#334155" });
+  sess.questions.forEach((q: any, i: number) => {
+    p.ensure(70);
+    p.text(`${i + 1}. ${q.question}`, { size: 11, bold: true, gap: 1 });
+    p.text(`${q.category.replace("_", " ")} · ${q.difficulty}${q.basis ? " · about: " + q.basis : ""}`, { size: 8.5, color: sub, gap: 3 });
+    if (q.answer) { label("Model answer"); p.text(q.answer, { gap: 3 }); }
+    if (q.explanation) { label("Explanation"); p.text(q.explanation, { gap: 3 }); }
+    if (q.code?.snippet) { label(`Code${q.code.language ? " (" + q.code.language + ")" : ""}`); for (const line of String(q.code.snippet).split("\n")) p.text(line.trim() || " ", { size: 8.5, indent: Math.min(String(line.match(/^\s*/)![0]).replace(/\t/g, "  ").length * 3, 120), color: "#0f172a" }); p.y -= 3; }
+    if (q.criteria?.length) { label("What a strong answer covers"); for (const x of q.criteria) p.text(x, { bullet: "•", indent: 4 }); p.y -= 3; }
+    if (q.follow_ups?.length) { label("Follow-up questions"); for (const x of q.follow_ups) p.text(x, { bullet: "•", indent: 4 }); p.y -= 3; }
+    const a = sess.answers?.[q.id];
+    if (a) { label("Your answer"); p.text(a.text, { gap: 2 }); p.text(`Feedback: ${a.feedback?.score}/10 — ${a.feedback?.verdict || ""}`, { bold: true, color: "#047857" }); for (const x of a.feedback?.improvements || []) p.text(x, { bullet: "•", indent: 4 }); }
+    p.y -= 10;
+  });
+  if (sess.report) { p.ensure(60); p.text("Report", { size: 14, bold: true, color: "#4f46e5", gap: 2 }); p.text(sess.report.summary || "", { gap: 3 }); p.text(`Average ${sess.report.average ?? "—"}/10 · ${sess.report.readiness}`, { bold: true }); }
+  return p.bytes();
+}
+
 /* ------------------------------------------------------------------ ATS report PDF */
 export async function atsReportPdf(report: any, advice: any, score: number): Promise<Uint8Array> {
   const d = TEMPLATES.modern_professional;

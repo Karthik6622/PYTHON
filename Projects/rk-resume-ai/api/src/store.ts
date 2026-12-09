@@ -1,13 +1,14 @@
 import { ApiError, DB, Env, emptyDB } from "./types";
 
 /** The database is split into several JSON files ("parts") so each stays small and writes to different parts never collide. */
-export type Part = "users" | "billing" | "resumes" | "results" | "drafts";
+export type Part = "users" | "billing" | "resumes" | "results" | "drafts" | "interviews";
 export const PARTS: Record<Part, (keyof DB)[]> = {
   users: ["users", "admins", "webhook_events"],
   billing: ["orders", "payments", "ledger", "audit"],
   resumes: ["resumes"],
   results: ["analyses", "matches", "naukri", "jds", "jobs", "ai_log"],
   drafts: ["versions", "improve"],
+  interviews: ["interviews"],
 };
 export const ALL_PARTS = Object.keys(PARTS) as Part[];
 

@@ -5,10 +5,11 @@ import { authenticate, isAdminEmail, isTestAccount } from "./auth";
 import * as credits from "./credits";
 import * as pay from "./razorpay";
 import { AiServices, Structured, applyChanges, cleanStructured } from "./services";
-import { atsReportPdf, naukriText, resumeDocx, resumePdf, TEMPLATES, toDataUrl } from "./docs";
+import { atsReportPdf, interviewPdf, naukriText, resumeDocx, resumePdf, TEMPLATES, toDataUrl } from "./docs";
 import { buildParsed, cleanFilename, docxPhoto, docxText, pdfNotes, pdfText, validateUpload } from "./parse";
 import { keywordScore, scoreResume } from "./ats";
-import { ocrImage } from "./ai";
+import { chatModel, interviewModel, deepModel, ocrImage, requireAiKey, streamChat } from "./ai";
+import * as iv from "./interview";
 import { ImproveState, Applied, addSkills, applyFree, buildPlan, changedLines, describeFree, scoreFor, scoreOf, stateView } from "./improve";
 import { heuristicStructure } from "./structure";
 
@@ -64,7 +65,7 @@ const requireAdmin = async (c: Ctx) => {
 
 const mePayload = (env: Env, u: User) => ({
   id: u.id, email: u.email, name: u.name, tier: u.tier, plan: credits.PLAN_FOR_TIER[u.tier], credits: credits.effectiveBalance(u), credits_expire_at: u.expires_at,
-  free_ats_remaining: u.free_ats, free_applies: u.free_applies ?? 5, free_ai: u.free_ai ?? 8, free_dl: u.free_dl ?? 1, country: u.country || "", is_admin: isAdminEmail(env, u.email), test_account: isTestAccount(env, u.email),
+  free_ats_remaining: u.free_ats, free_applies: u.free_applies ?? 5, free_ai: u.free_ai ?? 8, free_dl: u.free_dl ?? 1, free_interviews: u.free_interviews ?? 1, country: u.country || "", is_admin: isAdminEmail(env, u.email), test_account: isTestAccount(env, u.email),
   features: Object.fromEntries(Object.entries(credits.FEATURES).map(([f, t]) => [f, u.tier >= t])),
 });
 
@@ -140,7 +141,7 @@ route("GET", "/resumes/:id/download", async (c) => {
 });
 const dropResume = (db: DB, id: string) => {
   delete db.resumes[id];
-  for (const t of [db.analyses, db.matches, db.naukri, db.improve]) for (const [k, v] of Object.entries<any>(t)) if (v.resume_id === id) delete t[k];
+  for (const t of [db.analyses, db.matches, db.naukri, db.improve, db.interviews]) for (const [k, v] of Object.entries<any>(t)) if (v.resume_id === id) delete t[k];
 };
 route("DELETE", "/resumes/:id", async (c) => { const u = await currentUser(c); await mutate(c.store, "resume deleted", (db) => { owned(db.resumes, c.params.id, u.id, "resume"); dropResume(db, c.params.id); }); return { deleted: true }; });
 
@@ -201,12 +202,16 @@ function respond(c: Ctx, work: (p: Prog) => Promise<any>): Promise<any> | Respon
 }
 
 type Exec = (p: Prog) => Promise<{ result: any; save: (db: DB) => void; refund?: boolean }>;
-async function runJob(c: Ctx, u: User, kind: string, charge: { op?: string; free?: boolean }, exec: Exec, p: Prog) {
+type Charge = { op?: string; free?: boolean; freeField?: credits.FreeField; amount?: number };
+async function runJob(c: Ctx, u: User, kind: string, charge: Charge, exec: Exec, p: Prog) {
   limit(`ai:${u.id}`, 12);
   const id = uid();
+  const isFree = !!(charge.free || charge.freeField);
+  const takeFree = (db: DB, user: User) => (charge.freeField ? credits.useFreeUnit(db, user, id, charge.freeField) : credits.useFreeAts(db, user, id));
+  const giveFree = (db: DB, user: User) => (charge.freeField ? credits.restoreFreeUnit(db, user, id, charge.freeField) : credits.restoreFreeAts(db, user, id));
   await mutate(c.store, `charge ${kind}`, (db) => {
     const user = db.users[u.id];
-    if (charge.free) credits.useFreeAts(db, user, id); else if (charge.op) credits.spend(db, user, charge.op, id);
+    if (isFree) takeFree(db, user); else if (charge.op) credits.spend(db, user, charge.op, id, charge.amount);
     db.jobs[id] = { id, user_id: u.id, kind, status: "running", result: null, error: "", created_at: nowIso() };
   });
   p(4, "Starting", id); // lets the browser recover the result by id if the live connection drops
@@ -217,10 +222,10 @@ async function runJob(c: Ctx, u: User, kind: string, charge: { op?: string; free
       save(db);
       const { content: _omit, ...slim } = result || {}; // big payloads are returned to the caller, not stored
       db.jobs[id].status = "done"; db.jobs[id].result = slim;
-      if (refund) { const user = db.users[u.id]; if (charge.free) credits.restoreFreeAts(db, user, id); else credits.restore(db, user, id); }
+      if (refund) { const user = db.users[u.id]; if (isFree) giveFree(db, user); else credits.restore(db, user, id); }
       const user = db.users[u.id];
       const spent = db.ledger.some((l) => l.user_id === u.id && l.type === "spend" && l.ref === id) && !db.ledger.some((l) => l.user_id === u.id && l.type === "restore" && l.ref === id);
-      return { charged: spent ? credits.COSTS[charge.op || ""] || 0 : 0, credits_left: credits.effectiveBalance(user), free_ats_left: user.free_ats };
+      return { charged: spent ? charge.amount ?? credits.COSTS[charge.op || ""] ?? 0 : 0, credits_left: credits.effectiveBalance(user), free_ats_left: user.free_ats };
     });
     p(100, "Done");
     return { id, kind, status: "done", result, error: "", ...after };
@@ -228,10 +233,10 @@ async function runJob(c: Ctx, u: User, kind: string, charge: { op?: string; free
     const msg = e instanceof ApiError ? e.message : "The AI service could not complete this request.";
     await mutate(c.store, `failed ${kind}`, (db) => {
       const user = db.users[u.id];
-      if (charge.free) credits.restoreFreeAts(db, user, id); else credits.restore(db, user, id);
+      if (isFree) giveFree(db, user); else credits.restore(db, user, id);
       db.jobs[id].status = "failed"; db.jobs[id].error = msg;
       db.ai_log.push({ at: nowIso(), operation: kind, model: "ai", error: String((e as Error)?.message || e).slice(0, 200) });
-      db.ai_log = db.ai_log.slice(-200);
+      db.ai_log = db.ai_log.slice(-500);
     }).catch(() => {});
     throw e instanceof ApiError ? e : new ApiError(502, "ai_failed", msg);
   }
@@ -746,23 +751,23 @@ route("GET", "/billing", async (c) => {
 });
 
 // ------------------------------------------------------------------ account
-const userData = (db: DB, id: string) => ({ profile: db.users[id], resumes: list(db.resumes, id), analyses: list(db.analyses, id), matches: list(db.matches, id), naukri: list(db.naukri, id), drafts: list(db.versions, id), payments: list(db.payments, id), ledger: db.ledger.filter((l) => l.user_id === id) });
+const userData = (db: DB, id: string) => ({ profile: db.users[id], resumes: list(db.resumes, id), analyses: list(db.analyses, id), matches: list(db.matches, id), naukri: list(db.naukri, id), drafts: list(db.versions, id), interviews: list(db.interviews, id), payments: list(db.payments, id), ledger: db.ledger.filter((l) => l.user_id === id) });
 route("GET", "/account/export", async (c) => { const u = await currentUser(c); return view(c.store, (db) => userData(db, u.id)); });
 route("DELETE", "/account/resumes", async (c) => { const u = await currentUser(c); await mutate(c.store, "resumes cleared", (db) => { for (const r of list(db.resumes, u.id)) dropResume(db, (r as any).id); }); return { deleted: true }; });
 const purge = (db: DB, id: string) => {
-  for (const t of [db.resumes, db.analyses, db.matches, db.naukri, db.versions, db.improve, db.jobs, db.jds]) for (const [k, v] of Object.entries<any>(t)) if (v.user_id === id) delete t[k];
+  for (const t of [db.resumes, db.analyses, db.matches, db.naukri, db.versions, db.improve, db.interviews, db.jobs, db.jds]) for (const [k, v] of Object.entries<any>(t)) if (v.user_id === id) delete t[k];
   db.ledger = db.ledger.filter((l) => l.user_id !== id);
   delete db.users[id];
 };
 route("DELETE", "/account", async (c) => { const u = await currentUser(c); await mutate(c.store, "account deleted", (db) => purge(db, u.id)); return { deleted: true }; });
 
 // ------------------------------------------------------------------ admin (access comes ONLY from the ADMIN_EMAILS secret)
-const TABLES = ["resumes", "analyses", "matches", "naukri", "versions", "improve", "jobs", "jds", "orders", "payments"] as const;
+const TABLES = ["resumes", "analyses", "matches", "naukri", "versions", "improve", "interviews", "jobs", "jds", "orders", "payments"] as const;
 route("GET", "/admin/overview", async (c) => {
   await requireAdmin(c);
   return view(c.store, (db) => {
     const paid = Object.values<any>(db.payments).filter((p) => p.status === "paid");
-    return { users: Object.keys(db.users).length, resumes: Object.keys(db.resumes).length, analyses: Object.keys(db.analyses).length, matches: Object.keys(db.matches).length, orders: Object.keys(db.orders).length, paid_payments: paid.length, revenue_inr: paid.reduce((a, p) => a + p.amount_paise, 0) / 100, credits_outstanding: Object.values(db.users).reduce((a, u) => a + credits.effectiveBalance(u), 0) };
+    return { users: Object.keys(db.users).length, resumes: Object.keys(db.resumes).length, analyses: Object.keys(db.analyses).length, matches: Object.keys(db.matches).length, interviews: Object.keys(db.interviews).length, ai_tokens_recent: db.ai_log.reduce((a, l) => a + (Number(l.tokens) || 0), 0), orders: Object.keys(db.orders).length, paid_payments: paid.length, revenue_inr: paid.reduce((a, p) => a + p.amount_paise, 0) / 100, credits_outstanding: Object.values(db.users).reduce((a, u) => a + credits.effectiveBalance(u), 0) };
   });
 });
 route("GET", "/admin/health", async (c) => { await requireAdmin(c); return { database: "ok", storage_backend: "github-json", ai_configured: !!c.env.NVIDIA_API_KEY, payments_configured: pay.configured(c.env), auth_configured: !!c.env.SUPABASE_URL, environment: "production" }; });
@@ -814,12 +819,13 @@ route("GET", "/admin/users/:id", async (c) => {
     if (!u) throw new ApiError(404, "not_found", "User not found.");
     const mine = (t: Record<string, any>) => list(t, u.id);
     return {
-      profile: { ...mePayload(c.env, u), created_at: u.created_at, balance_raw: u.balance, free_ats: u.free_ats, free_applies: u.free_applies ?? 5, free_ai: u.free_ai ?? 8, free_dl: u.free_dl ?? 1 },
+      profile: { ...mePayload(c.env, u), created_at: u.created_at, balance_raw: u.balance, free_ats: u.free_ats, free_applies: u.free_applies ?? 5, free_ai: u.free_ai ?? 8, free_dl: u.free_dl ?? 1, free_interviews: u.free_interviews ?? 1 },
       resumes: mine(db.resumes).map(resumeOut),
       analyses: mine(db.analyses).map((a: any) => ({ id: a.id, resume_id: a.resume_id, score: a.score, mode: a.report?.mode === "job_specific" ? "job" : "general", job_title: a.report?.job_title || "", created_at: a.created_at })),
       matches: mine(db.matches).map((m: any) => ({ id: m.id, score: m.score, job_title: m.job_title || "", created_at: m.created_at })),
       drafts: mine(db.versions).map((v: any) => ({ id: v.id, title: v.title, template: v.template, kind: v.kind, updated_at: v.updated_at, created_at: v.created_at })),
       naukri: mine(db.naukri).map((n: any) => ({ id: n.id, name: n.basics?.name || "", headline: n.sections?.resume_headline || "", created_at: n.created_at })),
+      interviews: mine(db.interviews).map((s: any) => ({ id: s.id, title: s.title, mode: s.mode, count: s.questions?.length || 0, answered: Object.keys(s.answers || {}).length, created_at: s.created_at, updated_at: s.updated_at })),
       improve: Object.values<any>(db.improve).filter((s) => s.user_id === u.id).map((s) => ({ id: s.id, resume_id: s.resume_id, applied: s.applied?.length || 0, job: s.job_title || "", updated_at: s.updated_at, created_at: s.updated_at })),
       payments: mine(db.payments).map((p: any) => ({ id: p.id, amount: p.amount_paise / 100, currency: p.currency, status: p.status, created_at: p.created_at })),
       ledger: db.ledger.filter((l) => l.user_id === u.id).slice(-80).reverse(),
@@ -865,12 +871,241 @@ route("PATCH", "/admin/users/:id", async (c) => {
     const n = (v: any, hi: number) => Math.max(0, Math.min(hi, Math.trunc(Number(v))));
     const changed: string[] = [];
     if (b.tier !== undefined) { const t = n(b.tier, 3); u.tier = t; u.plan = credits.PLAN_FOR_TIER[t]; changed.push(`plan=${u.plan}`); if (t > 0 && !u.expires_at) u.expires_at = new Date(Date.now() + 365 * 86400_000).toISOString(); }
-    for (const k of ["free_ats", "free_applies", "free_ai", "free_dl"] as const) if (b[k] !== undefined && Number.isFinite(Number(b[k]))) { (u as any)[k] = n(b[k], 1000); changed.push(`${k}=${(u as any)[k]}`); }
+    for (const k of ["free_ats", "free_applies", "free_ai", "free_dl", "free_interviews"] as const) if (b[k] !== undefined && Number.isFinite(Number(b[k]))) { (u as any)[k] = n(b[k], 1000); changed.push(`${k}=${(u as any)[k]}`); }
     if (b.name !== undefined) { u.name = String(b.name).trim().slice(0, 120) || u.name; changed.push("name"); }
     if (!changed.length) throw new ApiError(400, "invalid", "Nothing to change.");
     db.audit.push({ id: uid(), actor: admin.id, action: "edit_user", target: u.id, detail: changed.join(", "), created_at: nowIso() });
     return mePayload(c.env, u);
   }, ["users"]);
+});
+
+// ------------------------------------------------------------------ AI Interview Studio
+const PRESETS: Record<string, string> = { resume: "Resume-based interview", jd: "Job description interview", technical: "Technical interview", project: "Project-based interview", coding: "Coding interview", scenario: "Scenario-based interview", behavioral: "Behavioral & HR interview", mock: "AI mock interview", custom: "Custom interview" };
+const ownedSession = (c: Ctx, u: User, id: string) => view(c.store, (db) => owned(db.interviews, id, u.id, "interview session"), ["interviews"]);
+
+/** Coaching actions (feedback on an answer, chat, report): free accounts have a small allowance of AI assists, paid accounts are unlimited (rate-limited). */
+async function spendAssist(c: Ctx, u: User): Promise<boolean> {
+  return mutate(c.store, "ai assist", (db) => {
+    const user = db.users[u.id];
+    if (user.tier >= 1) return false;
+    user.free_ai ??= 8;
+    if (user.free_ai <= 0) throw new ApiError(402, "upgrade_required", "You have used your free AI coaching assists. Buy credits for unlimited interview coaching.", { required_plan: "starter" });
+    user.free_ai -= 1;
+    return true;
+  }, ["users"]);
+}
+const refundAssist = async (c: Ctx, u: User, used: boolean) => { if (used) await mutate(c.store, "ai assist refund", (db) => { db.users[u.id].free_ai = (db.users[u.id].free_ai ?? 0) + 1; }, ["users"]).catch(() => {}); };
+/** Token usage and model per AI call, kept for cost monitoring (the admin overview adds it up). Never contains resume text. */
+const trackUsage = (c: Ctx, u: User, op: string, entries: any[]) => entries.length ? mutate(c.store, "ai usage", (db) => {
+  for (const e of entries) db.ai_log.push({ at: nowIso(), user_id: u.id, operation: op, model: e.model, tokens: e.tokens || 0, ...(e.ok === false ? { error: e.error } : {}) });
+  db.ai_log = db.ai_log.slice(-500);
+}, ["results"]).catch(() => {}) : Promise.resolve();
+
+route("GET", "/interview/options", async (c) => {
+  const u = await currentUser(c);
+  return {
+    configured: !!c.env.NVIDIA_API_KEY,
+    roles: iv.ROLES, levels: iv.LEVELS, difficulties: iv.DIFFICULTIES, types: iv.TYPES, counts: iv.COUNTS, max_questions: iv.MAX_QUESTIONS, styles: iv.STYLES, answer_prefs: iv.ANSWER_PREFS, durations: iv.DURATIONS, categories: iv.CATEGORY_LABEL,
+    models: { interview: interviewModel(c.env), chat: chatModel(c.env), deep: deepModel(c.env) },
+    free_interviews: u.free_interviews ?? 1, free_max_questions: 10,
+  };
+});
+
+route("POST", "/interview/profile", async (c) => {
+  const u = await currentUser(c);
+  limit(`prof:${u.id}`, 30);
+  const b = await body(c);
+  const { resume, structured } = await structuredFor(c, u, String(b.resume_id || ""));
+  return { profile: iv.buildProfile(structured, resume.parsed.text, String(b.role || "").slice(0, 120)), filename: resume.filename, reading: resume.structured_src === "rules" ? "basic" : "full" };
+});
+
+/** A job description from a file (PDF, Word or text) or pasted text. The text is returned to the browser and is not stored here. */
+route("POST", "/interview/jd", async (c) => {
+  const u = await currentUser(c);
+  limit(`up:${u.id}`, 20);
+  let file: File | null = null;
+  try { const f = (await c.req.formData()).get("file"); if (f && typeof f !== "string") file = f as File; } catch { /* handled below */ }
+  if (!file) throw new ApiError(400, "no_file", "Choose a PDF, Word or text file.");
+  const data = new Uint8Array(await file.arrayBuffer());
+  const name = cleanFilename(file.name);
+  let text = "";
+  if (/\.txt$/i.test(name)) {
+    if (data.length > 200_000) throw new ApiError(413, "file_too_large", "Text files can be up to 200 KB.");
+    if (data.includes(0)) throw new ApiError(400, "unsupported_file", "That does not look like a text file.");
+    text = new TextDecoder().decode(data);
+  } else {
+    const kind = validateUpload(name, file.type, data);
+    if (kind === "pdf") text = (await pdfText(data)).text;
+    else if (kind === "docx") text = docxText(data);
+    else throw new ApiError(400, "unsupported_file", "Upload a PDF, Word or text file.");
+  }
+  text = buildParsed(text, 1).text.slice(0, 12000);
+  if (text.length < 40) throw new ApiError(400, "unreadable_file", "We could not find readable text in that file.");
+  return { text, filename: name };
+});
+
+route("POST", "/interview/sessions", async (c) => {
+  const u = await currentUser(c);
+  requireAiKey(c.env);
+  const b = await body(c, 500_000);
+  const mode: "prep" | "mock" = b.mode === "mock" ? "mock" : "prep";
+  const cfg = iv.cleanConfig(b.config, mode);
+  const preset = mode === "mock" ? "mock" : PRESETS[String(b.preset)] ? String(b.preset) : "custom";
+  if (preset === "jd" && !cfg.jd) throw new ApiError(400, "invalid_config", "Paste or upload the job description for a job-description interview.");
+  const { resume, structured } = await structuredFor(c, u, String(b.resume_id || ""));
+  const profile = b.profile ? iv.cleanProfile(b.profile) : iv.buildProfile(structured, resume.parsed.text, cfg.role);
+  if (!profile.summary && !profile.experience.length && !profile.projects.length && !iv.allSkills(profile).length) throw new ApiError(400, "empty_profile", "We could not find any experience, projects or skills to base questions on. Add some in the profile review step.");
+  if (cfg.types.length === 1 && cfg.types[0] === "Project-Based" && !profile.projects.length) throw new ApiError(400, "no_projects", "Your profile has no projects or work experience to base project questions on. Add a project in the review step, or choose another interview type.");
+  const count = await view(c.store, (db) => list(db.interviews, u.id).length, ["interviews"]);
+  if (count >= iv.MAX_SESSIONS) throw new ApiError(409, "limit_reached", `You can keep up to ${iv.MAX_SESSIONS} interview sessions. Delete an old one first.`);
+  const free = u.tier === 0 && iv.isFreeSession(cfg, u.free_interviews ?? 1);
+  const charge: Charge = free ? { freeField: "free_interviews" } : { op: "interview", amount: iv.costOf(cfg) };
+  return respond(c, (p) => runJob(c, u, "interview", charge, async (p) => {
+    const logs: any[] = [];
+    const svc = new iv.InterviewAi(c.env, (e) => logs.push(e));
+    p(8, "Reading your profile");
+    const jd = cfg.jd ? await ticking(p, 10, 24, "Comparing the job description with your resume", svc.analyzeJd(cfg.jd, profile, resume.parsed.text)) : null;
+    p(26, "Writing your questions");
+    const { questions, requested } = await svc.generate(cfg, profile, jd, (done, total) => p(Math.round(26 + 64 * (done / total)), `Writing questions (${done} of ${total} batches)`));
+    p(93, "Checking every question");
+    if (questions.length < Math.ceil(requested * 0.6)) throw new ApiError(502, "ai_failed", "We could not produce enough reliable questions this time. Your credit has been returned — please try again.");
+    await trackUsage(c, u, "interview", logs);
+    const id = uid();
+    const session = { id, user_id: u.id, resume_id: resume.id, title: `${cfg.role} — ${PRESETS[preset]}`.slice(0, 160), mode, preset, config: cfg, profile, jd_analysis: jd, questions, answers: {}, saved: [] as string[], status: "ready", model: cfg.deep ? deepModel(c.env) : interviewModel(c.env), tokens: logs.reduce((a, e) => a + (e.tokens || 0), 0), created_at: nowIso(), updated_at: nowIso() };
+    return { result: { session_id: id, count: questions.length, requested, partial: questions.length < requested }, save: (db) => { db.interviews[id] = session; } };
+  }, p));
+});
+
+route("GET", "/interview/sessions", async (c) => {
+  const u = await currentUser(c);
+  return view(c.store, (db) => list(db.interviews, u.id).sort((a: any, b: any) => String(b.updated_at).localeCompare(String(a.updated_at))).map(iv.sessionSummary), ["interviews"]);
+});
+route("GET", "/interview/sessions/:id", async (c) => { const u = await currentUser(c); return ownedSession(c, u, c.params.id); });
+route("DELETE", "/interview/sessions/:id", async (c) => { const u = await currentUser(c); await mutate(c.store, "interview deleted", (db) => { owned(db.interviews, c.params.id, u.id, "interview session"); delete db.interviews[c.params.id]; }, ["interviews"]); return { deleted: true }; });
+route("PATCH", "/interview/sessions/:id", async (c) => {
+  const u = await currentUser(c);
+  const b = await body(c);
+  const title = String(b.title || "").replace(/\s+/g, " ").trim().slice(0, 160);
+  if (!title) throw new ApiError(400, "invalid", "Enter a title.");
+  return mutate(c.store, "interview renamed", (db) => { const s = owned(db.interviews, c.params.id, u.id, "interview session"); s.title = title; return iv.sessionSummary(s); }, ["interviews"]);
+});
+route("POST", "/interview/sessions/:id/save", async (c) => {
+  const u = await currentUser(c);
+  const b = await body(c);
+  const qid = String(b.qid || "");
+  return mutate(c.store, "question saved", (db) => {
+    const s = owned(db.interviews, c.params.id, u.id, "interview session");
+    if (!s.questions.some((q: any) => q.id === qid)) throw new ApiError(404, "not_found", "We could not find that question.");
+    const set = new Set<string>(s.saved || []);
+    if (b.saved === false) set.delete(qid); else set.add(qid);
+    s.saved = [...set];
+    return { saved: s.saved };
+  }, ["interviews"]);
+});
+
+/** Feedback on one answer (practice and mock interviews). */
+route("POST", "/interview/sessions/:id/answer", async (c) => {
+  const u = await currentUser(c);
+  requireAiKey(c.env);
+  limit(`ai:${u.id}`, 12);
+  const b = await body(c);
+  const text = String(b.answer || "").replace(/\r/g, "").trim();
+  if (text.length < 5 || text.length > 6000) throw new ApiError(400, "invalid", "Write your answer first (5 to 6,000 characters).");
+  const sess = await ownedSession(c, u, c.params.id);
+  const q = sess.questions.find((x: any) => x.id === String(b.qid || ""));
+  if (!q) throw new ApiError(404, "not_found", "We could not find that question.");
+  const used = await spendAssist(c, u);
+  const logs: any[] = [];
+  let fb: iv.Feedback;
+  try { fb = await new iv.InterviewAi(c.env, (e) => logs.push(e), c.req.signal).evaluate(q, text, sess.config); }
+  catch (e) { await refundAssist(c, u, used); throw e; }
+  return mutate(c.store, "interview answer", (db) => {
+    const s = owned(db.interviews, sess.id, u.id, "interview session");
+    s.answers[q.id] = { text, feedback: fb };
+    s.updated_at = nowIso(); if (s.status !== "completed") s.status = "in_progress";
+    for (const e of logs) db.ai_log.push({ at: nowIso(), user_id: u.id, operation: "interview_feedback", model: e.model, tokens: e.tokens || 0, ...(e.ok === false ? { error: e.error } : {}) });
+    db.ai_log = db.ai_log.slice(-500);
+    return { feedback: fb, answered: iv.answeredCount(s), total: s.questions.length, average: iv.averageScore(s) };
+  }, ["interviews", "results"]);
+});
+
+/** Ends a session and writes the report. Scores are computed by software; the AI writes the summary and study plan, with a rule-based fallback. */
+route("POST", "/interview/sessions/:id/finish", async (c) => {
+  const u = await currentUser(c);
+  limit(`ai:${u.id}`, 12);
+  const sess = await ownedSession(c, u, c.params.id);
+  let report: any = iv.ruleReport(sess);
+  if (iv.answeredCount(sess) > 0 && c.env.NVIDIA_API_KEY) {
+    let used: boolean | null = null;
+    try { used = await spendAssist(c, u); } catch { /* out of free assists: the rule-based report is still complete */ }
+    if (used !== null) {
+      const logs: any[] = [];
+      try {
+        const b = iv.breakdown(sess);
+        const ai_ = await new iv.InterviewAi(c.env, (e) => logs.push(e), c.req.signal).report({ role: sess.config.role, level: sess.config.level, average: report.average, byCategory: b.byCategory, weak: b.weak, items: b.items.slice(0, 30) });
+        report = { ...report, summary: ai_.summary || report.summary, strengths: ai_.strengths.length ? ai_.strengths : report.strengths, focus_areas: ai_.focus_areas.length ? ai_.focus_areas : report.focus_areas, study_plan: ai_.study_plan.length ? ai_.study_plan : report.study_plan };
+        await trackUsage(c, u, "interview_report", logs);
+      } catch { await refundAssist(c, u, used); }
+    }
+  }
+  await mutate(c.store, "interview finished", (db) => { const s = owned(db.interviews, sess.id, u.id, "interview session"); s.report = report; s.status = "completed"; s.updated_at = nowIso(); }, ["interviews"]);
+  return report;
+});
+
+route("GET", "/interview/saved", async (c) => {
+  const u = await currentUser(c);
+  return view(c.store, (db) => list(db.interviews, u.id).flatMap((s: any) => (s.saved || []).map((qid: string) => {
+    const q = s.questions.find((x: any) => x.id === qid);
+    return q ? { session_id: s.id, session_title: s.title, role: s.config?.role, question: q, answer: s.answers?.[qid] || null } : null;
+  }).filter(Boolean)), ["interviews"]);
+});
+route("GET", "/interview/progress", async (c) => { const u = await currentUser(c); return view(c.store, (db) => iv.progressOf(list(db.interviews, u.id)), ["interviews"]); });
+
+/** Questions and answers as PDF, Markdown or plain text. Exporting your own study material never uses a download or a credit. */
+route("POST", "/interview/sessions/:id/export", async (c) => {
+  const u = await currentUser(c);
+  const b = await body(c);
+  const sess = await ownedSession(c, u, c.params.id);
+  const base = (sess.title || "interview").replace(/[^\w\- ]/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "interview";
+  const format = ["pdf", "md", "txt"].includes(b.format) ? b.format : "pdf";
+  if (format === "pdf") return { filename: `${base}.pdf`, url: toDataUrl(await interviewPdf(sess), "application/pdf") };
+  const md = iv.sessionMarkdown(sess);
+  return { filename: `${base}.${format}`, url: toDataUrl(new TextEncoder().encode(md), format === "md" ? "text/markdown" : "text/plain") };
+});
+
+/** Ask Interview AI: a streamed chat. Replies arrive token by token; closing the page cancels the request. */
+route("POST", "/interview/chat", async (c) => {
+  const u = await currentUser(c);
+  requireAiKey(c.env);
+  limit(`chat:${u.id}`, 20);
+  const b = await body(c);
+  const sess = b.session_id ? await ownedSession(c, u, String(b.session_id)) : null;
+  const messages = iv.chatMessages(b.messages, iv.chatContext(sess));
+  const used = await spendAssist(c, u);
+  const { readable, writable } = new TransformStream();
+  const w = writable.getWriter();
+  const enc = new TextEncoder();
+  const send = (o: unknown) => w.write(enc.encode(JSON.stringify(o) + "\n")).catch(() => {});
+  const run = (async () => {
+    let sent = 0;
+    const ask = (model: string) => streamChat(c.env, { model, messages, signal: c.req.signal, maxTokens: 1400 }, (t) => { sent++; void send({ type: "delta", text: t }); });
+    try {
+      let model = chatModel(c.env), usage;
+      try { usage = await ask(model); }
+      catch (e) { // the fast model is unavailable or failed before saying anything: fall back to the interview model and say so
+        if (sent === 0 && e instanceof ApiError && ["ai_failed", "ai_model_unavailable"].includes(e.code) && model !== interviewModel(c.env)) { model = interviewModel(c.env); await send({ type: "notice", text: "Switched to the standard model for this reply." }); usage = await ask(model); }
+        else throw e;
+      }
+      await send({ type: "done", model, tokens: usage.total });
+      await trackUsage(c, u, "interview_chat", [{ model, ok: true, tokens: usage.total }]);
+    } catch (e) {
+      if (!sent) await refundAssist(c, u, used);
+      if (e instanceof ApiError) await send({ type: "error", status: e.status, code: e.code, message: e.message });
+      else await send({ type: "error", status: 500, code: "server_error", message: "Something went wrong on our side. Please try again." });
+    } finally { await w.close().catch(() => {}); }
+  })();
+  c.wait?.(run);
+  return new Response(readable, { headers: { "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no", ...SEC } });
 });
 
 // ------------------------------------------------------------------ entry point

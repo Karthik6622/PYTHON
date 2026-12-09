@@ -1,6 +1,6 @@
 # RK Resume AI
 
-ATS resume checker, truthful AI resume optimizer, job matcher, Naukri profile generator and resume builder.
+ATS resume checker, truthful AI resume improver, job matcher, Naukri profile builder, resume builder and AI interview preparation studio.
 
 **Stack:** Next.js static site + TypeScript API, both on **Cloudflare Pages** (the API runs as Pages Functions — no Render or other server) · Supabase for login only · NVIDIA Nemotron models · Razorpay · database = one JSON file in a **private** GitHub repo.
 
@@ -16,7 +16,7 @@ docs/       setup and architecture
 
 ## Run the tests
 ```powershell
-cd api; npm install; npm test          # 65 tests: auth, IDOR, uploads, ATS parity, credits, payments, admin, improver, templates
+cd api; npm install; npm test          # 74 tests: auth, IDOR, uploads, ATS parity, credits, payments, admin, improver, templates
 cd ..\frontend; npm install; npm test
 ```
 

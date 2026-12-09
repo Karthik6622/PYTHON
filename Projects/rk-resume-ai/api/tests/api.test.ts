@@ -21,11 +21,15 @@ const people: Record<string, { id: string; email: string; confirmed?: boolean }>
 let store: MemoryStore;
 let rzPayments: Record<string, any>;
 let aiReply: (prompt: string) => any;
+let failChatModel = false;
+let streamParts = ["Use the ", "STAR method."];
 
 beforeEach(() => {
   resetLimits();
   store = new MemoryStore();
   rzPayments = {};
+  failChatModel = false;
+  streamParts = ["Use the ", "STAR method."];
   aiReply = (p) => {
     if (p.includes("Rewrite these resume lines")) return { lines: ["Built automated regression suites using Playwright"] };
     if (p.includes("Write ONE professional summary")) return { text: "QA engineer with Python and Playwright experience building reliable automated test suites." };
@@ -46,8 +50,15 @@ beforeEach(() => {
       return Response.json({ id: p.id, email: p.email, email_confirmed_at: p.confirmed === false ? null : "2024-01-01", user_metadata: { name: tok } });
     }
     if (url.includes("/chat/completions")) {
-      const prompt = JSON.parse(init.body).messages[1].content;
-      return Response.json({ choices: [{ message: { content: JSON.stringify(aiReply(prompt)) } }] });
+      const req = JSON.parse(init.body);
+      if (req.stream) { // server-sent events, like the real API
+        if (failChatModel && String(req.model).includes("lightning")) return new Response("{}", { status: 404 });
+        const ev = (o: unknown) => `data: ${JSON.stringify(o)}\n\n`;
+        const body = streamParts.map((t) => ev({ choices: [{ delta: { content: t } }] })).join("") + ev({ choices: [], usage: { prompt_tokens: 50, completion_tokens: 30, total_tokens: 80 } }) + "data: [DONE]\n\n";
+        return new Response(body, { headers: { "content-type": "text/event-stream" } });
+      }
+      const prompt = req.messages[1].content;
+      return Response.json({ choices: [{ message: { content: JSON.stringify(aiReply(prompt)) } }], usage: { prompt_tokens: 60, completion_tokens: 40, total_tokens: 100 } });
     }
     if (url === "https://api.razorpay.com/v1/orders") {
       const b = JSON.parse(init.body);
@@ -567,5 +578,148 @@ describe("job search speed-up", () => {
     const texts = ["Senior JS developer, node and kubernetes", "We use k8s and CI/CD with C++", "machine learning engineer (SQL)", "Playwright tester", "Go developer, POM", ""];
     const match = skillMatcher(skills);
     for (const t of texts) expect(match(t)).toEqual(skills.filter((s) => skillPresent(s, t)));
+  });
+});
+
+describe("AI Interview Studio", () => {
+  let seq = 0;
+  const generator = (p: string) => {
+    const n = Number(p.match(/Create exactly (\d+)/)![1]);
+    const cats = [...p.matchAll(/- (\d+) × (\w+) \(/g)].flatMap((m) => Array(Number(m[1])).fill(m[2]));
+    return { questions: Array.from({ length: n }, (_, i) => ({ category: cats[i] || "technical", difficulty: "intermediate", question: `Question ${++seq}: how did you apply Playwright when testing the checkout flow?`, basis: i % 2 ? "Playwright" : "Invented Kubernetes platform", follow_ups: ["Why that approach?", "How would it scale?"], answer: "Model answer text.", explanation: "Because…", criteria: ["Mentions locators", "Mentions CI"], code: { language: "python", snippet: "print('x')" } })) };
+  };
+  const baseReply = () => aiReply;
+  const withInterviewAi = () => {
+    const prev = baseReply();
+    aiReply = (p) => p.includes("Create exactly") ? generator(p)
+      : p.includes("Evaluate the candidate's answer") ? { score: 7.5, verdict: "Solid answer.", strengths: ["Clear"], improvements: ["Add a metric"], missing_points: ["CI"], better_answer: "A better answer.", follow_up: "How did you measure it?" }
+      : p.includes("mock-interview report") ? { summary: "You did well.", strengths: ["Clear"], focus_areas: ["Depth"], study_plan: ["Practise"] }
+      : prev(p);
+  };
+  const cfg = (o: Record<string, unknown> = {}) => ({ role: "QA Automation Engineer", level: "4–6 years", difficulty: "Intermediate", types: ["Mixed Interview"], count: 10, style: "Direct questions", answer_pref: "short", duration: 30, ...o });
+  const generate = (as: string, resume_id: string, config: any, extra: any = {}) => call("POST", "/api/interview/sessions", { as, body: { resume_id, preset: "resume", config, ...extra } });
+
+  it("builds a reviewable profile from the resume and keeps suggestions apart from what it says", async () => {
+    const up = await upload("alice");
+    const r = await call("POST", "/api/interview/profile", { as: "alice", body: { resume_id: up.data.id, role: "QA Automation Engineer" } });
+    expect(r.status).toBe(200);
+    expect(r.data.profile.skills.languages).toContain("Python");
+    expect(r.data.profile.skills.testing).toContain("Playwright");
+    expect(r.data.profile.suggested.length).toBeGreaterThan(0); // role-related areas the resume does not mention
+    expect(r.data.profile.suggested).not.toContain("Playwright");
+    expect((await call("POST", "/api/interview/profile", { as: "bob", body: { resume_id: up.data.id } })).status).toBe(404); // someone else's resume
+  });
+
+  it("validates the configuration", async () => {
+    const up = await upload("alice"); withInterviewAi();
+    for (const bad of [{ role: "" }, { count: 99 }, { level: "Wizard" }, { types: ["Nonsense"] }, { duration: 7 }, { jd: "too short" }]) {
+      const r = await generate("alice", up.data.id, cfg(bad));
+      expect(r.status).toBe(400);
+      expect(r.data.error.code).toBe("invalid_config");
+    }
+  });
+
+  it("generates personalised questions, drops bases that are not on the resume, and gives a free account one free session", async () => {
+    const up = await upload("alice"); withInterviewAi();
+    const r = await generate("alice", up.data.id, cfg());
+    expect(r.status).toBe(200);
+    expect(r.data).toMatchObject({ status: "done", charged: 0 });
+    const s = await call("GET", `/api/interview/sessions/${r.data.result.session_id}`, { as: "alice" });
+    expect(s.data.questions).toHaveLength(10);
+    expect(new Set(s.data.questions.map((q: any) => q.question)).size).toBe(10);
+    expect(s.data.questions.filter((q: any) => q.basis === "Playwright").every((q: any) => q.source === "resume")).toBe(true);
+    expect(s.data.questions.filter((q: any) => q.source === "role").every((q: any) => q.basis === "")).toBe(true); // "Invented Kubernetes platform" was dropped
+    expect(s.data.questions[0].answer).toBeTruthy();
+    expect(s.data.tokens).toBeGreaterThan(0);
+    expect((await call("GET", "/api/me", { as: "alice" })).data.free_interviews).toBe(0);
+    expect((await call("GET", `/api/interview/sessions/${r.data.result.session_id}`, { as: "bob" })).status).toBe(404);
+    const second = await generate("alice", up.data.id, cfg());
+    expect(second.status).toBe(402); // no free session left and no credits
+    expect(store.db.ai_log.some((l: any) => l.operation === "interview" && l.tokens > 0)).toBe(true); // token usage is tracked
+    expect(JSON.stringify(store.db.ai_log)).not.toContain("Alice"); // never any resume text
+  });
+
+  it("charges by size, adds deep reasoning, refunds on failure and reports a missing key clearly", async () => {
+    const up = await upload("alice"); withInterviewAi();
+    grant("u-alice", 1, 10);
+    const big = await generate("alice", up.data.id, cfg({ count: 30, answer_pref: "criteria" }));
+    expect(big.data.charged).toBe(2);
+    expect((await call("GET", `/api/interview/sessions/${big.data.result.session_id}`, { as: "alice" })).data.questions).toHaveLength(30);
+    const deep = await generate("alice", up.data.id, cfg({ count: 5, deep: true }));
+    expect(deep.data.charged).toBe(2); // 1 + 1 for deep reasoning
+    expect((await call("GET", "/api/me", { as: "alice" })).data.credits).toBe(6);
+    aiReply = (p) => { if (p.includes("Create exactly")) throw new Error("boom"); return {}; };
+    const failed = await generate("alice", up.data.id, cfg());
+    expect(failed.status).toBe(502);
+    expect((await call("GET", "/api/me", { as: "alice" })).data.credits).toBe(6); // the credit came back
+    const noKey = await handle(new Request("https://app.test/api/interview/sessions", { method: "POST", headers: { authorization: "Bearer alice", "content-type": "application/json" }, body: JSON.stringify({ resume_id: up.data.id, config: cfg() }) }), { ...env, NVIDIA_API_KEY: "" }, store);
+    expect(noKey.status).toBe(503);
+    expect((await noKey.json() as any).error.code).toBe("ai_not_configured");
+  });
+
+  it("gives feedback on answers, saves questions, tracks progress, writes a report and exports", async () => {
+    const up = await upload("alice"); withInterviewAi();
+    const g = await generate("alice", up.data.id, cfg({ count: 5, answer_pref: "criteria" }));
+    const id = g.data.result.session_id;
+    const q = (await call("GET", `/api/interview/sessions/${id}`, { as: "alice" })).data.questions[0];
+    expect((await call("POST", `/api/interview/sessions/${id}/answer`, { as: "alice", body: { qid: q.id, answer: "no" } })).status).toBe(400);
+    const a = await call("POST", `/api/interview/sessions/${id}/answer`, { as: "alice", body: { qid: q.id, answer: "I used Playwright with page objects and ran it in CI on every pull request." } });
+    expect(a.data).toMatchObject({ answered: 1, total: 5, average: 7.5 });
+    expect(a.data.feedback).toMatchObject({ score: 7.5, follow_up: "How did you measure it?" });
+    expect((await call("GET", "/api/me", { as: "alice" })).data.free_ai).toBe(7);
+    expect((await call("POST", `/api/interview/sessions/${id}/save`, { as: "alice", body: { qid: q.id } })).data.saved).toEqual([q.id]);
+    const saved = await call("GET", "/api/interview/saved", { as: "alice" });
+    expect(saved.data).toHaveLength(1);
+    expect(saved.data[0].answer.feedback.score).toBe(7.5);
+    const prog = await call("GET", "/api/interview/progress", { as: "alice" });
+    expect(prog.data).toMatchObject({ sessions: 1, answered: 1, average: 7.5, readiness: "Interview-ready" });
+    const fin = await call("POST", `/api/interview/sessions/${id}/finish`, { as: "alice" });
+    expect(fin.data).toMatchObject({ summary: "You did well.", average: 7.5 });
+    expect((await call("GET", "/api/interview/sessions", { as: "alice" })).data[0]).toMatchObject({ id, status: "completed", answered: 1 });
+    const md = await call("POST", `/api/interview/sessions/${id}/export`, { as: "alice", body: { format: "md" } });
+    expect(Buffer.from(md.data.url.split(",")[1], "base64").toString()).toContain(q.question);
+    const pdf = await call("POST", `/api/interview/sessions/${id}/export`, { as: "alice", body: { format: "pdf" } });
+    expect(pdf.data.url.startsWith("data:application/pdf")).toBe(true);
+    expect((await call("DELETE", `/api/interview/sessions/${id}`, { as: "bob" })).status).toBe(404);
+    expect((await call("DELETE", `/api/interview/sessions/${id}`, { as: "alice" })).data.deleted).toBe(true);
+  });
+
+  it("returns the free assist when feedback fails", async () => {
+    const up = await upload("alice"); withInterviewAi();
+    grant("u-alice", 1, 5);
+    const id = (await generate("alice", up.data.id, cfg({ count: 5 }))).data.result.session_id;
+    store.db.users["u-alice"].tier = 0; // back to a free account to check the allowance
+    aiReply = (p) => { if (p.includes("Evaluate the candidate's answer")) throw new Error("boom"); return {}; };
+    const q = store.db.interviews[id].questions[0];
+    expect((await call("POST", `/api/interview/sessions/${id}/answer`, { as: "alice", body: { qid: q.id, answer: "An honest answer about testing." } })).status).toBe(502);
+    expect(store.db.users["u-alice"].free_ai ?? 8).toBe(8);
+  });
+
+  it("streams the chat reply, falls back when the fast model is unavailable, and counts the free assist", async () => {
+    await call("GET", "/api/me", { as: "alice" });
+    const chat = async (body: unknown) => { const res = await handle(new Request("https://app.test/api/interview/chat", { method: "POST", headers: { authorization: "Bearer alice", "content-type": "application/json" }, body: JSON.stringify(body) }), env, store); return { status: res.status, events: (await res.text()).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) }; };
+    const ok = await chat({ messages: [{ role: "user", content: "How do I answer 'tell me about yourself'?" }] });
+    expect(ok.events.filter((e) => e.type === "delta").map((e) => e.text).join("")).toBe("Use the STAR method.");
+    expect(ok.events.at(-1)).toMatchObject({ type: "done", tokens: 80 });
+    expect(store.db.users["u-alice"].free_ai).toBe(7);
+    failChatModel = true;
+    const fb = await chat({ messages: [{ role: "user", content: "Another question" }] });
+    expect(fb.events.some((e) => e.type === "notice")).toBe(true);
+    expect(fb.events.at(-1).type).toBe("done");
+    expect((await chat({ messages: [] })).status).toBe(400);
+    store.db.users["u-alice"].free_ai = 0;
+    expect((await chat({ messages: [{ role: "user", content: "More?" }] })).status).toBe(402);
+  });
+
+  it("is visible to admins as usage and counts, and is removed with the user's data", async () => {
+    const up = await upload("alice"); withInterviewAi();
+    await generate("alice", up.data.id, cfg({ count: 5 }));
+    await call("GET", "/api/me", { as: "boss" });
+    const ov = await call("GET", "/api/admin/overview", { as: "boss" });
+    expect(ov.data.interviews).toBe(1);
+    expect(ov.data.ai_tokens_recent).toBeGreaterThan(0);
+    expect((await call("GET", "/api/admin/users/u-alice", { as: "boss" })).data.interviews).toHaveLength(1);
+    await call("DELETE", "/api/account", { as: "alice" });
+    expect(Object.keys(store.db.interviews)).toHaveLength(0);
   });
 });

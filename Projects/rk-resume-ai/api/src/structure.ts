@@ -38,6 +38,11 @@ function splitHeader(text: string): { title: string; company: string } {
   return { title: p[0] || "", company: p.slice(1).join(", ") };
 }
 
+const COMPANY_WORDS = /\b(pvt|ltd|limited|inc|llc|corp|corporation|technologies|solutions|systems|services|labs|gmbh|company|consulting)\b/i;
+const TITLE_WORDS = /\b(engineer|developer|tester|manager|analyst|lead|architect|consultant|specialist|associate|intern|director|designer|administrator|scientist|officer|executive|programmer)\b/i;
+/** Resumes write "Company — Role" as often as "Role — Company": swap when the first part is clearly a company and the second a job title. */
+const fixOrder = (h: { title: string; company: string }) => (COMPANY_WORDS.test(h.title) && !TITLE_WORDS.test(h.title) && TITLE_WORDS.test(h.company) ? { title: h.company, company: h.title } : h);
+
 function roles(text: string) {
   const out: any[] = [];
   let cur: any = null;
@@ -49,7 +54,7 @@ function roles(text: string) {
     const m = l.match(RANGE);
     const nextHasDate = !m && l.length < 90 && /^[A-Z0-9]/.test(l) && !/[.;]$/.test(l) && [ls[i + 1], ls[i + 2]].some((x) => x && !isBullet(x) && RANGE.test(x));
     if (m || (nextHasDate && (!cur || cur.bullets.length))) { // a new role starts at a dated line, or a short line right above one
-      const h = splitHeader(l.replace(RANGE, "").replace(/[()|,–—-]+\s*$/, "").trim());
+      const h = fixOrder(splitHeader(l.replace(RANGE, "").replace(/[()|,–—-]+\s*$/, "").trim()));
       cur = { ...blank(), title: h.title, company: h.company, start: m?.[1] || "", end: m?.[2] || "" };
       out.push(cur);
       continue;

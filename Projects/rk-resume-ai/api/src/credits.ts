@@ -1,6 +1,6 @@
 import { ApiError, DB, User, nowIso, uid } from "./types";
 
-export const COSTS: Record<string, number> = { ats_detailed: 1, job_match: 1, optimize: 1, naukri: 1, apply_pack: 1, improve: 1 };
+export const COSTS: Record<string, number> = { ats_detailed: 1, job_match: 1, optimize: 1, naukri: 1, apply_pack: 1, improve: 1, interview: 1 };
 
 export const FEATURES: Record<string, number> = {
   ats_basic: 0, ats_detailed: 1, job_match: 1, download_pdf: 1, premium_templates: 1,
@@ -75,6 +75,20 @@ export function useFreeAts(db: DB, u: User, ref: string): void {
 export function restoreFreeAts(db: DB, u: User, ref: string): void {
   const i = db.ledger.findIndex((l) => l.user_id === u.id && l.type === "free_ats" && l.ref === ref);
   if (i >= 0) { db.ledger.splice(i, 1); u.free_ats += 1; }
+}
+
+/** A free allowance kept on the user record (for example one free interview session). Idempotent per ref, like useFreeAts. */
+export type FreeField = "free_interviews";
+const FREE_DEFAULT: Record<FreeField, number> = { free_interviews: 1 };
+export function useFreeUnit(db: DB, u: User, ref: string, field: FreeField): void {
+  if (hasLedger(db, u.id, "free:" + field, ref)) return;
+  if ((u[field] ?? FREE_DEFAULT[field]) <= 0) throw new ApiError(402, "free_limit_reached", "You have used your free interview session. Buy credits to create more.", { required_plan: "starter" });
+  u[field] = (u[field] ?? FREE_DEFAULT[field]) - 1;
+  addLedger(db, u.id, "free:" + field, 0, ref, u.balance);
+}
+export function restoreFreeUnit(db: DB, u: User, ref: string, field: FreeField): void {
+  const i = db.ledger.findIndex((l) => l.user_id === u.id && l.type === "free:" + field && l.ref === ref);
+  if (i >= 0) { db.ledger.splice(i, 1); u[field] = (u[field] ?? FREE_DEFAULT[field]) + 1; }
 }
 
 /** Grant credits for a VERIFIED payment. Returns false if this payment was already granted. */

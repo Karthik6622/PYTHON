@@ -48,6 +48,23 @@ Besides the standard sections it supports Languages, experience location, educat
 ## Admin
 Admins (from `ADMIN_EMAILS`) open any user to see their profile, plan, credits, resumes (readable), ATS checks, drafts, improvement sessions, Naukri profiles, fit checks, payments and credit history. They can add or remove credits with a reason (never below zero; shown in the user's credit history), change the plan and free allowances, upload a resume for the user, and delete any of the user's records or the user. Every change is audited.
 
+## AI Interview Studio
+A new dashboard page (`frontend/src/components/interview.tsx`) backed by `api/src/interview.ts` and the `/api/interview/*` routes. It reuses the existing resume parsing, Supabase auth, credit ledger, job streaming and PDF code; nothing existing was replaced.
+
+**Screens.** Home (12 cards) · Resume-, Job-description-, Technical-, Project-, Coding-, Scenario- and Behavioral/HR interviews (one setup flow with presets) · timed AI Mock Interview · Ask Interview AI (streamed chat) · History · Saved questions · Progress.
+
+**Honesty rules.** The profile review step shows only what the resume says (skills grouped by software rules; experience from the dates; projects from the resume) and the user can edit it. Role-related preparation topics the resume does not mention are listed separately as "suggested" and are never presented as experience. Every generated question carries a `basis`; a basis that is not a project, title, company or skill on the (edited) profile is dropped, so the UI can label each question "From your resume", "Job description" or "General role question". With a job description, skills the job needs but the resume lacks are computed by software and asked about as preparation questions.
+
+**Generation.** The requested count is spread over question categories (largest-remainder, interview order, juniors get no system-design or leadership questions) and written in parallel batches of 5 to 12 (4 at a time, smaller batches for longer answers). Every question is validated (length, category, difficulty, injection check, duplicates), a shortfall is topped up once, and fewer than 60% of the requested questions fails the job and returns the credit.
+
+**Models (central: `api/src/ai.ts`; environment variables in `.env.example`).** Verified against the live NVIDIA `/models` list and benchmarked on this account: Nemotron 3.5 Super VL 120B (question generation, project analysis, answer feedback, reports; about 6 s per small batch), Nemotron 3.5 Lightning 30B (chat; first token about 2 s), Nemotron 3 Ultra 550B (only when the user ticks "Deep reasoning", about 28 s per request, +1 credit). Set `NVIDIA_INTERVIEW_MODEL`, `NVIDIA_CHAT_MODEL`, `NVIDIA_BASE_URL` to override. If the chat model fails before answering, the reply is retried once with the interview model and the user is told. A missing key returns `ai_not_configured` (503) and the page shows a configuration notice; there are no fake answers. The key stays on the server.
+
+**Reliability.** Requests have timeouts; transient failures (429, 5xx, bad JSON) are retried with exponential backoff, honouring `Retry-After`; a wrong key or unknown model returns a clear configuration error instead of retrying. Chat streams token by token (`stream: true`, NDJSON to the browser) and is cancelled when the user clicks Stop or closes the page. Token usage and model per call are written to `ai_log` (never any resume text); the Admin overview shows `ai_tokens_recent`.
+
+**Cost and limits.** A session costs 1 credit (2 above 20 questions, up to 50), plus 1 for deep reasoning; each free account gets one free session of up to 10 questions. Feedback, chat and reports use the existing free AI assists (8 for free accounts, unlimited on paid plans, rate-limited). Mock interviews use 5/8/12/15/20 questions for 15/30/45/60/90 minutes. Up to 40 sessions per user. Sessions are stored in their own database part (`data/interviews.json`), owned by the user (foreign ids return 404), deleted with the resume they came from, and included in account export and deletion. Exports (PDF, Markdown, text) never use a download or credit.
+
+**Not included.** TXT resumes (the resume parser accepts PDF, DOCX and images only); job descriptions can be pasted or uploaded as PDF, Word or text.
+
 ## Credits
 Every action that uses a credit shows a cost tag with the balance in its tooltip. After a charged action the user sees "1 credit used · N left". Billing lists the full credit history (what each credit was used for, plus refunds), read from the ledger.
 
@@ -76,6 +93,6 @@ The on-screen preview and the PDF renderer (`docs.ts`) both read this one defini
 - **The "Test Mode" ribbon** appears because the keys are `rzp_test_…`; it disappears with live keys.
 
 ## Testing
-`api/tests` (65 tests, including all 23 templates rendered to PDF and DOCX, PDF/DOCX score parity, job match sessions, admin credit management, signature template charges and Naukri partial-failure fallback): auth, IDOR, upload attacks, credits/refunds, streaming progress, rule-based fallback, payments (signature, tampering, replay, webhook, refund), currencies, job finder and unlock metering, builder AI guards, admin, and the multi-file store (partial writes, migration, conflict retry). The UI flows were also run end to end in a real browser (upload → auto ATS → radar → Naukri → builder → export → templates → currency) against mocked AI/auth.
+`api/tests` (74 tests, including the AI Interview Studio flows, including all 23 templates rendered to PDF and DOCX, PDF/DOCX score parity, job match sessions, admin credit management, signature template charges and Naukri partial-failure fallback): auth, IDOR, upload attacks, credits/refunds, streaming progress, rule-based fallback, payments (signature, tampering, replay, webhook, refund), currencies, job finder and unlock metering, builder AI guards, admin, and the multi-file store (partial writes, migration, conflict retry). The UI flows were also run end to end in a real browser (upload → auto ATS → radar → Naukri → builder → export → templates → currency) against mocked AI/auth.
 
 ATS scores are rubric estimates, not official scores or hiring guarantees.

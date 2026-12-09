@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { BarChart3, CreditCard, FileText, LayoutDashboard, LayoutTemplate, LogOut, PenTool, Radar, Settings, ShieldAlert, Sparkles, UserSquare2, Wallet, Zap } from "lucide-react";
+import { BarChart3, CreditCard, FileText, LayoutDashboard, LayoutTemplate, LogOut, MessagesSquare, PenTool, Radar, Settings, ShieldAlert, Sparkles, UserSquare2, Wallet, Zap } from "lucide-react";
 import { ApiFailure, api, isConfigured, supabase } from "@/lib/api";
 import { currencyOf, detectCountry } from "@/lib/geo";
 import { cn } from "@/lib/utils";
@@ -11,6 +11,7 @@ import { Improver } from "@/components/improver";
 import { JobRadar } from "@/components/radar";
 import { NaukriStudio } from "@/components/naukri";
 import { Builder } from "@/components/builder";
+import { InterviewStudio } from "@/components/interview";
 import { Templates } from "@/components/templates";
 import { CountryPicker } from "@/components/country";
 import { Ctx } from "@/components/ctx";
@@ -25,10 +26,11 @@ const sections = [
   ["templates", "Resume Templates", LayoutTemplate, "Pick a professional design"],
   ["radar", "Job Finder", Radar, "Live jobs that match your resume"],
   ["naukri", "Naukri Profile Builder", UserSquare2, "A ready-to-paste Naukri profile"],
+  ["interview", "AI Interview Studio", MessagesSquare, "Practise interviews with personalised questions"],
   ["billing", "Plans & Credits", Wallet, "Buy credits, see your history"],
   ["settings", "Settings", Settings, "Profile, password and your data"],
 ] as const;
-const GROUPS: [string, string[]][] = [["", ["overview"]], ["Check & improve", ["resumes", "improver", "ats"]], ["Create", ["builder", "templates"]], ["Find work", ["radar", "naukri"]], ["Account", ["billing", "settings", "admin"]]];
+const GROUPS: [string, string[]][] = [["", ["overview"]], ["Check & improve", ["resumes", "improver", "ats"]], ["Create", ["builder", "templates"]], ["Find work", ["radar", "naukri"]], ["Prepare", ["interview"]], ["Account", ["billing", "settings", "admin"]]];
 const IDS: string[] = [...sections.map((s) => s[0]), "admin"];
 
 export default function Dashboard() {
@@ -76,7 +78,7 @@ export default function Dashboard() {
   const byId = (id: string) => items.find((i) => i[0] === id);
   const S = nav.section === "optimizer" ? "improver" : nav.section;
   const cur = byId(S);
-  const pane = S === "overview" ? <Overview /> : S === "resumes" ? <Resumes /> : S === "radar" ? <JobRadar /> : S === "naukri" ? <NaukriStudio /> : S === "builder" ? <Builder /> : S === "templates" ? <Templates />
+  const pane = S === "overview" ? <Overview /> : S === "resumes" ? <Resumes /> : S === "radar" ? <JobRadar /> : S === "naukri" ? <NaukriStudio /> : S === "builder" ? <Builder /> : S === "interview" ? <InterviewStudio /> : S === "templates" ? <Templates />
     : S === "ats" ? <Analyzer /> : S === "improver" || S === "optimizer" ? <Improver /> : S === "billing" ? <Billing /> : S === "settings" ? <SettingsPane /> : S === "admin" ? <Admin /> : <Overview />;
 
   return (

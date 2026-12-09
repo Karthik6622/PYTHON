@@ -7,6 +7,10 @@ export interface Env {
   AI_MODEL_FAST?: string;
   AI_MODEL_PREMIUM?: string;
   AI_VISION_MODEL?: string;
+  // AI Interview Studio: all model choices live here and in ai.ts, never in route code
+  NVIDIA_BASE_URL?: string; // defaults to AI_BASE_URL, then https://integrate.api.nvidia.com/v1
+  NVIDIA_INTERVIEW_MODEL?: string; // question generation, project analysis, answer feedback
+  NVIDIA_CHAT_MODEL?: string; // fast conversational model for Ask Interview AI
   RAZORPAY_KEY_ID: string;
   RAZORPAY_KEY_SECRET: string;
   RAZORPAY_WEBHOOK_SECRET?: string;
@@ -26,7 +30,7 @@ export interface Env {
 
 export interface User {
   id: string; email: string; name: string; created_at: string;
-  tier: number; plan: string; balance: number; expires_at: string | null; free_ats: number; free_applies?: number; free_ai?: number; free_dl?: number; country?: string;
+  tier: number; plan: string; balance: number; expires_at: string | null; free_ats: number; free_applies?: number; free_ai?: number; free_dl?: number; free_interviews?: number; country?: string;
 }
 
 export interface DB {
@@ -37,6 +41,7 @@ export interface DB {
   naukri: Record<string, any>;
   versions: Record<string, any>;
   improve: Record<string, any>;
+  interviews: Record<string, any>;
   jobs: Record<string, any>;
   jds: Record<string, any>;
   orders: Record<string, any>;
@@ -49,7 +54,7 @@ export interface DB {
 }
 
 export const emptyDB = (): DB => ({
-  users: {}, resumes: {}, analyses: {}, matches: {}, naukri: {}, versions: {}, improve: {}, jobs: {}, jds: {},
+  users: {}, resumes: {}, analyses: {}, matches: {}, naukri: {}, versions: {}, improve: {}, interviews: {}, jobs: {}, jds: {},
   orders: {}, payments: {}, ledger: [], audit: [], ai_log: [], webhook_events: {}, admins: [],
 });
 
