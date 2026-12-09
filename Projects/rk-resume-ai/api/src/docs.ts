@@ -1,7 +1,7 @@
 import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from "pdf-lib";
 import { zipSync, strToU8 } from "fflate";
 import type { Structured } from "./services";
-import { SIDEBAR_SECTIONS, TEMPLATES, TemplateDef } from "./templates";
+import { SIDEBAR_SECTIONS, TEMPLATES, TemplateDef, sectionOrder } from "./templates";
 
 export { TEMPLATES };
 
@@ -185,6 +185,8 @@ function section(p: Pdf, s: string, r: Structured, d: TemplateDef, narrow: boole
   }
   if (s === "certifications" && r.certifications.length) { p.heading(narrow ? "Certifications" : "Certifications", d); for (const c of r.certifications) p.text(c, { bullet: "•", size: narrow ? 9.5 : 10 }); }
   if (s === "achievements" && r.achievements.length) { p.heading("Achievements", d); for (const c of r.achievements) p.text(c, { bullet: "•" }); }
+  if (s === "languages" && r.languages?.length) { p.heading("Languages", d); if (narrow) for (const l of r.languages) p.text(l, { bullet: "•", size: 9.5 }); else p.text(r.languages.join("  •  ")); }
+  if (s === "custom") for (const cs of r.custom || []) if (cs.items.length) { p.heading(cs.title || "Additional information", d); for (const c of cs.items) p.text(c, { bullet: "•" }); }
 }
 
 export async function resumePdf(r: Structured, template: string): Promise<Uint8Array> {
@@ -192,8 +194,7 @@ export async function resumePdf(r: Structured, template: string): Promise<Uint8A
   const p = new Pdf();
   await p.init(d.font === "serif", !!d.dense);
   header(p, r, d);
-  const order = (r.section_order?.length ? r.section_order : d.order).filter((s, i, a) => a.indexOf(s) === i);
-  for (const s of d.order) if (!order.includes(s)) order.push(s);
+  const order = sectionOrder(r.section_order, d);
   if (!d.sidebar) {
     for (const s of order) section(p, s, r, d, false);
     return p.bytes();
@@ -226,8 +227,7 @@ export function resumeDocx(r: Structured, template = "classic_ats"): Uint8Array 
   if (r.headline) b.push(para(r.headline, { size: 11, center }));
   b.push(para([r.contact.email, r.contact.phone, r.contact.location, ...r.contact.links].filter(Boolean).join("  |  "), { size: 9, center, after: 160 }));
   const H = (t: string) => b.push(para(t.toUpperCase(), { bold: true, size: 11, color, border: d.heading === "rule" || d.heading === "underline", after: 80 }));
-  const order = (r.section_order?.length ? r.section_order : d.order).filter((s, i, a) => a.indexOf(s) === i);
-  for (const s of d.order) if (!order.includes(s)) order.push(s);
+  const order = sectionOrder(r.section_order, d);
   for (const s of order) {
     if (s === "summary" && r.summary) { H("Summary"); b.push(para(r.summary)); }
     if (s === "skills" && r.skills.some((g) => g.items.length)) { H("Skills"); for (const g of r.skills) b.push(para((g.group && !/^(core )?skills$/i.test(g.group) ? g.group + ": " : "") + g.items.join(" • "))); }
@@ -236,6 +236,8 @@ export function resumeDocx(r: Structured, template = "classic_ats"): Uint8Array 
     if (s === "education" && r.education.length) { H("Education"); for (const e of r.education) { b.push(para(`${e.degree}${e.institution ? " — " + e.institution : ""}`, { bold: true, after: 0 })); const dt = [e.start, e.end].filter(Boolean).join(" – "); if (dt || e.details) b.push(para([dt, e.details].filter(Boolean).join("  |  "), { size: 9 })); } }
     if (s === "certifications" && r.certifications.length) { H("Certifications"); for (const c of r.certifications) b.push(para(c, { bullet: true, after: 20 })); }
     if (s === "achievements" && r.achievements.length) { H("Achievements"); for (const c of r.achievements) b.push(para(c, { bullet: true, after: 20 })); }
+    if (s === "languages" && r.languages?.length) { H("Languages"); b.push(para(r.languages.join(" • "))); }
+    if (s === "custom") for (const cs of r.custom || []) if (cs.items.length) { H(cs.title || "Additional information"); for (const c of cs.items) b.push(para(c, { bullet: true, after: 20 })); }
   }
   const ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
   const sect = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:right="850" w:bottom="850" w:left="850" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>';

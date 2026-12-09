@@ -48,18 +48,44 @@ export function docxText(data: Uint8Array): string {
   let total = 0;
   let files: Record<string, Uint8Array>;
   try {
-    files = unzipSync(data, { filter: (f) => { total += f.originalSize; if (total > 40_000_000) throw new Error("bomb"); return f.name === "word/document.xml" || /vbaProject/i.test(f.name); } });
+    files = unzipSync(data, { filter: (f) => { total += f.originalSize; if (total > 40_000_000) throw new Error("bomb"); return f.name === "word/document.xml" || f.name === "word/_rels/document.xml.rels" || /vbaProject/i.test(f.name); } });
   } catch { throw new ApiError(400, "unsafe_file", "This DOCX could not be read safely."); }
   if (Object.keys(files).some((k) => /vbaProject/i.test(k))) throw new ApiError(400, "unsafe_file", "This DOCX contains macros and was rejected for safety.");
   const xml = files["word/document.xml"];
   if (!xml) throw new ApiError(400, "unreadable_file", "We could not read text from this DOCX.");
   const doc = new TextDecoder().decode(xml);
-  const paras = doc.split(/<w:p[ >]/).slice(1).map((p) => {
+  const paras = doc.split(/<w:p[ >]/).slice(1).map((raw) => {
+    const p = raw.replace(/^[^>]*>/, ""); // drop the <w:p ...> attributes that the split leaves behind
     const bullet = /<w:numPr>/.test(p) ? "• " : "";
     const t = p.replace(/<w:tab\/>/g, "\t").replace(/<w:br\/>/g, "\n").replace(/<[^>]+>/g, "");
     return bullet + decodeEntities(t).trim();
   });
-  return paras.filter(Boolean).join("\n");
+  const body = paras.filter(Boolean).join("\n");
+  // Like PDFs, Word files often show a label ("Portfolio", "LinkedIn") over the real link; ATS parsers read the link target too.
+  const rels = files["word/_rels/document.xml.rels"] ? new TextDecoder().decode(files["word/_rels/document.xml.rels"]) : "";
+  const links = [...new Set([...rels.matchAll(/Target="([^"]+)"[^>]*TargetMode="External"|TargetMode="External"[^>]*Target="([^"]+)"/g)].map((m) => decodeEntities(m[1] || m[2] || "")))]
+    .filter((u) => /^(mailto:|tel:|https?:)/i.test(u)).map((u) => u.replace(/^mailto:/i, "").replace(/^tel:/i, "").split("?")[0]).filter((u) => !body.includes(u)).slice(0, 6);
+  return links.length ? `${body}\n\nLinks: ${links.join(" | ")}` : body;
+}
+
+/** Joins the pieces of one visual line. Spaces come from the real gaps between pieces, so letter-spaced headings ("S U M M A R Y") stay words. */
+function joinRow(r: { x: number; w: number; fs: number; s: string }[]): string {
+  if (r.length === 1) return r[0].s.replace(/\s+/g, " ").trim();
+  const gaps = r.slice(1).map((c, i) => c.x - (r[i].x + r[i].w));
+  const single = r.filter((c) => c.s.trim().length === 1).length / r.length > 0.6 && r.length >= 5;
+  let limit = Math.max(1, r.reduce((a, c) => a + c.fs, 0) / r.length) * 0.18;
+  if (single) { // glyph-by-glyph text: letter gaps are tiny and word gaps much bigger
+    const sorted = [...gaps].filter((g) => g > 0).sort((a, b) => a - b);
+    const med = sorted[Math.floor(sorted.length / 2)] || 0;
+    limit = Math.max(limit, med * 1.7);
+  }
+  let out = r[0].s;
+  for (let i = 1; i < r.length; i++) {
+    const s = r[i].s;
+    const need = !out.endsWith(" ") && !s.startsWith(" ") && (r[i - 1].w <= 0 || gaps[i - 1] > limit);
+    out += (need ? " " : "") + s;
+  }
+  return out.replace(/\s+/g, " ").trim();
 }
 
 export async function pdfText(data: Uint8Array): Promise<{ text: string; pages: number }> {
@@ -67,35 +93,56 @@ export async function pdfText(data: Uint8Array): Promise<{ text: string; pages: 
     const { getDocumentProxy } = await import("unpdf");
     const pdf = await getDocumentProxy(new Uint8Array(data));
     const pages: string[] = [];
+    const hidden = new Set<string>();
     for (let p = 1; p <= pdf.numPages; p++) {
-      const content = await (await pdf.getPage(p)).getTextContent();
+      const page = await pdf.getPage(p);
+      // Emails and profile links are often hyperlinks whose visible text is a label; ATS parsers read the link target too.
+      for (const a of (await page.getAnnotations().catch(() => [])) as any[]) { const u = String(a.url || a.unsafeUrl || ""); if (/^(mailto:|tel:|https?:)/i.test(u)) hidden.add(u.replace(/^mailto:/i, "").replace(/^tel:/i, "").split("?")[0]); }
+      const content = await page.getTextContent();
       // Rebuild visual lines from glyph positions: group by baseline (y), then order left to right.
-      const rows = new Map<number, { x: number; s: string }[]>();
+      const rows = new Map<number, { x: number; w: number; fs: number; s: string }[]>();
       for (const it of content.items as any[]) {
         if (!it.str?.trim() && !it.hasEOL) continue;
         const y = Math.round(it.transform[5] / 3);
         const row = rows.get(y) || rows.set(y, []).get(y)!;
-        row.push({ x: it.transform[4], s: it.str });
+        row.push({ x: it.transform[4], w: Number(it.width) || 0, fs: Math.abs(it.transform[3]) || Number(it.height) || 10, s: it.str });
       }
-      pages.push([...rows.entries()].sort((a, b) => b[0] - a[0]).map(([, r]) => r.sort((a, b) => a.x - b.x).map((i) => i.s).join(" ").replace(/\s+/g, " ").trim()).filter(Boolean).join("\n"));
+      pages.push([...rows.entries()].sort((a, b) => b[0] - a[0]).map(([, r]) => joinRow(r.sort((a, b) => a.x - b.x))).filter(Boolean).join("\n"));
     }
-    return { text: pages.join("\n\n"), pages: pdf.numPages };
+    const body = pages.join("\n\n");
+    const extra = [...hidden].filter((u) => !body.includes(u)).slice(0, 6);
+    return { text: extra.length ? `${body}\n\nLinks: ${extra.join(" | ")}` : body, pages: pdf.numPages };
   } catch { throw new ApiError(400, "unreadable_file", "We could not read this PDF. It may be damaged or password-protected."); }
 }
 
 const HEADINGS: Record<string, RegExp> = {
-  summary: /^(professional\s+)?(summary|profile|objective|about( me)?|career objective)$/i,
-  experience: /^((professional|work|relevant)\s+)?(experience|employment( history)?|work history)$/i,
-  education: /^(education|academics?|academic (background|qualifications?))$/i,
-  skills: /^((technical|core|key)\s+)?(skills|competencies|technologies|tech stack)$/i,
-  projects: /^((personal|key|academic)\s+)?projects?$/i,
+  summary: /^((professional|executive|career)\s+)?(summary|profile|objective|overview)$|^about( me)?$|^career objective$/i,
+  experience: /^((professional|work|relevant|industry)\s+)?(experience|employment( history)?|work history|career history)$/i,
+  education: /^(education(al)?( (background|qualifications?|details))?|academics?|academic (background|qualifications?))$/i,
+  skills: /^((technical|core|key|professional|it)\s+)?(skills( (&|and) (tools|technologies|expertise))?|competencies|technologies|tech stack|expertise|proficiency|skill ?set|tools( (&|and) technologies)?)$|^(technical|areas of|core) (expertise|proficiency)$|^tools & technologies$/i,
+  projects: /^((personal|key|academic|major|selected)\s+)?projects?$/i,
   certifications: /^(certifications?|certificates?|licenses?( & certifications?)?)$/i,
   achievements: /^(achievements?|awards?( & honou?rs)?|accomplishments)$/i,
-  languages: /^languages?$/i,
+  languages: /^languages?( known)?$/i,
+  volunteer: /^(volunteer(ing)?( experience| work)?|community (service|involvement))$/i,
+  publications: /^(publications?|research( papers)?|patents?)$/i,
+  training: /^(training(s)?( (&|and) courses)?|courses?|professional development|workshops?)$/i,
+  interests: /^(interests?|hobbies( (&|and) interests)?)$/i,
 };
 
+const HEADING_NAME: Record<string, string> = { summary: "Summary", experience: "Experience", education: "Education", skills: "Skills", projects: "Projects", certifications: "Certifications", achievements: "Achievements", languages: "Languages", volunteer: "Volunteering", publications: "Publications", training: "Training", interests: "Interests" };
+const COMPACT = Object.fromEntries(Object.entries(HEADINGS).map(([k, re]) => [k, new RegExp(re.source.replace(/\\s\+/g, "\\s*"), "i")]));
+/** "P R O F E S S I O N A L  S U M M A R Y" -> "Summary" when it is clearly a section heading. */
+function unspace(line: string): string {
+  const parts = line.trim().split(/\s+/);
+  if (parts.length < 5 || parts.filter((x) => x.length === 1).length / parts.length < 0.8) return line;
+  const compact = parts.join("").replace(/[:\-–—_]+$/, "");
+  const hit = Object.keys(COMPACT).find((k) => COMPACT[k].test(compact));
+  return hit ? HEADING_NAME[hit] : line;
+}
+
 export function normalizeText(t: string): string {
-  return t.replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  return t.replace(/\r/g, "").split("\n").map(unspace).join("\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 export function detectSections(text: string): Record<string, string> {

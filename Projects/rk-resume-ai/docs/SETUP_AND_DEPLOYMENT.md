@@ -21,7 +21,7 @@ It builds the site (public values only), uploads server secrets to Cloudflare (`
 Log in → Credits & Billing → Buy. Use test card `4100 2800 0000 1007`, CVV `123`, expiry `12/26`, or UPI `test@razorpay`. Credits appear after the server verifies the signature and re-checks the payment with Razorpay. No real money moves with test keys.
 
 ## 5. The database file
-All data is one `db.json` in the private repo; each change is a commit. The **Admin** page (visible only to `ADMIN_EMAILS`) lists users and tables and can delete users or records — deletes are written to `db.json` immediately and recorded in the audit log.
+All data is one `db.json` in the private repo; each change is a commit. The **Admin** page (visible only to `ADMIN_EMAILS`) lists users; open one to see all their data, add or remove credits, change their plan and free allowances, upload or delete their resumes and records, or delete the user. Every change is written immediately and recorded in the audit log.
 
 **Know the limits of this choice:** every write is a GitHub API call (about 1 s), concurrent writes are retried, and a single JSON file suits hundreds of users, not thousands. Resume text and emails live in that repo: keep it private, keep the token scoped, and don't add collaborators you don't trust. When you outgrow it, the storage layer (`api/src/store.ts`) is the only file to replace.
 

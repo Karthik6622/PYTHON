@@ -1,14 +1,15 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowRight, Copy, Download, FileText, Rocket, ShieldCheck, Sparkles, Trash2, Upload } from "lucide-react";
+import { ArrowRight, Copy, Download, FileText, Minus, Plus, Rocket, ShieldCheck, Sparkles, Trash2, Upload } from "lucide-react";
 import { api, config, saveFile, supabase } from "@/lib/api";
 import { PRICES, money } from "@/lib/geo";
 import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
-import { AgentProgress, Card, CreditTag, Empty, ScoreRing, Skeleton, Title, useLoad, useStreamJob } from "./ui";
+import { AgentProgress, Card, CreditTag, Empty, Modal, ScoreRing, Skeleton, Title, useLoad, useStreamJob } from "./ui";
+import { ImprovePanel } from "./improver";
 
-const ATS_STEPS = ["Reading your resume", "Scoring structure & contact", "Checking keywords & wording", "AI review", "Compiling your report"];
-const CATS: Record<string, string> = { parsing: "Parsing", structure: "Structure", completeness: "Completeness", keywords: "Keywords", clarity: "Clarity" };
+const ATS_STEPS = ["Reading your resume", "Checking structure & contact details", "Checking keywords & wording", "Writing your advice", "Preparing your report"];
+const CATS: Record<string, string> = { parsing: "Readability", structure: "Sections", completeness: "Completeness", keywords: "Content & keywords", clarity: "Clarity" };
 const SEV: Record<string, string> = { high: "text-[#ff8c8c] border-[#ff8c8c]/40", medium: "text-[#ffd37d] border-[#ffd37d]/40", low: "text-[#7dffb0] border-[#7dffb0]/40" };
 
 /* ================================================================= ATS report */
@@ -77,7 +78,7 @@ export function Resumes() {
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
-  const bestScore = (id: string) => analyses.data?.find((a) => a.resume_id === id)?.score;
+  const bestScore = (id: string) => analyses.data?.find((a) => a.resume_id === id && a.kind !== "job")?.score;
 
   const analyze = useCallback(async (r: any) => {
     setActive(r); setReport(null);
@@ -100,7 +101,7 @@ export function Resumes() {
 
   async function open(r: any) {
     setActive(r); setReport(null);
-    const latest = analyses.data?.find((a) => a.resume_id === r.id);
+    const latest = analyses.data?.find((a) => a.resume_id === r.id && a.kind !== "job");
     if (latest) setReport(await api(`/analyses/${latest.id}`));
     else await analyze(r);
   }
@@ -108,7 +109,7 @@ export function Resumes() {
   const busy = !!uploading || job.running;
   const atsTag = (me?.tier ?? 0) >= 1 ? <CreditTag className="ml-1" /> : (me?.free_ats_remaining ?? 0) > 0 ? <CreditTag free={`AI-reviewed check — ${me.free_ats_remaining} free left`} className="ml-1" /> : <CreditTag free="Instant rule-based review — always free" className="ml-1" />;
   return (<>
-    <Title sub={(me?.tier ?? 0) >= 1 ? "Drop your resume — we read it completely, then the AI-reviewed ATS check runs automatically (1 credit)." : "Drop your resume — we read it completely, then the ATS check runs automatically."} right={<span className="flex items-center gap-2 text-xs"><span className="muted">ATS check:</span>{atsTag}</span>}>Resume Lab</Title>
+    <Title sub="Upload your resume (PDF or Word). We read every page and give you an ATS score out of 100 with a clear list of fixes. The score is the same whether you upload PDF or DOCX — only the content counts." right={<span className="flex items-center gap-2 text-xs"><span className="muted">Cost:</span>{atsTag}</span>}>ATS Resume Checker</Title>
     <div
       className={cn("dropzone glass cursor-pointer rounded-3xl p-8 text-center md:p-12", over && "over")}
       onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
@@ -116,16 +117,16 @@ export function Resumes() {
       onClick={() => !busy && input.current?.click()} role="button" tabIndex={0} onKeyDown={(e) => e.key === "Enter" && !busy && input.current?.click()}>
       <div className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-gradient-to-br from-[#c6ff3d] to-[#35e8ff] text-[#04110a] shadow-[0_0_40px_-6px_rgba(53,232,255,.8)]"><Upload size={28} /></div>
       <h2 className="mt-4 text-xl font-bold">Drag &amp; drop your resume here</h2>
-      <p className="muted mt-1 text-sm">PDF, DOCX, PNG or JPG · up to 5 MB · scanned resumes are read with AI vision</p>
+      <p className="muted mt-1 text-sm">PDF, DOCX, PNG or JPG · up to 5 MB · photos of resumes are read automatically</p>
       <button className="btn btn-primary mt-5" disabled={busy} onClick={(e) => { e.stopPropagation(); input.current?.click(); }}>{busy ? "Working…" : "Choose file"}</button>
       <input ref={input} type="file" hidden accept=".pdf,.docx,.png,.jpg,.jpeg" onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} />
     </div>
 
     {uploading && <div className="mt-5"><AgentProgress pct={9} label={`Uploading and reading ${uploading}…`} steps={["Uploading file", "Reading every page", "Detecting sections"]} title="Reading your resume" /></div>}
-    {!uploading && job.running && <div className="mt-5"><AgentProgress pct={job.pct} label={job.label} steps={ATS_STEPS} title="ATS analysis" /></div>}
-    {report && !job.running && <div className="mt-6"><div className="mb-3 flex items-center gap-2"><span className="chip text-[#c6ff3d]"><span className="pulse-dot" />Analysis complete</span><b className="truncate">{active?.filename}</b></div><AtsReport a={report} />
+    {!uploading && job.running && <div className="mt-5"><AgentProgress pct={job.pct} label={job.label} steps={ATS_STEPS} title="Checking your resume" /></div>}
+    {report && !job.running && <div className="mt-6"><div className="mb-3 flex items-center gap-2"><span className="chip text-[#c6ff3d]">✓ Check complete</span><b className="truncate">{active?.filename}</b></div><AtsReport a={report} />
       <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto]"><button className="glass glow-card flex items-center justify-between gap-4 p-5 text-left !border-[#c6ff3d]/40" onClick={() => go("improver", { resume: active?.id })}><span><b className="text-lg neon">Improve my resume →</b><span className="muted mt-1 block text-sm">See exactly what to fix, apply each improvement in one click and download the upgraded resume.</span></span><Sparkles className="shrink-0 text-[#c6ff3d]" /></button>
-        <div className="flex flex-wrap items-center gap-2"><button className="btn" onClick={() => go("radar", { resume: active?.id })}>Find jobs</button><button className="btn" onClick={() => go("naukri", { resume: active?.id })}>Naukri profile</button></div></div></div>}
+        <div className="flex flex-wrap items-center gap-2"><button className="btn" onClick={() => go("ats", { resume: active?.id })}>Match to a job</button><button className="btn" onClick={() => go("radar", { resume: active?.id })}>Find jobs</button></div></div></div>}
 
     <h2 className="mb-3 mt-10 text-lg font-bold">Your resumes</h2>
     <div className="space-y-3">{list.loading ? <Skeleton /> : list.data?.length ? list.data.map((r) => (
@@ -144,53 +145,56 @@ export function ResumePicker({ value, onChange }: { value: string; onChange: (v:
   const { data } = useLoad<any[]>("/resumes");
   useEffect(() => { if (!value && data?.length) onChange(data[0].id); }, [data]); // eslint-disable-line
   if (!data) return <div className="skeleton h-11" />;
-  if (!data.length) return <p className="muted text-sm">Upload a resume first in the Resume Lab.</p>;
+  if (!data.length) return <p className="muted text-sm">Upload a resume first in the ATS Resume Checker.</p>;
   return <select className="input" value={value} onChange={(e) => onChange(e.target.value)} aria-label="Resume">{data.map((r) => <option key={r.id} value={r.id}>{r.filename}</option>)}</select>;
 }
 
 export function Analyzer() {
-  const { me, go: nav } = useApp();
-  const [rid, setRid] = useState(""); const [jd, setJd] = useState(""); const [title, setTitle] = useState(""); const [res, setRes] = useState<any>(null);
+  const { me, go: nav, nav: route } = useApp();
+  const [rid, setRid] = useState<string>(route.arg?.resume || ""); const [jd, setJd] = useState(""); const [title, setTitle] = useState("");
+  const [res, setRes] = useState<any>(null);
+  const [live, setLive] = useState<number | null>(null);
   const job = useStreamJob();
+  const history = useLoad<any[]>("/analyses");
   const paid = (me?.tier ?? 0) >= 1;
   const ready = !!rid && (title.trim().length >= 2 || jd.trim().length >= 40);
-  async function run() { setRes(null); const r = await job.run("/jobs/ats", { resume_id: rid, job_description: jd.trim(), job_title: title.trim() }); if (r) setRes(await api(`/analyses/${r.analysis_id}`)); }
-  const kd = res?.report?.keyword_detail || {};
+  const past = (history.data || []).filter((a) => a.kind === "job" && a.resume_id === rid);
+  async function open(id: string) { setRes(null); setLive(null); try { setRes(await api(`/analyses/${id}`)); } catch { /* handled by toast */ } }
+  async function run() {
+    setRes(null); setLive(null);
+    const r = await job.run("/jobs/ats", { resume_id: rid, job_description: jd.trim(), job_title: title.trim() });
+    if (r) { await open(r.analysis_id); history.reload(); }
+  }
+  useEffect(() => { setRes(null); setLive(null); }, [rid]);
   const general = res?.report?.general_score;
+  const onChange = useCallback((v: any) => setLive(v.score), []);
   return (<>
-    <Title sub="Score your resume for a specific role. Enter the job title, and paste the job description for the most accurate result.">Job-targeted ATS check</Title>
+    <Title sub="Check how well your resume matches ONE specific job. You get a job match score, the skills the job asks for, and job-specific improvements you can apply right here. This is separate from your general ATS score.">Job Match Checker</Title>
     <Card className="space-y-3">
-      <ResumePicker value={rid} onChange={setRid} />
-      <label className="block"><span className="muted text-xs">Job title</span><input className="input mt-1" placeholder="e.g. Automation Test Engineer" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={160} /></label>
-      <label className="block"><span className="muted text-xs">Job description (recommended)</span><textarea className="input mt-1 min-h-32" placeholder="Paste the full job description from the posting for the most accurate keyword match" value={jd} onChange={(e) => setJd(e.target.value)} maxLength={20000} /></label>
+      <div className="grid gap-3 md:grid-cols-2">
+        <div><span className="muted text-xs">Resume</span><ResumePicker value={rid} onChange={setRid} /></div>
+        <label className="block"><span className="muted text-xs">Job title</span><input className="input mt-1" placeholder="e.g. Automation Test Engineer" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={160} /></label>
+      </div>
+      <label className="block"><span className="muted text-xs">Job description (recommended — paste the full posting for the most accurate result)</span><textarea className="input mt-1 min-h-32" placeholder="Paste the job description here" value={jd} onChange={(e) => setJd(e.target.value)} maxLength={20000} /></label>
       {jd.trim().length > 0 && jd.trim().length < 40 && <p className="text-xs text-[#ffd37d]">That description is very short, so we will mainly use the job title. Paste the full posting for a precise match.</p>}
       <div className="flex flex-wrap items-center gap-3">
-        <button className="btn btn-primary" disabled={!ready || job.running || !paid} onClick={run}><Rocket size={16} />Analyze for this job</button>
+        <button className="btn btn-primary" disabled={!ready || job.running || !paid} onClick={run}><Rocket size={16} />Check job match</button>
         {paid ? <CreditTag /> : <span className="muted text-xs">Available on paid plans. <button className="text-[#35e8ff]" onClick={() => nav("billing")}>See plans</button></span>}
         {!ready && <span className="muted text-xs">Enter a job title or paste a description to continue.</span>}
       </div>
+      {past.length > 0 && <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3"><span className="muted text-xs">Your earlier job checks:</span>{past.slice(0, 8).map((a) => <button key={a.id} className={cn("chip cursor-pointer", res?.id === a.id && "!border-[#35e8ff] text-[#35e8ff]")} onClick={() => open(a.id)}>{a.job_title || "Job"} <span className="font-mono">{a.score}</span></button>)}</div>}
     </Card>
-    {job.running && <div className="mt-5"><AgentProgress pct={job.pct} label={job.label} steps={["Reading your resume", "Understanding the role", "Scoring keywords & structure", "AI review", "Compiling your report"]} title="Job-targeted analysis" /></div>}
+    {job.running && <div className="mt-5"><AgentProgress pct={job.pct} label={job.label} steps={["Reading your resume", "Understanding the job", "Matching skills & keywords", "Writing your advice", "Preparing your report"]} title="Checking your job match" /></div>}
     {res && !job.running && <div className="mt-6 space-y-5">
-      <Card className="hud">
-        <div className="flex flex-wrap items-center gap-6">
-          <ScoreRing score={res.score} size={120} />
-          <div className="min-w-[220px] flex-1">
-            <b className="text-lg">Match for {res.report?.job_title || title || "this role"}</b>
-            {general !== undefined && <p className="muted mt-1 text-sm">Your general ATS score is <b className="text-white">{general}</b>. For this role it is <b className="text-white">{res.score}</b> — the difference comes only from how well your resume covers this job&apos;s keywords.</p>}
-            {kd.required_coverage !== null && kd.required_coverage !== undefined && <div className="mt-3"><div className="flex justify-between text-xs"><span>Required skills covered</span><span className="font-mono">{kd.required_coverage}%</span></div><div className="bar !h-2"><i style={{ width: `${kd.required_coverage}%` }} /></div></div>}
-          </div>
+      <Card className="hud flex flex-wrap items-center gap-6">
+        <ScoreRing score={live ?? res.score} size={110} label="job match" />
+        <div className="min-w-[220px] flex-1">
+          <b className="text-lg">Match for {res.report?.job_title || title || "this job"}</b>
+          <p className="muted mt-1 text-sm">Job match score when checked: <b className="text-white">{res.score}</b>{live !== null && live !== res.score && <> · now <b className="text-[#c6ff3d]">{live}</b> after your improvements</>}.{general !== undefined && <> Your general ATS score is <b className="text-white">{general}</b> — the difference comes from how well your resume covers this job&apos;s skills.</>}</p>
         </div>
-        {(kd.matching?.length > 0 || kd.missing_required?.length > 0) && <div className="mt-5 grid gap-4 md:grid-cols-2">
-          <div><div className="muted text-xs">Already in your resume</div><div className="mt-1.5 flex flex-wrap gap-1.5">{(kd.matching || []).map((s: string) => <span key={s} className="chip text-[#c6ff3d]">✓ {s}</span>)}</div></div>
-          <div><div className="muted text-xs">Asked for, not found in your resume</div><div className="mt-1.5 flex flex-wrap gap-1.5">{[...(kd.missing_required || []), ...(kd.missing_preferred || [])].slice(0, 16).map((s: string) => <span key={s} className="chip text-[#ffd37d]">{s}</span>)}</div>
-            <p className="muted mt-2 text-xs">Add these only if you genuinely have the experience — honest keywords get past ATS and survive the interview.</p></div>
-        </div>}
       </Card>
-      <button className="glass glow-card flex w-full items-center justify-between gap-4 p-5 text-left !border-[#c6ff3d]/40" onClick={() => nav("improver", { resume: rid, jd: jd.trim().length >= 40 ? jd : `${title}\n${jd}`.trim() })}>
-        <span><b className="text-lg neon">Tailor my resume to this job →</b><span className="muted mt-1 block text-sm">Apply job-specific improvements in one click, see the score rise, and download the tailored resume.</span></span><Sparkles className="shrink-0 text-[#c6ff3d]" />
-      </button>
-      <AtsReport a={res} />
+      <ImprovePanel key={res.id} rid={rid} analysisId={res.id} onChange={onChange} />
+      <details className="glass p-4"><summary className="cursor-pointer text-sm font-semibold">Detailed report and written advice</summary><div className="mt-4"><AtsReport a={res} /></div></details>
     </div>}
   </>);
 }
@@ -244,8 +248,8 @@ export function Billing() {
     } catch (e) { setBusyPlan(""); guard(e); }
   }
   return (<>
-    <Title sub={`Prices shown in ${currency} for your country — change it from the top-right picker. Cards, UPI, net banking and wallets are supported.`}>Credits &amp; Billing</Title>
-    <Card className="mb-6"><div className="flex flex-wrap items-center gap-8"><div><div className="muted text-sm">Plan</div><b className="capitalize">{me?.plan}</b></div><div><div className="muted text-sm">Credits</div><b className="text-2xl text-[#c6ff3d]">{me?.credits ?? 0}</b></div><div><div className="muted text-sm">Valid until</div><b>{me?.credits_expire_at ? new Date(me.credits_expire_at).toLocaleDateString() : "—"}</b></div><div><div className="muted text-sm">Free job applies left</div><b>{me?.free_applies ?? 0}</b></div>{(me?.tier ?? 0) === 0 && <p className="ml-auto max-w-sm text-sm text-[#ffd37d]">You are on the Free plan. One small pack unlocks AI rewrites, job-targeted ATS and fit checks.</p>}</div></Card>
+    <Title sub={`Prices shown in ${currency} for your country — change it from the top-right picker. Cards, UPI, net banking and wallets are supported. One-time payments, no subscription.`}>Plans &amp; Credits</Title>
+    <Card className="mb-6"><div className="flex flex-wrap items-center gap-8"><div><div className="muted text-sm">Plan</div><b className="capitalize">{me?.plan}</b></div><div><div className="muted text-sm">Credits</div><b className="text-2xl text-[#c6ff3d]">{me?.credits ?? 0}</b></div><div><div className="muted text-sm">Valid until</div><b>{me?.credits_expire_at ? new Date(me.credits_expire_at).toLocaleDateString() : "—"}</b></div><div><div className="muted text-sm">Free job applies left</div><b>{me?.free_applies ?? 0}</b></div>{(me?.tier ?? 0) === 0 && <p className="ml-auto max-w-sm text-sm text-[#ffd37d]">You are on the Free plan. One small pack unlocks AI rewrites, job match checks, fit checks and all premium templates.</p>}</div></Card>
     {plans.loading ? <Skeleton /> : <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{plans.data?.plans?.filter((p: any) => p.price_inr > 0).map((p: any) => {
       const price = PRICES[p.id]?.[currency] ?? p.prices?.[currency] ?? 0;
       const popular = p.id === "professional";
@@ -260,7 +264,7 @@ export function Billing() {
         <ul className="mt-3 flex-1 space-y-1.5 text-sm">{p.features.map((f: string) => <li key={f} className="flex gap-2"><span className="text-[#c6ff3d]">✓</span><span className="text-white/85">{f}</span></li>)}</ul>
         <button className="btn btn-primary mt-4 w-full" disabled={!plans.data.payments_enabled || !!busyPlan} onClick={() => buy(p.id)}>{busyPlan === p.id ? "Opening checkout…" : plans.data.payments_enabled ? `Get ${p.credits} credits` : "Payments not enabled"}</button></Card>); })}</div>}
     <Card className="mt-6"><h2 className="font-semibold">What a credit gets you</h2>
-      <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">{[["AI-reviewed ATS check", "1 credit"], ["Job-targeted ATS check", "1 credit"], ["AI fit check on a live job", "1 credit"], ["AI rewrite in the Resume Improver", "1 credit"], ["Naukri profile, generated or refreshed", "1 credit"], ["5 more job applies", "1 credit"], ["Free Improver fixes, instant ATS score, builder AI on paid plans", "Free"]].map(([a, c]) => <div key={a} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[.03] px-3 py-2"><span>{a}</span><span className={cn("chip shrink-0 whitespace-nowrap !py-0.5 font-mono text-[11px]", c === "Free" ? "text-[#c6ff3d]" : "text-[#ffb84d]")}>{c}</span></div>)}</div>
+      <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">{[["AI-reviewed ATS check", "1 credit"], ["Job Match Checker", "1 credit"], ["AI fit check on a live job", "1 credit"], ["AI rewrite in the Resume Improver", "1 credit"], ["Naukri profile, created or refreshed", "1 credit"], ["5 more job applies", "1 credit"], ["Signature resume templates (first download)", "2–3 credits"], ["Free Improver fixes, instant ATS score, adding skills", "Free"]].map(([a, c]) => <div key={a} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[.03] px-3 py-2"><span>{a}</span><span className={cn("chip shrink-0 whitespace-nowrap !py-0.5 font-mono text-[11px]", c === "Free" ? "text-[#c6ff3d]" : "text-[#ffb84d]")}>{c}</span></div>)}</div>
       <p className="muted mt-3 text-xs">{plans.data?.policy} If an AI action fails, its credit is returned automatically.</p></Card>
     <Card className="mt-6"><h2 className="font-semibold">Credit history</h2>{bill.data?.transactions?.length ? <div className="mt-2 max-h-80 overflow-auto"><table className="w-full text-sm"><tbody>{bill.data.transactions.map((l: any) => <tr key={l.id} className="border-t border-white/10"><td className="muted py-1.5 pr-3 font-mono text-xs">{new Date(l.at).toLocaleString()}</td><td>{l.label}</td><td className={cn("text-right font-mono", l.change > 0 ? "text-[#c6ff3d]" : "text-[#ffb84d]")}>{l.change > 0 ? `+${l.change}` : l.change}</td><td className="muted pl-3 text-right font-mono text-xs">bal {l.balance_after}</td></tr>)}</tbody></table></div> : <p className="muted mt-2 text-sm">No credit activity yet.</p>}</Card>
     <Card className="mt-6"><h2 className="font-semibold">Payment history</h2>{bill.data?.payments?.length ? <table className="mt-2 w-full text-sm"><tbody>{bill.data.payments.map((p: any) => <tr key={p.id} className="border-t border-white/10"><td className="muted py-1.5">{new Date(p.created_at).toLocaleDateString()}</td><td className="capitalize">{p.plan}</td><td>{money(p.amount_inr, p.currency)}</td><td className="capitalize">{p.status}</td></tr>)}</tbody></table> : <p className="muted mt-2 text-sm">No payments yet.</p>}</Card>
@@ -284,20 +288,92 @@ export function SettingsPane() {
 }
 
 /* ================================================================= Admin */
+const when = (s?: string) => (s ? new Date(s).toLocaleString() : "—");
+
+function AdminUser({ id, onBack, onChanged }: { id: string; onBack: () => void; onChanged: () => void }) {
+  const { notify, guard } = useApp();
+  const u = useLoad<any>(`/admin/users/${id}`);
+  const [amount, setAmount] = useState(5); const [reason, setReason] = useState("");
+  const [edit, setEdit] = useState<any>(null);
+  const [text, setText] = useState<{ name: string; text: string } | null>(null);
+  const [busy, setBusy] = useState("");
+  const file = useRef<HTMLInputElement>(null);
+  const p = u.data?.profile;
+  useEffect(() => { if (p) setEdit({ tier: p.tier, free_ats: p.free_ats, free_applies: p.free_applies, free_ai: p.free_ai, free_dl: p.free_dl }); }, [p?.id, p?.tier, p?.free_ats, p?.free_applies, p?.free_ai, p?.free_dl]); // eslint-disable-line
+  const done = (msg: string) => { notify(msg); u.reload(); onChanged(); };
+  async function credit(sign: 1 | -1) {
+    const n = Math.abs(Math.trunc(amount)); if (!n) return;
+    if (sign < 0 && !confirm(`Remove ${n} credits from ${p.email}?`)) return;
+    setBusy("credits");
+    try { const r = await api(`/admin/users/${id}/credits`, { method: "POST", json: { change: sign * n, reason } }); done(`Credits now ${r.credits}`); setReason(""); } catch (e) { guard(e); } finally { setBusy(""); }
+  }
+  async function saveEdit() { setBusy("edit"); try { await api(`/admin/users/${id}`, { method: "PATCH", json: edit }); done("User updated"); } catch (e) { guard(e); } finally { setBusy(""); } }
+  async function del(table: string, rid: string, label: string) { if (!confirm(`Delete this ${label}? This cannot be undone.`)) return; try { await api(`/admin/records/${table}/${encodeURIComponent(rid)}`, { method: "DELETE" }); done(`${label[0].toUpperCase() + label.slice(1)} deleted`); } catch (e) { guard(e); } }
+  async function delUser() { if (!confirm(`Delete ${p.email} and ALL their data? This cannot be undone.`)) return; try { await api(`/admin/users/${id}`, { method: "DELETE" }); notify("User deleted"); onChanged(); onBack(); } catch (e) { guard(e); } }
+  async function upload(f?: File | null) { if (!f) return; setBusy("upload"); try { const fd = new FormData(); fd.append("file", f); await api(`/admin/users/${id}/resumes`, { method: "POST", body: fd }); done("Resume added to this user"); } catch (e) { guard(e); } finally { setBusy(""); } }
+  async function read(r: any) { try { const d = await api(`/admin/users/${id}/resumes/${r.id}`); setText({ name: r.filename, text: d.text }); } catch (e) { guard(e); } }
+
+  if (u.loading && !u.data) return <Skeleton rows={3} />;
+  if (!p) return <Card><p className="muted text-sm">{u.error || "User not found."}</p><button className="btn mt-3" onClick={onBack}>Back to users</button></Card>;
+  const d = u.data;
+  const Row = ({ children, onDelete }: { children: React.ReactNode; onDelete?: () => void }) => <li className="flex items-center justify-between gap-3 border-t border-white/10 py-2 text-sm"><div className="min-w-0">{children}</div>{onDelete && <button className="btn !p-1.5 text-red-500" aria-label="Delete" onClick={onDelete}><Trash2 size={13} /></button>}</li>;
+  const List = ({ title, items, render }: { title: string; items: any[]; render: (x: any) => React.ReactNode }) => <Card><h3 className="font-semibold">{title} <span className="muted font-mono text-xs">({items.length})</span></h3>{items.length ? <ul className="mt-2 max-h-72 overflow-auto">{items.map(render)}</ul> : <p className="muted mt-2 text-sm">None.</p>}</Card>;
+  return (<>
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><button className="btn" onClick={onBack}>← All users</button><button className="btn text-red-500" onClick={delUser}><Trash2 size={14} />Delete user</button></div>
+    <Card className="hud"><div className="flex flex-wrap items-center gap-6">
+      <div className="min-w-[220px] flex-1"><h2 className="text-xl font-bold">{p.name || "—"}</h2><p className="muted text-sm">{p.email}</p><p className="muted mt-1 text-xs">Joined {when(p.created_at)} · Country {p.country || "—"}</p></div>
+      <div><div className="muted text-xs">Plan</div><b className="capitalize">{p.plan}</b></div>
+      <div><div className="muted text-xs">Credits</div><b className="text-2xl text-[#c6ff3d]">{p.credits}</b>{p.credits_expire_at && <div className="muted text-[11px]">valid until {new Date(p.credits_expire_at).toLocaleDateString()}</div>}</div>
+    </div></Card>
+    <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      <Card className="space-y-3"><h3 className="font-semibold">Add or remove credits</h3>
+        <div className="flex flex-wrap items-center gap-2"><input type="number" min={1} max={10000} className="input !w-28" value={amount} onChange={(e) => setAmount(Number(e.target.value))} aria-label="Credits" /><input className="input min-w-[160px] flex-1" placeholder="Reason (shown in the user's history)" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} /></div>
+        <div className="flex gap-2"><button className="btn btn-primary" disabled={busy === "credits" || amount < 1} onClick={() => credit(1)}><Plus size={14} />Add credits</button><button className="btn" disabled={busy === "credits" || amount < 1} onClick={() => credit(-1)}><Minus size={14} />Remove credits</button></div>
+        <p className="muted text-xs">Credits never go below zero. Every change is recorded in the user&apos;s credit history and the audit log.</p></Card>
+      {edit && <Card className="space-y-3"><h3 className="font-semibold">Plan and free allowances</h3>
+        <div className="grid grid-cols-2 gap-2 text-sm">
+          <label className="col-span-2 block"><span className="muted text-xs">Plan</span><select className="input mt-1" value={edit.tier} onChange={(e) => setEdit({ ...edit, tier: Number(e.target.value) })}>{["Free", "Starter", "Professional", "Premium"].map((n, i) => <option key={n} value={i}>{n}</option>)}</select></label>
+          {([["free_ats", "Free AI ATS checks"], ["free_applies", "Free job applies"], ["free_ai", "Free AI writing suggestions"], ["free_dl", "Free PDF downloads"]] as const).map(([k, l]) => <label key={k} className="block"><span className="muted text-xs">{l}</span><input type="number" min={0} className="input mt-1" value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: Number(e.target.value) })} /></label>)}
+        </div>
+        <button className="btn btn-primary" disabled={busy === "edit"} onClick={saveEdit}>Save changes</button></Card>}
+    </div>
+    <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      <Card><div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Resumes <span className="muted font-mono text-xs">({d.resumes.length})</span></h3><button className="btn !py-1 text-xs" disabled={busy === "upload"} onClick={() => file.current?.click()}>{busy === "upload" ? "Uploading…" : <><Upload size={13} />Add resume</>}</button><input ref={file} type="file" hidden accept=".pdf,.docx,.png,.jpg,.jpeg" onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} /></div>
+        {d.resumes.length ? <ul className="mt-2 max-h-72 overflow-auto">{d.resumes.map((r: any) => <Row key={r.id} onDelete={() => del("resumes", r.id, "resume")}><button className="truncate text-left hover:text-[#35e8ff]" onClick={() => read(r)}><b>{r.filename}</b></button><div className="muted text-xs">{r.words} words · {when(r.created_at)}</div></Row>)}</ul> : <p className="muted mt-2 text-sm">None.</p>}</Card>
+      <List title="ATS checks" items={d.analyses} render={(a) => <Row key={a.id} onDelete={() => del("analyses", a.id, "ATS check")}><b>{a.score}</b> <span className="muted text-xs">{a.mode === "job" ? `Job match — ${a.job_title}` : "General ATS"} · {when(a.created_at)}</span></Row>} />
+      <List title="Saved resume drafts" items={d.drafts} render={(v) => <Row key={v.id} onDelete={() => del("versions", v.id, "draft")}><b className="truncate">{v.title}</b><div className="muted text-xs">{v.template} · {when(v.updated_at)}</div></Row>} />
+      <List title="Improvement sessions" items={d.improve} render={(s) => <Row key={s.id} onDelete={() => del("improve", s.id, "improvement session")}><b>{s.applied} applied</b> <span className="muted text-xs">{s.job ? `for ${s.job}` : "general"} · {when(s.updated_at)}</span></Row>} />
+      <List title="Naukri profiles" items={d.naukri} render={(n) => <Row key={n.id} onDelete={() => del("naukri", n.id, "Naukri profile")}><b>{n.name || "Profile"}</b><div className="muted truncate text-xs">{n.headline}</div></Row>} />
+      <List title="Job fit checks" items={d.matches} render={(m) => <Row key={m.id} onDelete={() => del("matches", m.id, "job fit check")}><b>{m.score}%</b> <span className="muted text-xs">{m.job_title} · {when(m.created_at)}</span></Row>} />
+      <List title="Payments" items={d.payments} render={(x) => <Row key={x.id}><b>{money(x.amount, x.currency || "INR")}</b> <span className="muted text-xs capitalize">{x.status} · {when(x.created_at)}</span></Row>} />
+      <List title="Credit history" items={d.ledger} render={(l) => <Row key={l.id}><span className="font-mono text-xs">{l.change > 0 ? `+${l.change}` : l.change}</span> <span className="text-xs">{l.type}{l.note ? ` — ${l.note}` : ""}</span> <span className="muted text-xs">· balance {l.balance_after} · {when(l.at)}</span></Row>} />
+    </div>
+    <Modal open={!!text} onClose={() => setText(null)} wide><h2 className="pr-8 text-lg font-bold">{text?.name}</h2><pre className="mt-3 max-h-[70vh] overflow-auto whitespace-pre-wrap rounded-xl bg-white/5 p-4 text-xs">{text?.text}</pre></Modal>
+  </>);
+}
+
 export function Admin() {
   const { notify, guard } = useApp();
-  const ov = useLoad<any>("/admin/overview"); const hl = useLoad<any>("/admin/health"); const fl = useLoad<any>("/admin/failures");
+  const ov = useLoad<any>("/admin/overview"); const hl = useLoad<any>("/admin/health");
   const data = useLoad<any>("/admin/data");
+  const [sel, setSel] = useState("");
+  const [q, setQ] = useState("");
   const [table, setTable] = useState<string>(""); const [rows, setRows] = useState<any[] | null>(null);
   async function open(t: string) { setTable(t); setRows(null); try { setRows(await api(`/admin/table/${t}`)); } catch (e) { guard(e); } }
-  async function delUser(u: any) { if (!confirm(`Delete ${u.email} and ALL their data? This is written to the database files immediately.`)) return; try { await api(`/admin/users/${u.id}`, { method: "DELETE" }); notify("User deleted"); data.reload(); ov.reload(); } catch (e) { guard(e); } }
-  async function delRow(id: string) { if (!confirm("Delete this record? This is written to the database files immediately.")) return; try { await api(`/admin/records/${table}/${id}`, { method: "DELETE" }); notify("Record deleted"); open(table); data.reload(); ov.reload(); } catch (e) { guard(e); } }
-  return (<><Title sub="Operational overview and database browser. Deletes are applied to the database files immediately and audited. Access is enforced server-side.">Admin</Title>
-    <div className="grid gap-4 md:grid-cols-2">{[["Overview", ov], ["System health", hl], ["Recent failures", fl]].map(([t, q]: any) => <Card key={t}><h2 className="font-semibold">{t}</h2>{q.loading ? <Skeleton rows={1} /> : <pre className="muted mt-2 overflow-auto text-xs">{JSON.stringify(q.data, null, 2)}</pre>}</Card>)}</div>
-    <Card className="mt-6"><h2 className="font-semibold">Users</h2>{data.loading ? <Skeleton rows={1} /> : <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="muted"><tr><th>Email</th><th>Plan</th><th>Credits</th><th>Resumes</th><th /></tr></thead><tbody>{data.data?.users?.map((u: any) => <tr key={u.id} className="border-t border-white/10"><td className="py-1.5">{u.email}</td><td className="capitalize">{u.plan}</td><td>{u.credits}</td><td>{u.resumes}</td><td className="text-right"><button className="btn py-1 text-red-600" onClick={() => delUser(u)}><Trash2 size={13} />Delete</button></td></tr>)}</tbody></table></div>}</Card>
-    <Card className="mt-6"><h2 className="font-semibold">Database tables</h2>
+  async function delRow(id: string) { if (!confirm("Delete this record? This cannot be undone.")) return; try { await api(`/admin/records/${table}/${encodeURIComponent(id)}`, { method: "DELETE" }); notify("Record deleted"); open(table); data.reload(); ov.reload(); } catch (e) { guard(e); } }
+  const reloadAll = () => { data.reload(); ov.reload(); };
+  if (sel) return (<><Title sub="Everything about this user. Changes are saved immediately and recorded in the audit log.">Manage user</Title><AdminUser id={sel} onBack={() => setSel("")} onChanged={reloadAll} /></>);
+  const users = (data.data?.users || []).filter((u: any) => !q || `${u.email} ${u.name}`.toLowerCase().includes(q.toLowerCase()));
+  const o = ov.data || {};
+  return (<><Title sub="Manage users, their credits, plans, resumes and data. Access is checked on the server; every change is recorded in the audit log.">Admin</Title>
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{[["Users", o.users], ["Resumes", o.resumes], ["Paid payments", o.paid_payments], ["Revenue (INR)", o.revenue_inr], ["ATS checks", o.analyses], ["Job fit checks", o.matches], ["Orders", o.orders], ["Credits outstanding", o.credits_outstanding]].map(([k, v]) => <div key={k as string} className="glass p-4"><div className="muted text-xs">{k}</div><div className="mt-1 text-2xl font-extrabold">{v ?? "—"}</div></div>)}</div>
+    <Card className="mt-4"><h2 className="font-semibold">System health</h2><div className="mt-2 flex flex-wrap gap-2 text-xs">{Object.entries<any>(hl.data || {}).map(([k, v]) => <span key={k} className={cn("chip", v === true || v === "ok" ? "text-[#c6ff3d]" : v === false ? "text-[#ff8c8c]" : "")}>{k.replace(/_/g, " ")}: {String(v)}</span>)}</div></Card>
+    <Card className="mt-6"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-semibold">Users <span className="muted font-mono text-xs">({users.length})</span></h2><input className="input !w-64" placeholder="Search by email or name" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      {data.loading ? <Skeleton rows={1} /> : <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="muted"><tr><th className="py-1.5">Email</th><th>Name</th><th>Plan</th><th>Credits</th><th>Resumes</th><th>Joined</th><th /></tr></thead><tbody>{users.map((u: any) => <tr key={u.id} className="cursor-pointer border-t border-white/10 hover:bg-white/[.04]" onClick={() => setSel(u.id)}><td className="py-2">{u.email}</td><td>{u.name}</td><td className="capitalize">{u.plan}</td><td className="font-mono">{u.credits}</td><td>{u.resumes}</td><td className="muted text-xs">{new Date(u.created_at).toLocaleDateString()}</td><td className="text-right"><button className="btn !py-1 text-xs">Manage</button></td></tr>)}</tbody></table></div>}</Card>
+    <details className="glass mt-6 p-4"><summary className="cursor-pointer font-semibold">Raw database tables</summary>
       <div className="mt-3 flex flex-wrap gap-2">{Object.entries(data.data?.tables || {}).filter(([k]) => k !== "users").map(([k, n]: any) => <button key={k} className={cn("btn", table === k && "!border-[#35e8ff]")} onClick={() => open(k)}>{k} ({n})</button>)}</div>
-      {table && (rows ? (rows.length ? <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-xs"><tbody>{rows.map((r) => <tr key={r.id} className="border-t border-white/10 align-top"><td className="py-1.5 pr-3"><pre className="muted max-w-xl whitespace-pre-wrap break-all">{JSON.stringify(r)}</pre></td><td><button className="btn py-1 text-red-600" onClick={() => delRow(r.id)}><Trash2 size={13} /></button></td></tr>)}</tbody></table></div> : <p className="muted mt-3 text-sm">No records.</p>) : <div className="skeleton mt-4 h-20" />)}</Card></>);
+      {table && (rows ? (rows.length ? <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-xs"><tbody>{rows.map((r) => <tr key={r.id} className="border-t border-white/10 align-top"><td className="py-1.5 pr-3"><pre className="muted max-w-xl whitespace-pre-wrap break-all">{JSON.stringify(r)}</pre></td><td><button className="btn py-1 text-red-500" onClick={() => delRow(r.id)}><Trash2 size={13} /></button></td></tr>)}</tbody></table></div> : <p className="muted mt-3 text-sm">No records.</p>) : <div className="skeleton mt-4 h-20" />)}</details>
+  </>);
 }
 
 /* ================================================================= Overview */
@@ -309,28 +385,27 @@ export function Overview() {
   const c = data?.counts || {};
   const first = (me?.name || "").split(" ")[0];
   const steps: [string, string, boolean, string][] = [
-    ["Upload your resume", "We read it completely and run the ATS check automatically.", (c.resumes ?? 0) > 0, "resumes"],
-    ["Improve your resume", "Apply free and premium fixes and watch your ATS score rise.", (c.improved ?? 0) > 0, "improver"],
-    ["Find jobs that fit", "Live listings matched to your title and skills.", (c.matches ?? 0) > 0, "radar"],
-    ["Build your Naukri-style profile", "Photo, headline, skills and employment, ready to copy.", (c.naukri ?? 0) > 0, "naukri"],
-    ["Polish it in the AI Resume Builder", "Live ATS meter and AI suggestions on every section.", false, "builder"],
+    ["Check your ATS score", "Upload your resume in the ATS Resume Checker — the score appears in seconds.", (c.resumes ?? 0) > 0, "resumes"],
+    ["Improve your resume", "Apply the suggested fixes and watch your score rise.", (c.improved ?? 0) > 0, "improver"],
+    ["Find jobs that fit", "Live openings matched to your title and skills.", (c.matches ?? 0) > 0, "radar"],
+    ["Build your Naukri profile", "Photo, headline, skills and employment — ready to paste.", (c.naukri ?? 0) > 0, "naukri"],
+    ["Polish it in the Resume Builder", "Edit any section with AI help and download a clean PDF.", false, "builder"],
   ];
   const done = steps.filter((s) => s[2]).length;
-  const next = steps.find((s) => !s[2]) || steps[4];
   return (<div>
     <div className="glass hud relative overflow-hidden p-6 md:p-9">
       <div className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full bg-[#8b5cf6]/30 blur-[90px]" />
-      <div className="font-mono text-xs font-semibold text-[#35e8ff]">● {(me?.plan || "free").toUpperCase()} WORKSPACE</div>
-      <h1 className="mt-2 text-3xl font-extrabold leading-tight md:text-5xl">Hey{first ? `, ${first}` : ""}.<br /><span className="neon">Let&apos;s get you shortlisted.</span></h1>
-      <p className="muted mt-3 max-w-xl text-sm">{done === 0 ? "Start by dropping your resume — your AI-reviewed ATS check is free." : `Setup ${done}/${steps.length} complete — keep the momentum going.`}</p>
-      <div className="mt-6 flex flex-wrap gap-3"><button className="btn btn-primary" onClick={() => go(next[3])}>{next[0]} <ArrowRight size={16} /></button><button className="btn" onClick={() => go("billing")}>{(me?.credits ?? 0) > 0 ? `${me.credits} credits left` : "Get credits"}</button></div>
+      <span className="chip text-xs capitalize text-[#35e8ff]">{me?.plan || "free"} plan</span>
+      <h1 className="mt-3 text-3xl font-extrabold leading-tight md:text-5xl">Hi{first ? ` ${first}` : ""}!<br /><span className="neon">Let&apos;s get you shortlisted.</span></h1>
+      <p className="muted mt-3 max-w-xl text-sm">{done === 0 ? "Start by checking your resume's ATS score — it is free and takes a few seconds." : `${done} of ${steps.length} steps done. Keep going!`}</p>
+      <div className="mt-6 flex flex-wrap gap-3"><button className="btn btn-primary" onClick={() => go("resumes")}>ATS Resume Checker <ArrowRight size={16} /></button><button className="btn" onClick={() => go("billing")}>{(me?.credits ?? 0) > 0 ? `${me.credits} credits left` : "Get credits"}</button></div>
     </div>
     <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      {[["Resumes", c.resumes ?? 0, "#35e8ff"], ["ATS analyses", c.analyses ?? 0, "#c6ff3d"], ["Job matches", c.matches ?? 0, "#8b5cf6"], ["Credits", me?.credits ?? 0, "#ffb84d"]].map(([k, v, col]) => <div key={k as string} className="glass glow-card p-5"><div className="muted text-sm">{k}</div><div className="mt-1 text-4xl font-extrabold" style={{ color: col as string }}>{v}</div></div>)}
+      {[["Resumes uploaded", c.resumes ?? 0, "#35e8ff"], ["ATS checks run", c.analyses ?? 0, "#c6ff3d"], ["Job fit checks", c.matches ?? 0, "#8b5cf6"], ["Credits left", me?.credits ?? 0, "#ffb84d"]].map(([k, v, col]) => <div key={k as string} className="glass glow-card p-5"><div className="muted text-sm">{k}</div><div className="mt-1 text-4xl font-extrabold" style={{ color: col as string }}>{v}</div></div>)}
     </div>
     <div className="mt-6 grid gap-6 lg:grid-cols-[1.4fr_1fr]">
       <Card>
-        <div className="flex items-center justify-between"><h2 className="text-xl font-bold">Your launch path</h2><span className="font-mono text-xs">{done}/{steps.length}</span></div>
+        <div className="flex items-center justify-between"><h2 className="text-xl font-bold">Your next steps</h2><span className="font-mono text-xs">{done}/{steps.length}</span></div>
         <div className="bar mt-3"><i style={{ width: `${Math.max(4, (done / steps.length) * 100)}%` }} /></div>
         <ul className="mt-4 space-y-2">{steps.map(([t, d, ok, id], i) => (
           <li key={t}><button onClick={() => go(id)} className="flex w-full items-center gap-3 rounded-xl border border-white/10 bg-white/[.03] p-3 text-left transition hover:border-[#35e8ff]/50 hover:bg-white/[.06]">
@@ -338,7 +413,7 @@ export function Overview() {
             <span><b className="block">{t}</b><span className="muted text-xs">{d}</span></span></button></li>))}</ul>
       </Card>
       <div className="space-y-6">
-        <Card><h2 className="text-xl font-bold">Quick actions</h2><div className="mt-3 flex flex-wrap gap-2">{[["resumes", "Upload resume"], ["radar", "Job radar"], ["builder", "Resume builder"], ["templates", "Templates"]].map(([id, l]) => <button key={id} className="btn" onClick={() => go(id)}>{l}</button>)}</div></Card>
+        <Card><h2 className="text-xl font-bold">Quick actions</h2><div className="mt-3 flex flex-wrap gap-2">{[["resumes", "Check ATS score"], ["ats", "Match to a job"], ["radar", "Find jobs"], ["builder", "Resume builder"], ["templates", "Resume templates"]].map(([id, l]) => <button key={id} className="btn" onClick={() => go(id)}>{l}</button>)}</div></Card>
         <Card><h2 className="text-xl font-bold">Recent activity</h2>{data?.recent?.length ? <ul className="mt-2 space-y-1.5 text-sm">{data.recent.map((r: any, i: number) => <li key={i} className="flex gap-2"><span className="text-[#35e8ff]">●</span><span className="muted">{r.label || r.kind}</span></li>)}</ul> : <p className="muted mt-2 text-sm">Nothing yet — your activity will appear here.</p>}</Card>
         <Card className="flex items-start gap-3"><ShieldCheck className="shrink-0 text-[#c6ff3d]" /><p className="muted text-xs">Your resumes are private to you. Export or delete everything any time from Settings.</p></Card>
       </div>

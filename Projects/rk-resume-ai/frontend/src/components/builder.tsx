@@ -5,9 +5,19 @@ import { api, saveFile } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
 import { FitPreview } from "./preview";
+import { TemplateSelect } from "./templates";
 import { Card, Modal, ScoreRing, Title, useLoad } from "./ui";
 
-const BLANK = { name: "", headline: "", contact: { email: "", phone: "", location: "", links: [] as string[] }, summary: "", experience: [] as any[], education: [] as any[], skills: [{ group: "Core Skills", items: [] as string[] }], projects: [] as any[], certifications: [] as string[], achievements: [] as string[] };
+const BLANK = { name: "", headline: "", contact: { email: "", phone: "", location: "", links: [] as string[] }, summary: "", experience: [] as any[], education: [] as any[], skills: [{ group: "Core Skills", items: [] as string[] }], projects: [] as any[], certifications: [] as string[], achievements: [] as string[], languages: [] as string[], custom: [] as { id: string; title: string; items: string[] }[] };
+
+/** Extra sections ATS systems recognise by name. Adding real content under them adds context and points. */
+const RECOMMENDED = [
+  ["Volunteering", "Community work, mentoring, open source"],
+  ["Training & Courses", "Courses, bootcamps, workshops you completed"],
+  ["Publications", "Papers, articles, talks, patents"],
+  ["Interests", "A few interests that show who you are"],
+] as const;
+const ATS_TITLES = /^(volunteer(ing)?( experience| work)?|community (service|involvement)|publications?|research( papers)?|patents?|training(s)?( (&|and) courses)?|courses?|professional development|workshops?|interests?|hobbies( (&|and) interests)?)$/i;
 
 const Fld = ({ label, value, onChange, ph, area, rows = 3 }: { label?: string; value: any; onChange: (v: string) => void; ph?: string; area?: boolean; rows?: number }) => (
   <label className="block">{label && <span className="muted text-xs">{label}</span>}{area ? <textarea className="input mt-1 text-sm" rows={rows} value={value || ""} onChange={(e) => onChange(e.target.value)} placeholder={ph} /> : <input className="input mt-1 text-sm" value={value || ""} onChange={(e) => onChange(e.target.value)} placeholder={ph} />}</label>
@@ -52,7 +62,7 @@ export function Builder() {
   async function importResume() { if (!importRid) return; setBusy("import"); try { const v = await api("/versions/from-resume", { method: "POST", json: { resume_id: importRid, template } }); await load(v.id); setImportOpen(false); drafts.reload(); notify("Imported from your resume — now polish it with AI"); } catch (e) { guard(e); } finally { setBusy(""); } }
   async function exportDoc(format: "pdf" | "docx") {
     setBusy(format);
-    try { const vid = id && !dirty ? id : await save(true); if (!vid) return; const d = await api("/documents", { method: "POST", json: { version_id: vid, format, template } }); saveFile(d.url, d.filename); await refresh(); } catch (e) { guard(e); } finally { setBusy(""); }
+    try { const vid = id && !dirty ? id : await save(true); if (!vid) return; const d = await api("/documents", { method: "POST", json: { version_id: vid, format, template } }); saveFile(d.url, d.filename); if (d.charged) notify(`${d.charged} credits used for the ${tpl?.name || "Signature"} template`); await refresh(); } catch (e) { guard(e); } finally { setBusy(""); }
   }
 
   /** Ask the AI; results open in a picker. Nothing is applied without the user's click. */
@@ -68,7 +78,7 @@ export function Builder() {
   useEffect(() => { if (nav.arg?.draft) load(nav.arg.draft); }, []); // eslint-disable-line -- opened from the Improver with a saved draft
   const tpl = tpls.data?.find((t) => t.id === template);
   return (<>
-    <Title sub="Build a complete resume with AI help on every section, a live ATS meter and instant preview. Everything the AI suggests uses only your facts — unknown numbers appear as [placeholders]." right={me && <span className="chip font-mono text-[#c6ff3d]"><Sparkles size={12} />{me.tier >= 1 ? "Unlimited AI assists" : `${me.free_ai ?? 0} free AI assists left`}</span>}>AI Resume Builder</Title>
+    <Title sub="Write or edit your resume section by section, with AI help on every part, a live ATS score and an instant preview. The AI only uses your facts — anything it does not know appears as a [placeholder] for you to fill in." right={me && <span className="chip font-mono text-[#c6ff3d]"><Sparkles size={12} />{me.tier >= 1 ? "Unlimited AI help" : `${me.free_ai ?? 0} free AI suggestions left`}</span>}>Resume Builder</Title>
 
     <div className="mb-4 flex flex-wrap items-center gap-2">
       <select className="input !w-auto" value={id} onChange={(e) => load(e.target.value)} aria-label="Saved drafts"><option value="">＋ New resume</option>{drafts.data?.map((v) => <option key={v.id} value={v.id}>{v.title}</option>)}</select>
@@ -80,7 +90,7 @@ export function Builder() {
       <button className="btn btn-primary" onClick={() => save()}><Save size={15} />Save</button>
       <span className="muted text-xs">{dirty ? "Unsaved changes…" : saved ? `Saved ${saved}` : ""}</span>
     </div>
-    <div className="mb-4 flex flex-wrap items-center gap-2"><span className="muted text-xs">Template</span><select className="input !w-auto !py-1.5 text-sm" value={template} onChange={(e) => { setTemplate(e.target.value); setDirty(true); }} aria-label="Template">{[...new Set((tpls.data || []).map((t) => t.category))].map((cat) => <optgroup key={cat} label={cat}>{tpls.data?.filter((t) => t.category === cat).map((t) => <option key={t.id} value={t.id}>{t.name}{t.locked ? " (Pro)" : ""}</option>)}</optgroup>)}</select><button className="btn !py-1.5 text-xs" onClick={() => go("templates")}>Browse all templates</button></div>
+    <div className="mb-4 flex flex-wrap items-center gap-2"><TemplateSelect value={template} onChange={(t) => { setTemplate(t); setDirty(true); }} /><button className="btn !py-1.5 text-xs" onClick={() => go("templates")}>Browse all templates</button></div>
 
     <div className="grid gap-5 xl:grid-cols-[1.05fr_1fr]">
       {/* ---------------- editor ---------------- */}
@@ -96,7 +106,7 @@ export function Builder() {
         <Card className="space-y-3"><div className="flex items-center justify-between"><h3 className="font-bold">Experience</h3><button className="btn !py-1 text-xs" onClick={() => upd((d) => { d.experience.push({ title: "", company: "", location: "", start: "", end: "", bullets: [""] }); })}><Plus size={13} />Add role</button></div>
           {c.experience.map((e: any, i: number) => (
             <div key={i} className="space-y-2 rounded-xl border border-white/10 p-3">
-              <div className="grid gap-2 sm:grid-cols-2"><Fld label="Job title" value={e.title} onChange={(v) => upd((d) => { d.experience[i].title = v; })} /><Fld label="Company" value={e.company} onChange={(v) => upd((d) => { d.experience[i].company = v; })} /><Fld label="Start" value={e.start} onChange={(v) => upd((d) => { d.experience[i].start = v; })} ph="Jan 2022" /><Fld label="End" value={e.end} onChange={(v) => upd((d) => { d.experience[i].end = v; })} ph="Present" /></div>
+              <div className="grid gap-2 sm:grid-cols-2"><Fld label="Job title" value={e.title} onChange={(v) => upd((d) => { d.experience[i].title = v; })} /><Fld label="Company" value={e.company} onChange={(v) => upd((d) => { d.experience[i].company = v; })} /><Fld label="Start" value={e.start} onChange={(v) => upd((d) => { d.experience[i].start = v; })} ph="Jan 2022" /><Fld label="End" value={e.end} onChange={(v) => upd((d) => { d.experience[i].end = v; })} ph="Present" /><Fld label="Location (optional)" value={e.location} onChange={(v) => upd((d) => { d.experience[i].location = v; })} ph="Bengaluru, India" /></div>
               <div className="space-y-2">{(e.bullets || []).map((b: string, j: number) => (
                 <div key={j} className="flex gap-2"><textarea className="input !py-1.5 text-sm" rows={2} value={b} onChange={(ev) => upd((d) => { d.experience[i].bullets[j] = ev.target.value; })} placeholder="Achievement bullet — start with an action verb" />
                   <div className="flex flex-col gap-1"><button className="btn !p-1.5" title="Improve this bullet with AI" aria-label="Improve bullet" onClick={() => ask("improve", "Stronger versions of this bullet", { text: b, role: e.title }, (s) => upd((d) => { d.experience[i].bullets[j] = s; }))}><Wand2 size={13} /></button><button className="btn !p-1.5" aria-label="Remove bullet" onClick={() => upd((d) => { d.experience[i].bullets.splice(j, 1); })}><Trash2 size={13} /></button></div></div>))}</div>
@@ -111,25 +121,44 @@ export function Builder() {
             <input className="input !w-44 !py-1 text-sm" placeholder="+ Add skill (Enter)" onKeyDown={(e) => { if (e.key === "Enter" && e.currentTarget.value.trim()) { const v = e.currentTarget.value.trim(); e.currentTarget.value = ""; upd((d) => { (d.skills[0] ||= { group: "Core Skills", items: [] }).items.push(v); }); } }} /></div></Card>
 
         <Card className="space-y-3"><div className="flex items-center justify-between"><h3 className="font-bold">Education</h3><button className="btn !py-1 text-xs" onClick={() => upd((d) => { d.education.push({ degree: "", institution: "", start: "", end: "", details: "" }); })}><Plus size={13} />Add</button></div>
-          {c.education.map((e: any, i: number) => <div key={i} className="grid gap-2 rounded-xl border border-white/10 p-3 sm:grid-cols-4"><Fld label="Degree" value={e.degree} onChange={(v) => upd((d) => { d.education[i].degree = v; })} /><Fld label="Institution" value={e.institution} onChange={(v) => upd((d) => { d.education[i].institution = v; })} /><Fld label="Start" value={e.start} onChange={(v) => upd((d) => { d.education[i].start = v; })} /><div className="flex items-end gap-2"><Fld label="End" value={e.end} onChange={(v) => upd((d) => { d.education[i].end = v; })} /><button className="btn !p-2" aria-label="Remove education" onClick={() => upd((d) => { d.education.splice(i, 1); })}><Trash2 size={14} /></button></div></div>)}</Card>
+          {c.education.map((e: any, i: number) => <div key={i} className="space-y-2 rounded-xl border border-white/10 p-3"><div className="grid gap-2 sm:grid-cols-4"><Fld label="Degree" value={e.degree} onChange={(v) => upd((d) => { d.education[i].degree = v; })} /><Fld label="Institution" value={e.institution} onChange={(v) => upd((d) => { d.education[i].institution = v; })} /><Fld label="Start" value={e.start} onChange={(v) => upd((d) => { d.education[i].start = v; })} /><div className="flex items-end gap-2"><Fld label="End" value={e.end} onChange={(v) => upd((d) => { d.education[i].end = v; })} /><button className="btn !p-2" aria-label="Remove education" onClick={() => upd((d) => { d.education.splice(i, 1); })}><Trash2 size={14} /></button></div></div><Fld label="Details (optional) — grade, honours, key coursework" value={e.details} onChange={(v) => upd((d) => { d.education[i].details = v; })} ph="CGPA 8.4 · First class with distinction" /></div>)}</Card>
 
         <Card className="space-y-3"><div className="flex items-center justify-between"><h3 className="font-bold">Projects</h3><button className="btn !py-1 text-xs" onClick={() => upd((d) => { d.projects.push({ name: "", description: "", tech: [], bullets: [], link: "" }); })}><Plus size={13} />Add</button></div>
-          {c.projects.map((p: any, i: number) => <div key={i} className="space-y-2 rounded-xl border border-white/10 p-3"><div className="grid gap-2 sm:grid-cols-2"><Fld label="Project name" value={p.name} onChange={(v) => upd((d) => { d.projects[i].name = v; })} /><Fld label="Tech (comma separated)" value={(p.tech || []).join(", ")} onChange={(v) => upd((d) => { d.projects[i].tech = v.split(",").map((x) => x.trim()).filter(Boolean); })} /></div>
+          {c.projects.map((p: any, i: number) => <div key={i} className="space-y-2 rounded-xl border border-white/10 p-3"><div className="grid gap-2 sm:grid-cols-3"><Fld label="Project name" value={p.name} onChange={(v) => upd((d) => { d.projects[i].name = v; })} /><Fld label="Tech (comma separated)" value={(p.tech || []).join(", ")} onChange={(v) => upd((d) => { d.projects[i].tech = v.split(",").map((x) => x.trim()).filter(Boolean); })} /><Fld label="Link (optional)" value={p.link} onChange={(v) => upd((d) => { d.projects[i].link = v; })} ph="github.com/you/project" /></div>
             <Fld area rows={2} label="Description / outcome" value={p.description} onChange={(v) => upd((d) => { d.projects[i].description = v; })} />
             <div className="flex gap-2"><AiBtn label="Improve" onClick={() => ask("improve", "Stronger project descriptions", { text: p.description }, (s) => upd((d) => { d.projects[i].description = s; }))} /><button className="btn !py-1 text-xs text-[#ff8c8c]" onClick={() => upd((d) => { d.projects.splice(i, 1); })}><Trash2 size={12} />Remove</button></div></div>)}</Card>
 
-        <Card className="grid gap-3 sm:grid-cols-2"><Fld area rows={3} label="Certifications (one per line)" value={(c.certifications || []).join("\n")} onChange={(v) => upd((d) => { d.certifications = v.split("\n").filter(Boolean); })} /><Fld area rows={3} label="Achievements (one per line)" value={(c.achievements || []).join("\n")} onChange={(v) => upd((d) => { d.achievements = v.split("\n").filter(Boolean); })} /></Card>
+        <Card className="grid gap-3 sm:grid-cols-2"><Fld area rows={3} label="Certifications (one per line)" value={(c.certifications || []).join("\n")} onChange={(v) => upd((d) => { d.certifications = v.split("\n").filter(Boolean); })} /><Fld area rows={3} label="Achievements & awards (one per line)" value={(c.achievements || []).join("\n")} onChange={(v) => upd((d) => { d.achievements = v.split("\n").filter(Boolean); })} />
+          <div className="sm:col-span-2"><Fld label="Languages (comma separated)" value={(c.languages || []).join(", ")} onChange={(v) => upd((d) => { d.languages = v.split(",").map((x) => x.trim()).filter(Boolean); })} ph="English (fluent), Hindi, Tamil" /></div></Card>
+
+        <Card className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-bold">Extra & custom sections</h3><p className="muted text-xs">Add sections that show more of you. The badge on each one shows how it changes your ATS score right now.</p></div>
+            <button className="btn !py-1 text-xs" onClick={() => upd((d) => { (d.custom ||= []).push({ id: `c${Date.now()}`, title: "", items: [""] }); })}><Plus size={13} />Custom section</button></div>
+          <div className="flex flex-wrap gap-2">{RECOMMENDED.filter(([t]) => !(c.custom || []).some((x: any) => x.title.toLowerCase() === t.toLowerCase())).map(([t, hint]) => <button key={t} title={hint} className="chip cursor-pointer hover:!border-[#c6ff3d]" onClick={() => upd((d) => { (d.custom ||= []).push({ id: `c${Date.now()}`, title: t, items: [""] }); })}><Plus size={11} />{t}</button>)}</div>
+          {(c.custom || []).map((s: any, i: number) => {
+            const impact = meter?.custom?.find((x: any) => x.id === s.id)?.impact;
+            const known = ATS_TITLES.test((s.title || "").trim());
+            return (
+              <div key={s.id} className="space-y-2 rounded-xl border border-white/10 p-3">
+                <div className="flex flex-wrap items-end gap-2"><div className="min-w-[200px] flex-1"><Fld label="Section title" value={s.title} onChange={(v) => upd((d) => { d.custom[i].title = v; })} ph="e.g. Volunteering" /></div>
+                  {impact !== undefined && <span className={cn("chip font-mono text-[11px]", impact > 0 ? "text-[#c6ff3d]" : impact < 0 ? "text-[#ff8c8c]" : "")} title={impact > 0 ? "This section raises your ATS score." : impact < 0 ? "This section lowers your ATS score — usually because the resume becomes too long or wordy." : "No change to the ATS score. It can still help a human reader."}>{impact > 0 ? `+${impact} ATS` : impact < 0 ? `${impact} ATS` : "±0 ATS"}</span>}
+                  <button className="btn !p-2" aria-label="Remove section" onClick={() => upd((d) => { d.custom.splice(i, 1); })}><Trash2 size={14} /></button></div>
+                <p className={cn("text-[11px]", known ? "text-[#c6ff3d]" : "muted")}>{known ? "✓ ATS systems recognise this heading." : "Tip: standard headings (Volunteering, Training & Courses, Publications, Interests) are recognised by ATS systems and earn points; unusual headings may be ignored."}</p>
+                <Fld area rows={3} label="Entries (one per line)" value={(s.items || []).join("\n")} onChange={(v) => upd((d) => { d.custom[i].items = v.split("\n"); })} ph="One entry per line" />
+              </div>);
+          })}
+        </Card>
       </div>
 
       {/* ---------------- live preview + ATS meter ---------------- */}
       <div className="space-y-4 xl:sticky xl:top-4 xl:h-fit">
         <Card className="hud flex flex-wrap items-center gap-5">
           <ScoreRing score={meter?.score ?? 0} size={92} label="ATS" />
-          <div className="min-w-[200px] flex-1"><div className="flex items-center gap-2 font-bold">Live ATS meter<span className="chip text-[10px]">instant · free</span></div>
-            {meter?.tips?.length ? <ul className="muted mt-2 space-y-1 text-xs">{meter.tips.slice(0, 4).map((t: any) => <li key={t.check}>• {t.check}</li>)}</ul> : <p className="muted mt-2 text-xs">{meter ? "Looking good — no major gaps." : "Start typing to see your score."}</p>}</div>
+          <div className="min-w-[200px] flex-1"><div className="flex items-center gap-2 font-bold">Live ATS score<span className="chip text-[10px]">updates as you type · free</span></div>
+            {meter?.tips?.length ? <><p className="muted mt-2 text-xs">To raise it:</p><ul className="mt-1 space-y-1 text-xs">{meter.tips.slice(0, 5).map((t: any) => <li key={t.check} className="flex justify-between gap-2"><span className="muted">• {t.check}</span><span className="font-mono text-[#ffd37d]">{t.points} pts</span></li>)}</ul></> : <p className="muted mt-2 text-xs">{meter ? "Looking good — no major gaps." : "Start typing to see your score."}</p>}</div>
         </Card>
         <div className="overflow-auto rounded-2xl border border-white/10 shadow-2xl" style={{ maxHeight: "78vh" }}><FitPreview data={c} template={template} /></div>
-        {tpl?.locked && <p className="text-xs text-[#ffd37d]">This is a Professional template — you can design with it, and exporting needs the Professional plan.</p>}
+        {tpl?.locked && <p className="text-xs text-[#ffd37d]">This template is part of the paid plans — you can preview with it; downloading needs a plan.</p>}
       </div>
     </div>
 

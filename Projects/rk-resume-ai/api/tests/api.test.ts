@@ -3,8 +3,11 @@ import { PDFDocument, StandardFonts } from "pdf-lib";
 import { handle, resetLimits } from "../src/index";
 import { MemoryStore } from "../src/store";
 import { hmacHex } from "../src/razorpay";
-import { buildChanges, enforceNaukriLimits, applyChanges } from "../src/services";
+import { buildChanges, enforceNaukriLimits, applyChanges, cleanStructured } from "../src/services";
 import { cleanBullets } from "../src/improve";
+import { resumeDocx, resumePdf } from "../src/docs";
+import { buildParsed, docxText, pdfText } from "../src/parse";
+import { scoreResume } from "../src/ats";
 import { Env } from "../src/types";
 
 const env: Env = {
@@ -55,7 +58,8 @@ beforeEach(() => {
       { id: 2, title: "Chef", company_name: "Food", url: "https://jobs.test/2", candidate_required_location: "Remote", publication_date: new Date().toISOString(), tags: [], description: "cooking" }] });
     if (url.startsWith("https://api.lever.co/v0/postings/paytm")) return Response.json([
       { id: "x1", text: "QA Automation Engineer", categories: { location: "Chennai, India" }, hostedUrl: "https://jobs.test/l1", createdAt: Date.now(), descriptionPlain: "Python and Selenium automation. Salary Rs 12-18 LPA. 3-5 years of experience required." },
-      { id: "x2", text: "QA Automation Engineer", categories: { location: "Zurich, Switzerland" }, hostedUrl: "https://jobs.test/l2", createdAt: Date.now(), descriptionPlain: "Python automation in Zurich." }]);
+      { id: "x2", text: "QA Automation Engineer", categories: { location: "Zurich, Switzerland" }, hostedUrl: "https://jobs.test/l2", createdAt: Date.now(), descriptionPlain: "Python automation in Zurich." },
+      { id: "x3", text: "QA Automation Engineer", categories: { location: "Remote - Colombia" }, workplaceType: "remote", hostedUrl: "https://jobs.test/l3", createdAt: Date.now(), descriptionPlain: "Python automation, Colombia only." }]);
     if (url.includes("arbeitnow.com") || url.includes("remoteok.com")) return new Response("down", { status: 500 });
     const m = url.match(/razorpay\.com\/v1\/payments\/(\w+)(\/capture)?$/);
     if (m) {
@@ -351,7 +355,7 @@ describe("job radar", () => {
   it("shows ranked live jobs, keeps apply links locked, and meters unlocks", async () => {
     const r = await call("GET", "/api/radar/search?q=QA%20Automation%20Engineer&skills=Python,Playwright&country=IN", { as: "alice" });
     expect(r.status).toBe(200);
-    expect(r.data.jobs.map((j: any) => j.location).sort()).toEqual(["Chennai, India", "Worldwide"]); // right country + remote roles open to it; Zurich is excluded
+    expect(r.data.jobs.map((j: any) => j.location).sort()).toEqual(["Chennai, India", "Worldwide"]); // right country + remote roles open to it; Zurich and "Remote - Colombia" are excluded
     expect(r.data.jobs.every((j: any) => j.url === undefined)).toBe(true);
     expect(r.data.cities).toEqual([{ name: "Chennai", count: 1 }]);
     const chennai = await call("GET", "/api/radar/search?q=QA%20Automation%20Engineer&country=IN&location=chennai", { as: "alice" });
@@ -417,25 +421,29 @@ describe("resume improver", () => {
     expect(plan.data.suggestions.find((s: any) => s.kind === "ai_bullets").why).toBeUndefined();
     expect(plan.data.suggestions.find((s: any) => s.kind === "section_order").detail.length).toBeGreaterThan(0);
     const base = plan.data.score;
+    const order = plan.data.suggestions.find((s: any) => s.id === "section_order");
     const free = await call("POST", "/api/improve/apply", { as: "alice", body: { resume_id: up.data.id, id: "section_order" } });
     expect(free.data).toMatchObject({ charged: false });
     expect(free.data.content.section_order[0]).toBe("summary");
-    expect(free.data.score).toBe(base + 1);
+    // the points shown are the points measured: estimate == recorded gain == score change
+    expect(free.data.last.gain).toBe(order.impact);
+    expect(free.data.score).toBe(base + free.data.last.gain);
+    const afterFree = free.data.score;
     const noCredit = await call("POST", "/api/improve/apply", { as: "alice", body: { resume_id: up.data.id, id: "ai_bullets_0" } });
     expect(noCredit.status).toBe(402);
     grant("u-alice", 1, 2);
     const paid = await call("POST", "/api/improve/apply", { as: "alice", body: { resume_id: up.data.id, id: "ai_bullets_0" } });
     expect(paid.data.status).toBe("done");
     expect(paid.data.result.content.experience[0].bullets[0]).toBe("Built automated regression suites using Playwright");
-    expect(paid.data.result.score).toBe(base + 1 + 5);
+    expect(paid.data.result.score).toBe(afterFree + paid.data.result.last.gain);
     expect((await call("GET", "/api/me", { as: "alice" })).data.credits).toBe(1);
     // leaving and coming back keeps the work, the score and the applied list
     const again = await call("POST", "/api/improve/plan", { as: "alice", body: { resume_id: up.data.id } });
-    expect(again.data.score).toBe(base + 6);
+    expect(again.data.score).toBe(paid.data.result.score);
     expect(again.data.applied.map((x: any) => x.id)).toEqual(["section_order", "ai_bullets_0"]);
     expect(again.data.suggestions.some((s: any) => s.id === "section_order")).toBe(false);
     const undone = await call("POST", "/api/improve/undo", { as: "alice", body: { resume_id: up.data.id } });
-    expect(undone.data.score).toBe(base + 1);
+    expect(undone.data.score).toBe(afterFree);
     expect((await call("POST", "/api/improve/plan", { as: "alice", body: { resume_id: up.data.id, reset: true } })).data.score).toBe(base);
   });
   it("never lets AI add facts: invented numbers fall back to the original line", async () => {
@@ -452,5 +460,103 @@ describe("resume improver", () => {
     const d = await call("POST", "/api/versions", { as: "alice", body: { title: "T", template: "classic_ats", content: { name: "Alice", summary: "Hello" } } });
     expect((await call("POST", "/api/documents", { as: "alice", body: { version_id: d.data.id, format: "pdf" } })).status).toBe(200);
     expect((await call("POST", "/api/documents", { as: "alice", body: { version_id: d.data.id, format: "docx" } })).data.error.code).toBe("upgrade_required");
+  });
+});
+
+describe("ATS score does not depend on file format", () => {
+  it("scores the same content within a few points as PDF and as DOCX", async () => {
+    const r = cleanStructured({
+      name: "Priya Raman", headline: "Senior QA Automation Engineer", contact: { email: "priya@example.com", phone: "+91 98765 43210", location: "Chennai, India", links: ["linkedin.com/in/priya"] },
+      summary: "QA engineer with 6 years of experience in Playwright, Python and CI/CD, building reliable automation for web and API products with a focus on fast feedback for developers.",
+      experience: [{ title: "Senior QA Engineer", company: "Acme", start: "Jan 2022", end: "Present", bullets: ["Built Playwright suites covering checkout", "Automated 300 API tests with Pytest", "Reduced regression time by 40%", "Mentored 4 engineers on API testing"] },
+        { title: "QA Engineer", company: "Contoso", start: "Jun 2019", end: "Dec 2021", bullets: ["Designed Selenium framework for web apps", "Integrated tests into Jenkins pipelines", "Tested REST APIs with Postman", "Improved defect triage across 3 teams"] }],
+      education: [{ degree: "B.E. Computer Science", institution: "Anna University", start: "2015", end: "2019" }],
+      skills: [{ group: "Core Skills", items: ["Python", "Playwright", "Selenium", "Pytest", "REST APIs", "CI/CD", "SQL", "Git", "Jenkins", "Postman"] }],
+      certifications: ["ISTQB Foundation"], languages: ["English", "Tamil"],
+    });
+    for (const tpl of ["classic_ats", "modern_professional", "executive_minimal"]) {
+      const docx = scoreResume(buildParsed(docxText(resumeDocx(r, tpl)), 0)).score;
+      const p = await pdfText(await resumePdf(r, tpl));
+      const pdf = scoreResume(buildParsed(p.text, p.pages)).score;
+      expect(Math.abs(pdf - docx)).toBeLessThanOrEqual(4);
+    }
+  });
+});
+
+describe("job match ATS", () => {
+  it("keeps its own score and improvements apart from the general ATS check", async () => {
+    const up = await upload("alice");
+    grant("u-alice", 1, 5);
+    const prev = aiReply;
+    aiReply = (p) => (p.includes("Extract the hiring requirements") ? { title: "QA Engineer", required_skills: ["Playwright", "Python"], preferred_skills: ["Kubernetes"], tools: [] } : prev(p));
+    const job = await call("POST", "/api/jobs/ats", { as: "alice", body: { resume_id: up.data.id, job_title: "QA Engineer", job_description: "We need a QA engineer with Playwright, Python and Kubernetes experience for our checkout team." } });
+    const a = await call("GET", `/api/analyses/${job.data.result.analysis_id}`, { as: "alice" });
+    expect(a.data.kind).toBe("job");
+    expect(a.data.report.keyword_detail.missing_preferred).toContain("Kubernetes");
+    const plan = await call("POST", "/api/improve/plan", { as: "alice", body: { resume_id: up.data.id, analysis_id: a.data.id } });
+    expect(plan.data).toMatchObject({ mode: "job", base: a.data.score });
+    expect(plan.data.job.can_add).toContain("Kubernetes");
+    const added = await call("POST", "/api/improve/apply", { as: "alice", body: { resume_id: up.data.id, analysis_id: a.data.id, id: "add_skills", skills: ["Kubernetes"] } });
+    expect(added.data.job.matching).toContain("Kubernetes");
+    expect(added.data.score).toBeGreaterThan(plan.data.score);
+    expect(added.data.score).toBe(plan.data.score + added.data.last.gain);
+    const general = await call("POST", "/api/improve/plan", { as: "alice", body: { resume_id: up.data.id } });
+    expect(general.data.mode).toBe("general");
+    expect(general.data.applied).toHaveLength(0); // the job session never leaks into the general one
+    expect((await call("GET", "/api/analyses", { as: "alice" })).data.map((x: any) => x.kind)).toEqual(["job"]);
+  });
+});
+
+describe("admin user management", () => {
+  it("shows a user's data, adjusts credits and plan, and audits every change", async () => {
+    await upload("alice");
+    await call("GET", "/api/me", { as: "boss" });
+    expect((await call("POST", "/api/admin/users/u-alice/credits", { as: "alice", body: { change: 5 } })).status).toBe(403);
+    const add = await call("POST", "/api/admin/users/u-alice/credits", { as: "boss", body: { change: 7, reason: "goodwill" } });
+    expect(add.data.credits).toBe(7);
+    expect((await call("POST", "/api/admin/users/u-alice/credits", { as: "boss", body: { change: -10 } })).data.credits).toBe(0); // never below zero
+    await call("POST", "/api/admin/users/u-alice/credits", { as: "boss", body: { change: 3 } });
+    expect((await call("PATCH", "/api/admin/users/u-alice", { as: "boss", body: { tier: 2, free_applies: 9 } })).data).toMatchObject({ plan: "professional", credits: 3, free_applies: 9 });
+    const d = await call("GET", "/api/admin/users/u-alice", { as: "boss" });
+    expect(d.data.resumes).toHaveLength(1);
+    expect(d.data.ledger.filter((l: any) => l.type === "admin").map((l: any) => l.change)).toEqual([3, -7, 7]);
+    const txt = await call("GET", `/api/admin/users/u-alice/resumes/${d.data.resumes[0].id}`, { as: "boss" });
+    expect(txt.data.text).toContain("Alice Tester");
+    expect((await call("GET", "/api/billing", { as: "alice" })).data.transactions[0].label).toMatch(/by support/);
+    expect(store.db.audit.map((x: any) => x.action)).toEqual(["add_credits", "remove_credits", "add_credits", "edit_user"]);
+  });
+});
+
+describe("templates and credits", () => {
+  it("lets every paid plan use premium templates and charges signature templates once per resume", async () => {
+    await call("GET", "/api/me", { as: "alice" });
+    const list = await call("GET", "/api/templates", { as: "alice" });
+    expect(list.data.find((t: any) => t.id === "tech_lead_pro")).toMatchObject({ locked: true, credits: 3 });
+    const d = await call("POST", "/api/versions", { as: "alice", body: { title: "T", template: "classic_ats", content: { name: "Alice", summary: "Hello" } } });
+    expect((await call("POST", "/api/documents", { as: "alice", body: { version_id: d.data.id, format: "pdf", template: "tech_lead_pro" } })).data.error.code).toBe("upgrade_required");
+    grant("u-alice", 1, 5);
+    expect((await call("GET", "/api/templates", { as: "alice" })).data.find((t: any) => t.id === "tech_lead_pro").locked).toBe(false);
+    const first = await call("POST", "/api/documents", { as: "alice", body: { version_id: d.data.id, format: "pdf", template: "tech_lead_pro" } });
+    expect(first.data.charged).toBe(3);
+    expect((await call("POST", "/api/documents", { as: "alice", body: { version_id: d.data.id, format: "pdf", template: "tech_lead_pro" } })).data.charged).toBe(0);
+    expect((await call("GET", "/api/me", { as: "alice" })).data.credits).toBe(2);
+  });
+});
+
+describe("naukri profile builder", () => {
+  it("still creates a full profile when one part of the AI work fails", async () => {
+    const up = await upload("alice");
+    grant("u-alice", 2, 3);
+    aiReply = (p) => {
+      if (p.includes("employment_description, project_descriptions")) throw new Error("timeout");
+      if (p.includes("Naukri profile")) return { resume_headline: "QA Automation Engineer", profile_summary: "QA engineer.", key_skills: ["Python"], education: [{ degree: "B.E.", institute: "X", year: "2020" }] };
+      return {};
+    };
+    const r = await call("POST", "/api/jobs/naukri", { as: "alice", body: { resume_id: up.data.id, options: {} } });
+    expect(r.data.status).toBe("done");
+    expect(r.data.result.partial).toBe(true);
+    const n = await call("GET", `/api/naukri/${r.data.result.naukri_id}`, { as: "alice" });
+    expect(n.data.sections.resume_headline).toBe("QA Automation Engineer");
+    expect(n.data.sections.employment_description.length).toBeGreaterThan(0); // filled from the resume itself
   });
 });

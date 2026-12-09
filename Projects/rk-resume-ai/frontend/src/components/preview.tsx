@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { SIDEBAR_SECTIONS, TEMPLATES, TemplateDef } from "@/lib/templates";
+import { SIDEBAR_SECTIONS, TEMPLATES, TemplateDef, sectionOrder } from "@/lib/templates";
 
 export const SAMPLE = {
   name: "Alex Morgan", headline: "Senior QA Automation Engineer",
@@ -13,7 +13,7 @@ export const SAMPLE = {
   education: [{ degree: "B.E. Computer Science", institution: "State University", start: "2015", end: "2019", details: "" }],
   skills: [{ group: "Core Skills", items: ["Python", "Playwright", "Selenium", "Pytest", "REST APIs", "CI/CD", "SQL", "Git"] }],
   projects: [{ name: "Self-healing test framework", description: "Open-source locator recovery for UI tests", tech: ["Python", "Playwright"], bullets: ["Reduced flaky failures by auto-repairing selectors"], link: "" }],
-  certifications: ["ISTQB Foundation"], achievements: [] as string[],
+  certifications: ["ISTQB Foundation"], achievements: [] as string[], languages: [] as string[], custom: [] as { title: string; items: string[] }[],
 };
 
 const SUB = "#5b6475";
@@ -43,9 +43,11 @@ export function ResumePreview({ data, template, scale = 1 }: { data: any; templa
     if (k === "education" && r.education?.length) return <><Heading t="Education" d={d} />{r.education.map((e: any, i: number) => <div key={i} style={{ marginBottom: 4 }}><b>{e.degree}</b><div style={{ color: SUB, fontSize: 9 }}>{[e.institution, [e.start, e.end].filter(Boolean).join(" – "), e.details].filter(Boolean).join(narrow ? " · " : "  |  ")}</div></div>)}</>;
     if (k === "certifications" && r.certifications?.length) return <><Heading t="Certifications" d={d} />{bullets(r.certifications)}</>;
     if (k === "achievements" && r.achievements?.length) return <><Heading t="Achievements" d={d} />{bullets(r.achievements)}</>;
+    if (k === "languages" && r.languages?.length) return <><Heading t="Languages" d={d} />{narrow ? bullets(r.languages) : <p style={{ margin: 0 }}>{r.languages.join("  •  ")}</p>}</>;
+    if (k === "custom" && r.custom?.length) return <>{r.custom.filter((c: any) => c.items?.filter(Boolean).length).map((c: any, i: number) => <div key={i}><Heading t={c.title || "Additional information"} d={d} />{bullets(c.items)}</div>)}</>;
     return null;
   };
-  const order = [...new Set([...(r.section_order?.length ? r.section_order : d.order), ...d.order])];
+  const order = sectionOrder(r.section_order, d);
   const header = d.header === "band"
     ? <div style={{ background: d.accent, color: "#fff", margin: "-38px -42px 14px", padding: "26px 42px 16px" }}><div style={{ fontSize: 22, fontWeight: 800 }}>{r.name || "Your Name"}</div>{r.headline && <div style={{ fontSize: 11.5, opacity: 0.95 }}>{r.headline}</div>}<div style={{ fontSize: 8.8, opacity: 0.88, marginTop: 4 }}>{contact.join("   |   ")}</div></div>
     : d.header === "split"

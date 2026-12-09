@@ -16,7 +16,7 @@ docs/       setup and architecture
 
 ## Run the tests
 ```powershell
-cd api; npm install; npm test          # 22 tests: auth, IDOR, uploads, credits, payments, admin, optimizer guards
+cd api; npm install; npm test          # 65 tests: auth, IDOR, uploads, ATS parity, credits, payments, admin, improver, templates
 cd ..\frontend; npm install; npm test
 ```
 

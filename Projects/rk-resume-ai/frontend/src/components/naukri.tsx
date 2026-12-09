@@ -1,23 +1,72 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Copy, Lock, Plus, Save, Sparkles, Trash2 } from "lucide-react";
+import { Camera, Check, Copy, Loader2, Lock, Move, Plus, Save, Sparkles, Trash2, ZoomIn, ZoomOut } from "lucide-react";
 import { api, saveFile } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
-import { AgentProgress, Card, CreditTag, Empty, Skeleton, Title, useLoad, useStreamJob } from "./ui";
+import { AgentProgress, Card, CreditTag, Empty, Modal, Skeleton, Title, useLoad, useStreamJob } from "./ui";
 import { ResumePicker } from "./panes";
 
 const LIM = { headline: 120, summary: 1000 };
 const asList = (v: any): any[] => (Array.isArray(v) ? v : []);
 const edu = (e: any) => (typeof e === "string" ? { degree: e, institute: "", year: "", course_type: "" } : e || {});
 
-/** Resize a chosen photo to a small square JPEG so the profile stays light. */
-async function squarePhoto(file: File): Promise<string> {
+/** Reads a chosen photo. Large photos are scaled down first so adjusting stays smooth. */
+async function readPhoto(file: File): Promise<string> {
+  if (!file.type.startsWith("image/")) throw new Error("not an image");
   const bmp = await createImageBitmap(file);
-  const s = Math.min(bmp.width, bmp.height), cv = document.createElement("canvas");
-  cv.width = cv.height = 320;
-  cv.getContext("2d")!.drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s, 0, 0, 320, 320);
-  return cv.toDataURL("image/jpeg", 0.85);
+  const k = Math.min(1, 1400 / Math.max(bmp.width, bmp.height));
+  const cv = document.createElement("canvas");
+  cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+  cv.getContext("2d")!.drawImage(bmp, 0, 0, cv.width, cv.height);
+  return cv.toDataURL("image/jpeg", 0.92);
+}
+
+const VIEW = 260, OUT = 320;
+/** Lets the user choose which part of the photo shows in the round profile picture: drag to move, slider to zoom. */
+function PhotoAdjust({ src, onDone, onCancel }: { src: string; onDone: (dataUrl: string) => void; onCancel: () => void }) {
+  const [img, setImg] = useState<HTMLImageElement | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [pos, setPos] = useState({ x: 0, y: 0 });
+  const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  useEffect(() => { const i = new Image(); i.onload = () => setImg(i); i.src = src; }, [src]);
+  const base = img ? VIEW / Math.min(img.width, img.height) : 1; // "cover" scale at zoom 1
+  const w = img ? img.width * base * zoom : VIEW, h = img ? img.height * base * zoom : VIEW;
+  const clamp = (p: { x: number; y: number }, ww = w, hh = h) => ({ x: Math.min(0, Math.max(VIEW - ww, p.x)), y: Math.min(0, Math.max(VIEW - hh, p.y)) });
+  useEffect(() => { if (img) setPos(clamp({ x: (VIEW - w) / 2, y: (VIEW - h) / 2 })); }, [img]); // eslint-disable-line
+  function setZ(z: number) {
+    const nw = img ? img.width * base * z : VIEW, nh = img ? img.height * base * z : VIEW;
+    const cx = (VIEW / 2 - pos.x) / w, cy = (VIEW / 2 - pos.y) / h; // keep the centre point in place while zooming
+    setZoom(z); setPos(clamp({ x: VIEW / 2 - cx * nw, y: VIEW / 2 - cy * nh }, nw, nh));
+  }
+  const nudge = (dx: number, dy: number) => setPos((p) => clamp({ x: p.x + dx, y: p.y + dy }));
+  function save() {
+    if (!img) return;
+    const cv = document.createElement("canvas"); cv.width = cv.height = OUT;
+    const s = OUT / VIEW;
+    cv.getContext("2d")!.drawImage(img, pos.x * s, pos.y * s, w * s, h * s);
+    onDone(cv.toDataURL("image/jpeg", 0.88));
+  }
+  return (
+    <div>
+      <h2 className="pr-8 text-xl font-bold">Adjust your photo</h2>
+      <p className="muted text-sm">Drag the photo to choose what shows inside the circle, and use the slider to zoom.</p>
+      <div className="mt-4 flex justify-center">
+        <div className="relative touch-none select-none overflow-hidden rounded-2xl bg-black" style={{ width: VIEW, height: VIEW, cursor: drag.current ? "grabbing" : "grab" }}
+          onPointerDown={(e) => { (e.target as HTMLElement).setPointerCapture?.(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, px: pos.x, py: pos.y }; }}
+          onPointerMove={(e) => { const d = drag.current; if (d) setPos(clamp({ x: d.px + e.clientX - d.x, y: d.py + e.clientY - d.y })); }}
+          onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
+          onWheel={(e) => setZ(Math.min(4, Math.max(1, zoom - e.deltaY / 600)))}
+          tabIndex={0} aria-label="Photo position. Use arrow keys to move." onKeyDown={(e) => { const m: Record<string, [number, number]> = { ArrowLeft: [8, 0], ArrowRight: [-8, 0], ArrowUp: [0, 8], ArrowDown: [0, -8] }; if (m[e.key]) { e.preventDefault(); nudge(...m[e.key]); } }}>
+          {img ? <img src={src} alt="" draggable={false} style={{ position: "absolute", left: pos.x, top: pos.y, width: w, height: h, maxWidth: "none" }} /> : <div className="grid h-full place-items-center"><Loader2 className="animate-spin" /></div>}
+          <div className="pointer-events-none absolute inset-0" style={{ boxShadow: `0 0 0 ${VIEW}px rgba(0,0,0,.55)`, borderRadius: "50%" }} />
+          <div className="pointer-events-none absolute inset-0 rounded-full border-2 border-white/80" />
+        </div>
+      </div>
+      <label className="mx-auto mt-4 flex max-w-xs items-center gap-3 text-sm"><ZoomOut size={16} /><input type="range" min={1} max={4} step={0.01} value={zoom} onChange={(e) => setZ(Number(e.target.value))} className="flex-1" aria-label="Zoom" /><ZoomIn size={16} /></label>
+      <div className="mt-5 flex justify-end gap-2"><button className="btn" onClick={onCancel}>Cancel</button><button className="btn" onClick={() => { setZ(1); }}>Reset</button><button className="btn btn-primary" disabled={!img} onClick={save}><Check size={15} />Use this photo</button></div>
+    </div>
+  );
 }
 
 function completeness(b: any, s: any, photo: any) {
@@ -38,6 +87,7 @@ export function NaukriStudio() {
   const [opt, setOpt] = useState({ role: "", experience: "", technologies: "", industry: "", location: "", focus: "balanced" });
   const [cur, setCur] = useState<any>(null);   // { id, sections, basics, photo }
   const [dirty, setDirty] = useState(false);
+  const [rawPhoto, setRawPhoto] = useState<string | null>(null);
   const job = useStreamJob();
   const fileRef = useRef<HTMLInputElement>(null);
   const locked = me && !me.features?.naukri;
@@ -47,14 +97,14 @@ export function NaukriStudio() {
   async function load(id: string) { try { const p = await api(`/naukri/${id}`); setCur({ id: p.id, sections: p.sections, basics: p.basics || {}, photo: p.photo, resume_id: p.resume_id }); setDirty(false); setTimeout(() => document.getElementById("profile-top")?.scrollIntoView({ behavior: "smooth" }), 50); } catch (e) { guard(e); } }
   async function generate() {
     const r = await job.run("/jobs/naukri", { resume_id: rid, options: opt, mode, existing_id: mode === "update" ? existing : undefined });
-    if (r) { await load(r.naukri_id); profiles.reload(); notify(r.updated ? "Existing profile updated" : "New Naukri profile created"); }
+    if (r) { await load(r.naukri_id); profiles.reload(); notify(r.partial ? "Profile created. A few sections were filled straight from your resume — use the AI button on any section to refresh it." : r.updated ? "Existing profile updated" : "New Naukri profile created"); }
   }
   async function save() {
     try { await api(`/naukri/${cur.id}`, { method: "PUT", json: { sections: cur.sections, basics: cur.basics, photo: cur.photo ?? null } }); setDirty(false); notify("Profile saved"); profiles.reload(); } catch (e) { guard(e); }
   }
   const set = (fn: (c: any) => void) => { setCur((c: any) => { const n = structuredClone(c); fn(n); return n; }); setDirty(true); };
   async function regen(section: string) { try { const r = await api(`/naukri/${cur.id}/regenerate`, { method: "POST", json: { section } }); set((c) => { c.sections[section] = r.value; }); } catch (e) { guard(e); } }
-  async function pickPhoto(f?: File | null) { if (!f) return; try { const p = await squarePhoto(f); set((c) => { c.photo = p; }); } catch { notify("Could not read that image."); } }
+  async function pickPhoto(f?: File | null) { if (!f) return; try { setRawPhoto(await readPhoto(f)); } catch { notify("Could not read that image. Try a JPG or PNG photo."); } }
   const copy = (t: string) => { navigator.clipboard.writeText(t); notify("Copied"); };
 
   const s = cur?.sections, b = cur?.basics || {};
@@ -62,9 +112,9 @@ export function NaukriStudio() {
   const links = ["Resume headline", "Key skills", "Employment", "Education", "IT skills", "Projects", "Profile summary", "Accomplishments", "Career profile", "Personal details", "Languages"];
 
   return (<>
-    <Title sub="An AI-built profile that mirrors the real Naukri profile page — photo, headline, skills, employment, education and more. Edit anything, then copy it into Naukri." right={<span className="chip text-[#ffb84d]">Professional feature</span>}>Naukri Profile Studio</Title>
+    <Title sub="We turn your resume into a complete profile laid out like a real Naukri profile — photo, headline, skills, employment, education and more. Edit anything, then copy each section into Naukri." right={<span className="chip text-[#ffb84d]">Professional plan</span>}>Naukri Profile Builder</Title>
 
-    {locked && <Card className="mb-6 flex flex-wrap items-center gap-4 border-[#ffb84d]/40"><Lock className="text-[#ffb84d]" /><div className="flex-1"><b>Unlock the Naukri Profile Studio</b><p className="muted text-sm">Profile generation, photo, full editor and copy-ready export are part of the Professional plan.</p></div><button className="btn btn-primary" onClick={() => go("billing")}>View plans</button></Card>}
+    {locked && <Card className="mb-6 flex flex-wrap items-center gap-4 border-[#ffb84d]/40"><Lock className="text-[#ffb84d]" /><div className="flex-1"><b>Unlock the Naukri Profile Builder</b><p className="muted text-sm">Profile generation, photo, full editor and copy-ready export are part of the Professional plan.</p></div><button className="btn btn-primary" onClick={() => go("billing")}>View plans</button></Card>}
 
     <Card className="space-y-4">
       <div className="flex flex-wrap gap-2">
@@ -97,7 +147,8 @@ export function NaukriStudio() {
                 </div>
               </div>
               <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-[#0b1022] px-2 font-mono text-xs font-bold text-[#c6ff3d]">{pct}%</span>
-              <button className="btn absolute -right-1 top-0 !rounded-full !p-2" aria-label="Change photo" onClick={() => fileRef.current?.click()}><Camera size={14} /></button>
+              <button className="btn absolute -right-1 top-0 !rounded-full !p-2" aria-label="Change photo" title="Upload a photo" onClick={() => fileRef.current?.click()}><Camera size={14} /></button>
+              {cur.photo && <button className="btn absolute -left-1 top-0 !rounded-full !p-2" aria-label="Adjust photo" title="Adjust position and zoom" onClick={() => setRawPhoto(cur.photo)}><Move size={14} /></button>}
               <input ref={fileRef} type="file" hidden accept="image/*" onChange={(e) => { pickPhoto(e.target.files?.[0]); e.target.value = ""; }} />
             </div>
             <div className="grid min-w-[260px] flex-1 gap-3 sm:grid-cols-2">
@@ -173,6 +224,9 @@ export function NaukriStudio() {
         </div>
         {dirty && <div className="sticky bottom-4 z-20 flex justify-center"><button className="btn btn-primary shadow-2xl" onClick={save}><Save size={16} />Save changes</button></div>}
       </div>)}
+    <Modal open={!!rawPhoto} onClose={() => setRawPhoto(null)}>
+      {rawPhoto && <PhotoAdjust src={rawPhoto} onCancel={() => setRawPhoto(null)} onDone={(p) => { set((c) => { c.photo = p; }); setRawPhoto(null); notify("Photo updated — remember to save your changes"); }} />}
+    </Modal>
   </>);
 }
 

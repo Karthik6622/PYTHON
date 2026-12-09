@@ -15,6 +15,8 @@ export interface TemplateDef {
   ats: "best" | "good";
   order: string[];
   dense?: boolean;
+  /** Extra credits charged the first time a resume is downloaded with this template (0 = included in every paid plan). */
+  credits?: number;
 }
 
 const MAIN = ["summary", "experience", "projects", "skills", "education", "certifications", "achievements"];
@@ -37,5 +39,12 @@ export const TEMPLATES: Record<string, TemplateDef> = {
   designer_studio: { name: "Designer Studio", premium: true, category: "Creative", desc: "Warm amber sidebar and generous whitespace for creative roles.", accent: "#b45309", header: "center", heading: "caps", skills: "chips", font: "sans", sidebar: "right", sidebarTint: "#fffbeb", ats: "good", order: MAIN },
   healthcare_clean: { name: "Healthcare Clean", premium: true, category: "Industry", desc: "Calm blue serif layout for clinical and healthcare roles.", accent: "#1d4ed8", header: "center", heading: "rule", skills: "inline", font: "serif", ats: "best", order: ["summary", "experience", "certifications", "education", "skills", "achievements"] },
   academic_cv: { name: "Academic CV", premium: true, category: "Industry", desc: "Education-first serif CV for research and teaching positions.", accent: "#7f1d1d", header: "center", heading: "underline", skills: "inline", font: "serif", ats: "best", order: ["summary", "education", "experience", "projects", "certifications", "achievements", "skills"] },
+  harvard_classic: { name: "Harvard Classic", premium: false, category: "ATS essentials", desc: "The university career-office format: serif, single column, education and experience first.", accent: "#111111", header: "center", heading: "rule", skills: "inline", font: "serif", ats: "best", order: ["summary", "education", "experience", "projects", "skills", "certifications", "achievements"] },
+  recruiter_favorite: { name: "Recruiter Favorite", premium: true, category: "ATS essentials", desc: "Skills block near the top and strong rules — the layout recruiters scan fastest.", accent: "#0b3d91", header: "split", heading: "rule", skills: "inline", font: "sans", ats: "best", order: ["summary", "skills", "experience", "projects", "education", "certifications", "achievements"], credits: 2 },
+  ivy_league: { name: "Ivy League", premium: true, category: "Signature", desc: "Refined serif with small-caps headings for top-tier and senior applications.", accent: "#7a1f2b", header: "center", heading: "caps", skills: "inline", font: "serif", ats: "best", order: ["summary", "experience", "education", "skills", "projects", "certifications", "achievements"], credits: 2 },
+  tech_lead_pro: { name: "Tech Lead Pro", premium: true, category: "Signature", desc: "Header band, skill chips and projects up front — made for senior engineers and leads.", accent: "#0f4c81", header: "band", heading: "bar", skills: "chips", font: "sans", ats: "best", order: ["summary", "skills", "experience", "projects", "certifications", "education", "achievements"], credits: 3 },
+  executive_signature: { name: "Executive Signature", premium: true, category: "Signature", desc: "Quiet luxury for directors and VPs: serif, generous spacing, achievements highlighted.", accent: "#3f3f46", header: "split", heading: "underline", skills: "list", font: "serif", ats: "best", order: ["summary", "achievements", "experience", "education", "certifications", "skills", "projects"], credits: 3 },
 };
-export const SIDEBAR_SECTIONS = ["skills", "education", "certifications"];
+export const SIDEBAR_SECTIONS = ["skills", "education", "certifications", "languages"];
+/** The order sections are drawn in: the user's saved order, then anything the template adds, then languages and custom sections. */
+export const sectionOrder = (saved: string[] | undefined, d: TemplateDef): string[] => [...new Set([...(saved?.length ? saved : d.order), ...d.order, "languages", "custom"])];

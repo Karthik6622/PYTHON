@@ -16,7 +16,7 @@ export function CreditTag({ cost = 1, free, className }: { cost?: number; free?:
   const bal = me?.credits ?? 0;
   if (free) return <span className={cn("chip whitespace-nowrap !px-2 !py-0.5 text-[10px] text-[#c6ff3d]", className)} title={free}>FREE</span>;
   return (
-    <span className={cn("chip whitespace-nowrap !px-2 !py-0.5 font-mono text-[10px] text-[#ffb84d]", className)} title={`Uses ${cost} credit${cost > 1 ? "s" : ""}. You have ${bal}. If the AI fails, the credit is returned automatically.`}>
+    <span className={cn("chip whitespace-nowrap !px-2 !py-0.5 font-mono text-[10px] text-[#ffb84d]", className)} title={`Uses ${cost} credit${cost > 1 ? "s" : ""}. You have ${bal}. If something fails, the credit is returned automatically.`}>
       {cost} credit{cost > 1 ? "s" : ""}
     </span>
   );
@@ -58,7 +58,7 @@ export function AgentProgress({ pct, label, steps, title = "Working on it" }: { 
   return (
     <div className="glass hud overflow-hidden p-5" role="status" aria-live="polite">
       <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 font-mono text-xs font-semibold text-[#35e8ff]"><span className="pulse-dot" />{title.toUpperCase()}</div>
+        <div className="flex items-center gap-2 text-sm font-semibold text-[#35e8ff]"><Loader2 size={15} className="animate-spin" />{title}</div>
         <div className="font-mono text-2xl font-bold neon">{Math.round(pct)}%</div>
       </div>
       <div className="bar mt-3"><i style={{ width: `${Math.max(3, pct)}%` }} /></div>
@@ -85,8 +85,8 @@ export function useStreamJob() {
     try {
       const job = await streamJob(path, body, (e: ProgressEvent) => alive.current && setState({ running: true, pct: e.pct, label: e.label }));
       await refresh();
-      if (job.charged) notify(`${job.charged} credit used · ${job.credits_left} left`);
-      return job.result;
+      if (job.charged) notify(`${job.charged} credit${job.charged > 1 ? "s" : ""} used · ${job.credits_left ?? "some"} left`);
+      return job.recovered ? { ...job.result, _recovered: true } : job.result;
     } catch (e) { guard(e); await refresh(); return null; }
     finally { alive.current && setState((s) => ({ ...s, running: false })); }
   }, [guard, refresh, notify]);

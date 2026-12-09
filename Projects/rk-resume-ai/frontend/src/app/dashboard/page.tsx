@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { BarChart3, Briefcase, CreditCard, FileText, LayoutDashboard, LayoutTemplate, LogOut, PenTool, Radar, Settings, ShieldAlert, Sparkles, UserSquare2, Wallet, Zap } from "lucide-react";
+import { BarChart3, CreditCard, FileText, LayoutDashboard, LayoutTemplate, LogOut, PenTool, Radar, Settings, ShieldAlert, Sparkles, UserSquare2, Wallet, Zap } from "lucide-react";
 import { ApiFailure, api, isConfigured, supabase } from "@/lib/api";
 import { currencyOf, detectCountry } from "@/lib/geo";
 import { cn } from "@/lib/utils";
@@ -17,10 +17,18 @@ import { Ctx } from "@/components/ctx";
 import { Stage } from "@/components/fx";
 
 const sections = [
-  ["overview", "Dashboard", LayoutDashboard],   ["resumes", "Resume Lab", FileText], ["improver", "Resume Improver", Sparkles], ["radar", "Job Radar", Radar], ["naukri", "Naukri Studio", UserSquare2],
-  ["builder", "AI Resume Builder", PenTool], ["templates", "Templates", LayoutTemplate], ["ats", "Job-targeted ATS", BarChart3],
-  ["billing", "Credits & Billing", Wallet], ["settings", "Settings", Settings],
+  ["overview", "Home", LayoutDashboard, "Your progress and next steps"],
+  ["resumes", "ATS Resume Checker", FileText, "Upload a resume and get its ATS score"],
+  ["improver", "Resume Improver", Sparkles, "Apply fixes and raise your score"],
+  ["ats", "Job Match Checker", BarChart3, "Score your resume against one job"],
+  ["builder", "Resume Builder", PenTool, "Write or edit your resume with AI help"],
+  ["templates", "Resume Templates", LayoutTemplate, "Pick a professional design"],
+  ["radar", "Job Finder", Radar, "Live jobs that match your resume"],
+  ["naukri", "Naukri Profile Builder", UserSquare2, "A ready-to-paste Naukri profile"],
+  ["billing", "Plans & Credits", Wallet, "Buy credits, see your history"],
+  ["settings", "Settings", Settings, "Profile, password and your data"],
 ] as const;
+const GROUPS: [string, string[]][] = [["", ["overview"]], ["Check & improve", ["resumes", "improver", "ats"]], ["Create", ["builder", "templates"]], ["Find work", ["radar", "naukri"]], ["Account", ["billing", "settings", "admin"]]];
 const IDS: string[] = [...sections.map((s) => s[0]), "admin"];
 
 export default function Dashboard() {
@@ -64,8 +72,10 @@ export default function Dashboard() {
   );
   if (!ready) return <main className="p-8"><Stage /><div className="skeleton h-10 w-64" /><div className="skeleton mt-6 h-64" /></main>;
 
-  const items = [...sections, ...(me?.is_admin ? [["admin", "Admin", ShieldAlert] as const] : [])];
-  const S = nav.section;
+  const items = [...sections, ...(me?.is_admin ? [["admin", "Admin", ShieldAlert, "Users, credits and data"] as const] : [])];
+  const byId = (id: string) => items.find((i) => i[0] === id);
+  const S = nav.section === "optimizer" ? "improver" : nav.section;
+  const cur = byId(S);
   const pane = S === "overview" ? <Overview /> : S === "resumes" ? <Resumes /> : S === "radar" ? <JobRadar /> : S === "naukri" ? <NaukriStudio /> : S === "builder" ? <Builder /> : S === "templates" ? <Templates />
     : S === "ats" ? <Analyzer /> : S === "improver" || S === "optimizer" ? <Improver /> : S === "billing" ? <Billing /> : S === "settings" ? <SettingsPane /> : S === "admin" ? <Admin /> : <Overview />;
 
@@ -74,18 +84,25 @@ export default function Dashboard() {
       <Stage />
       <div className="flex min-h-screen flex-col lg:flex-row">
         <aside className="glass m-0 flex shrink-0 gap-1 overflow-x-auto rounded-none border-0 border-b p-2 lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:flex-col lg:overflow-y-auto lg:border-b-0 lg:border-r lg:p-4">
-          <Link href="/" className="hidden items-center gap-2 px-2 pb-5 pt-1 text-lg font-extrabold lg:flex"><span className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-[#c6ff3d] to-[#35e8ff] text-[#04110a]"><Zap size={16} /></span>RK Resume <span className="neon">AI</span></Link>
-          {items.map(([id, label, Icon]) => (
-            <button key={id} onClick={() => go(id)} className={cn("flex items-center gap-2.5 whitespace-nowrap rounded-xl px-3 py-2.5 text-sm transition", S === id ? "bg-gradient-to-r from-[#c6ff3d]/15 to-[#35e8ff]/10 font-semibold text-white shadow-[inset_2px_0_0_#c6ff3d]" : "muted hover:bg-white/5 hover:text-white")}><Icon size={17} />{label}</button>
-          ))}
+          <Link href="/" className="hidden items-center gap-2 px-2 pb-4 pt-1 text-lg font-extrabold lg:flex"><span className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-[#c6ff3d] to-[#35e8ff] text-[#04110a]"><Zap size={16} /></span>RK Resume <span className="neon">AI</span></Link>
+          {GROUPS.map(([g, ids]) => {
+            const list = ids.map(byId).filter(Boolean) as unknown as (typeof items)[number][];
+            if (!list.length) return null;
+            return (<div key={g || "home"} className="flex shrink-0 gap-1 lg:flex-col">
+              {g && <div className="muted hidden px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider lg:block">{g}</div>}
+              {list.map(([id, label, Icon, hint]) => (
+                <button key={id} title={hint} onClick={() => go(id)} className={cn("flex items-center gap-2.5 whitespace-nowrap rounded-xl px-3 py-2 text-left text-sm transition", S === id ? "bg-gradient-to-r from-[#c6ff3d]/15 to-[#35e8ff]/10 font-semibold text-white shadow-[inset_2px_0_0_#c6ff3d]" : "muted hover:bg-white/5 hover:text-white")}><Icon size={17} className="shrink-0" /><span>{label}</span></button>
+              ))}
+            </div>);
+          })}
           <div className="mt-auto hidden flex-col gap-2 lg:flex">
-            <button className="glass p-3 text-left text-xs" onClick={() => go("billing")}><div className="muted">Plan</div><b className="capitalize">{me?.plan ?? "free"}</b><div className="muted mt-1">Credits: <b className="text-white">{me?.credits ?? 0}</b></div></button>
+            <button className="glass p-3 text-left text-xs" onClick={() => go("billing")}><div className="muted">Your plan</div><b className="capitalize">{me?.plan ?? "free"}</b><div className="muted mt-1">Credits left: <b className="text-white">{me?.credits ?? 0}</b></div></button>
             <button className="btn" onClick={async () => { await supabase()?.auth.signOut(); window.location.href = "/"; }}><LogOut size={14} />Log out</button>
           </div>
         </aside>
         <section className="min-w-0 flex-1">
           <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-white/10 bg-[#05070f]/70 px-4 py-3 backdrop-blur-xl md:px-8">
-            <div className="flex items-center gap-2 text-sm"><Briefcase size={16} className="text-[#35e8ff]" /><span className="muted hidden sm:inline">Workspace /</span><b>{items.find((i) => i[0] === S)?.[1]}</b></div>
+            <div className="min-w-0 text-sm"><b className="block truncate">{cur?.[1]}</b><span className="muted hidden truncate text-xs sm:block">{cur?.[3]}</span></div>
             <div className="flex items-center gap-2">
               <button className="chip hidden cursor-pointer font-mono sm:inline-flex" onClick={() => go("billing")}><CreditCard size={12} />{me?.credits ?? 0} credits</button>
               <CountryPicker value={country} onChange={setCountry} />

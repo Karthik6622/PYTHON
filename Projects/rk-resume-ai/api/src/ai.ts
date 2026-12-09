@@ -37,7 +37,7 @@ export const PREMIUM_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
 export const modelFor = (env: Env, role: Role) =>
   (role === "fast" && (env.AI_MODEL_FAST || env.AI_MODEL || DEFAULT_MODEL)) || (role === "premium" && (env.AI_MODEL_PREMIUM || PREMIUM_MODEL)) || env.AI_MODEL || DEFAULT_MODEL;
 
-export interface AiCall { system: string; user: string; role?: Role; maxTokens?: number; timeoutMs?: number }
+export interface AiCall { system: string; user: string; role?: Role; maxTokens?: number; timeoutMs?: number; attempts?: number }
 
 async function complete(env: Env, model: string, messages: any[], maxTokens: number, timeoutMs = 110_000): Promise<string> {
   if (!env.NVIDIA_API_KEY) throw new ApiError(503, "ai_unavailable", "This feature is temporarily unavailable. Please try again shortly.");
@@ -61,7 +61,7 @@ export async function chatJson(env: Env, call: AiCall, log?: (e: any) => void): 
   const model = modelFor(env, call.role || "default");
   const messages = [{ role: "system", content: call.system }, { role: "user", content: call.user }];
   let last: unknown;
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < (call.attempts || 2); i++) {
     try {
       const out = extractJson(await complete(env, model, messages, call.maxTokens || 3000, call.timeoutMs));
       log?.({ model, ok: true });

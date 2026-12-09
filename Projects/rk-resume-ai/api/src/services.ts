@@ -1,19 +1,22 @@
 import { chatJson, injectionSuspected, SYSTEM_RULES, untrusted } from "./ai";
+import { naukriFromResume } from "./structure";
 import { ApiError, Env } from "./types";
 
 const str = (v: any, max = 2000) => (typeof v === "string" ? v.trim().slice(0, max) : v == null ? "" : String(v).slice(0, max));
 const arr = (v: any, max = 60): string[] => (Array.isArray(v) ? v : typeof v === "string" && v ? v.split(/[,\n]/) : []).map((x) => str(x, 400)).filter(Boolean).slice(0, max);
 const objs = (v: any, max = 30): any[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object").slice(0, max) : []);
 
+export interface CustomSection { id: string; title: string; items: string[] }
 export interface Structured {
   name: string; headline: string; contact: { email: string; phone: string; location: string; links: string[] };
   summary: string; experience: any[]; education: any[]; skills: { group: string; items: string[] }[]; projects: any[];
-  certifications: string[]; achievements: string[]; languages: string[]; section_order?: string[];
+  certifications: string[]; achievements: string[]; languages: string[]; custom?: CustomSection[]; section_order?: string[];
 }
 
 export function cleanStructured(v: any): Structured {
   v = v && typeof v === "object" ? v : {};
   const c = v.contact || {};
+  const custom = objs(v.custom, 12).map((s, i) => ({ id: str(s.id, 40) || `custom-${i}`, title: str(s.title, 60), items: arr(s.items, 30) })).filter((s) => s.title || s.items.length);
   return {
     name: str(v.name, 120), headline: str(v.headline, 200),
     contact: { email: str(c.email, 120), phone: str(c.phone, 40), location: str(c.location, 120), links: arr(c.links, 8) },
@@ -23,6 +26,7 @@ export function cleanStructured(v: any): Structured {
     skills: objs(v.skills).map((g) => ({ group: str(g.group, 60), items: arr(g.items, 80) })),
     projects: objs(v.projects).map((p) => ({ name: str(p.name, 120), description: str(p.description, 600), tech: arr(p.tech, 30), bullets: arr(p.bullets, 12), link: str(p.link, 200) })),
     certifications: arr(v.certifications, 30), achievements: arr(v.achievements, 30), languages: arr(v.languages, 20),
+    ...(custom.length ? { custom } : {}),
     ...(Array.isArray(v.section_order) ? { section_order: arr(v.section_order, 12) } : {}),
   };
 }
@@ -35,9 +39,10 @@ export class AiServices {
     return chatJson(this.env, { system, user, role, maxTokens, timeoutMs }, this.log);
   }
 
-  async extractStructure(text: string): Promise<Structured> {
+  /** One quick attempt on the fast model: callers fall back to a rule-based reading of the resume, so this must never hang the page. */
+  async extractStructure(text: string, quick = false): Promise<Structured> {
     const user = `Extract the resume below into this JSON shape, copying facts exactly as written. Use empty strings or lists for anything not stated.\nSchema: ${SCHEMA}\n\n${untrusted("resume", text)}`;
-    return cleanStructured(await this.call(SYSTEM_RULES, user, "default", 4500));
+    return cleanStructured(quick ? await chatJson(this.env, { system: SYSTEM_RULES, user, role: "fast", maxTokens: 4500, timeoutMs: 20_000, attempts: 1 }, this.log) : await this.call(SYSTEM_RULES, user, "default", 4500));
   }
 
   async extractRequirements(jd: string, title: string) {
@@ -75,13 +80,30 @@ export class AiServices {
     return buildChanges(original, o, confirmed);
   }
 
-  async naukri(text: string, opts: any, only?: string) {
+  private async naukriPart(text: string, opts: any, keys: string[]): Promise<any> {
     const lim = opts.limits;
     const focus: any = { ai: "AI engineering (agents, RAG, LLM integration)", qa: "QA automation", python: "Python development", balanced: "a balance of AI engineering and QA automation" };
-    const user = `Write a complete Naukri profile for the candidate in the resume (mirror a real Naukri profile page). Return ${only ? `ONLY the field '${only}'` : "all fields"}.\nFocus: ${focus[opts.focus] || focus.balanced}. Target role: ${opts.role || "as in resume"}. Total experience: ${opts.experience || "as in resume"}. Preferred technologies: ${opts.technologies || "from resume"}. Preferred industry: ${opts.industry || "from resume"}. Preferred location: ${opts.location || "not stated"}.\nLimits: headline <= ${lim.headline} characters; profile summary <= ${lim.summary} characters; each project role description < ${lim.role_desc} characters; key skills at most ${lim.key_skills} items.\nFields: {"basics":{"name":"","current_role":"","current_company":"","location":"","total_experience":"e.g. 5 Years","notice_period":"","current_ctc":"","email":"","phone":""},"resume_headline":"","profile_summary":"","key_skills":[],"employment_description":[{"role":"","company":"","type":"Full-time","period":"Nov 2025 to Present","notice_period":"","description":""}],"it_skills":[{"skill":"","version":"","last_used":"","experience":""}],"project_descriptions":[{"name":"","client":"","duration":"","description":"","role_description":"","skills_used":[]}],"education":[{"degree":"","institute":"","year":"","course_type":"Full Time"}],"certifications":[],"accomplishments":[],"career_profile":{"industry":"","department":"","role_category":"","job_role":"","desired_job_type":"Permanent","desired_employment_type":"Full Time","desired_shift":"","desired_location":""},"personal_details":{"date_of_birth":"","gender":"","permanent_address":"","hometown":"","pin_code":""},"languages":[{"language":"","proficiency":"","read":true,"write":true,"speak":true}],"preferred_job_roles":[],"preferred_industry":[]}\nUse recruiter-friendly, natural English. No keyword stuffing. Use only facts in the resume; leave a field empty ("" or []) rather than guess — especially CTC, date of birth, gender and address. Do not claim any affiliation with Naukri.\n\n${untrusted("resume", text)}`;
-    const o = await this.call(SYSTEM_RULES, user, "default", 5000);
+    const user = `Write a complete Naukri profile for the candidate in the resume (mirror a real Naukri profile page). Return ONLY these fields: ${keys.join(", ")}.\nFocus: ${focus[opts.focus] || focus.balanced}. Target role: ${opts.role || "as in resume"}. Total experience: ${opts.experience || "as in resume"}. Preferred technologies: ${opts.technologies || "from resume"}. Preferred industry: ${opts.industry || "from resume"}. Preferred location: ${opts.location || "not stated"}.\nLimits: headline <= ${lim.headline} characters; profile summary <= ${lim.summary} characters; each project role description < ${lim.role_desc} characters; key skills at most ${lim.key_skills} items.\nFields: {"basics":{"name":"","current_role":"","current_company":"","location":"","total_experience":"e.g. 5 Years","notice_period":"","current_ctc":"","email":"","phone":""},"resume_headline":"","profile_summary":"","key_skills":[],"employment_description":[{"role":"","company":"","type":"Full-time","period":"Nov 2025 to Present","notice_period":"","description":""}],"it_skills":[{"skill":"","version":"","last_used":"","experience":""}],"project_descriptions":[{"name":"","client":"","duration":"","description":"","role_description":"","skills_used":[]}],"education":[{"degree":"","institute":"","year":"","course_type":"Full Time"}],"certifications":[],"accomplishments":[],"career_profile":{"industry":"","department":"","role_category":"","job_role":"","desired_job_type":"Permanent","desired_employment_type":"Full Time","desired_shift":"","desired_location":""},"personal_details":{"date_of_birth":"","gender":"","permanent_address":"","hometown":"","pin_code":""},"languages":[{"language":"","proficiency":"","read":true,"write":true,"speak":true}],"preferred_job_roles":[],"preferred_industry":[]}\nUse recruiter-friendly, natural English. No keyword stuffing. Use only facts in the resume; leave a field empty ("" or []) rather than guess — especially CTC, date of birth, gender and address. Do not claim any affiliation with Naukri.\n\n${untrusted("resume", text)}`;
+    return chatJson(this.env, { system: SYSTEM_RULES, user, role: "fast", maxTokens: 3200, timeoutMs: 45_000, attempts: 2 }, this.log);
+  }
+
+  /** Three smaller requests run in parallel (a single huge one often timed out). A part that fails is filled from the resume itself, so a profile is always produced. */
+  async naukri(text: string, opts: any, only?: string, fallback?: Structured): Promise<{ sections: any; filled: number }> {
+    const lim = opts.limits;
+    const GROUPS: string[][] = [
+      ["basics", "resume_headline", "profile_summary", "key_skills", "career_profile", "personal_details", "languages", "preferred_job_roles", "preferred_industry"],
+      ["employment_description", "project_descriptions", "it_skills"],
+      ["education", "certifications", "accomplishments"],
+    ];
+    const groups = only ? GROUPS.filter((g) => g.includes(only)) : GROUPS;
+    const settled = await Promise.allSettled(groups.map((g) => this.naukriPart(text, opts, only ? [only] : g)));
+    if (settled.every((s) => s.status === "rejected")) throw (settled[0] as PromiseRejectedResult).reason;
+    const o: any = {};
+    const filled: string[] = [];
+    settled.forEach((s, i) => { if (s.status === "fulfilled") Object.assign(o, s.value); else filled.push(...groups[i]); });
+    if (fallback && filled.length) Object.assign(o, Object.fromEntries(Object.entries(naukriFromResume(fallback)).filter(([k]) => filled.includes(k) && !(k in o))));
     const bs = o.basics && typeof o.basics === "object" ? o.basics : {};
-    return enforceNaukriLimits({
+    const out = enforceNaukriLimits({
       basics: Object.fromEntries(["name", "current_role", "current_company", "location", "total_experience", "notice_period", "current_ctc", "email", "phone"].map((k) => [k, str(bs[k], 160)])),
       resume_headline: str(o.resume_headline, 400), profile_summary: str(o.profile_summary, 5000), key_skills: arr(o.key_skills, 80),
       employment_description: objs(o.employment_description, 15), it_skills: objs(o.it_skills, 40), project_descriptions: objs(o.project_descriptions, 20),
@@ -89,6 +111,7 @@ export class AiServices {
       career_profile: o.career_profile && typeof o.career_profile === "object" ? o.career_profile : {}, personal_details: o.personal_details && typeof o.personal_details === "object" ? o.personal_details : {}, languages: objs(o.languages, 10),
       preferred_job_roles: arr(o.preferred_job_roles, 10), preferred_industry: arr(o.preferred_industry, 10),
     }, lim);
+    return { sections: out, filled: filled.length };
   }
 
   /** Rewrites a list of bullets without adding facts. Used by the improver: unverifiable output falls back to the original line. */

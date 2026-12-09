@@ -60,16 +60,18 @@ const COUNTRY_WORDS: Record<string, RegExp> = {
   BR: /brazil|brasil|são paulo|sao paulo|rio de janeiro/i, MX: /mexico|méxico|mexico city|guadalajara|monterrey/i, PL: /poland|warsaw|krakow|wroclaw|gdansk/i,
 };
 const OPEN_REMOTE = /worldwide|anywhere|global|international|any location|all countries/i;
+const COUNTRY_NAME_RX = /^(india|ind|united states|usa|us|united kingdom|uk|england|scotland|germany|deutschland|canada|australia|singapore|united arab emirates|uae|france|netherlands|ireland|spain|italy|new zealand|south africa|brazil|mexico|poland|europe|emea|apac|americas|latam|north america)$/i;
 export const inCountry = (loc: string, cc: string) => !!loc && !!COUNTRY_WORDS[cc]?.test(loc);
 const mentionsOtherCountry = (loc: string, cc: string) => Object.entries(COUNTRY_WORDS).some(([k, rx]) => k !== cc && rx.test(loc));
 const isRemote = (s: string) => /remote|work from home|wfh|anywhere|distributed/i.test(s);
-/** A remote role counts for the user's country when it is open worldwide, names the country, or does not restrict to a different one. */
+const GENERIC_REMOTE = /\b(remote|distributed|hybrid|work from home|wfh|anywhere|flexible|global|worldwide|home[- ]based|virtual|on-?site|office)\b/gi;
+/** A remote role counts for the user's country when it is open worldwide, names the country, or names no place at all. */
 function remoteOpen(loc: string, cc: string): boolean {
   if (!loc || OPEN_REMOTE.test(loc)) return true;
   if (inCountry(loc, cc)) return true;
   if (cc === "IN" && /\basia\b|apac|asia[- ]pacific/i.test(loc)) return true;
   if (/emea|europe|\beu\b/i.test(loc) && ["DE", "FR", "NL", "IT", "ES", "IE", "PL", "GB"].includes(cc)) return true;
-  return !mentionsOtherCountry(loc, cc) && !/\b(only|based|resident)\b/i.test(loc) && !/americas?|latam|north america|\bus\b|usa|emea|europe|\beu\b|apac|asia/i.test(loc);
+  return !loc.replace(GENERIC_REMOTE, "").replace(/[^a-z]+/gi, "").trim(); // "Remote - Colombia" names another place, so it is not open to this country
 }
 const cityTerms = (t: string) => { const k = t.trim().toLowerCase(); return ALIAS[k] || [...new Set([k, ...Object.entries(ALIAS).filter(([, v]) => v.includes(k)).flatMap(([a, v]) => [a, ...v])])]; };
 const cityMatch = (loc: string, city: string) => { const l = loc.toLowerCase(); return cityTerms(city).some((t) => l.includes(t)); };
@@ -175,7 +177,7 @@ export async function searchJobs(env: Env, o: SearchOpts): Promise<{ jobs: Job[]
   const boards = cc === "IN" ? INDIA_BOARDS : GLOBAL_BOARDS;
   const tasks: [string, Promise<Job[]>][] = [
     ...boards.map((b): [string, Promise<Job[]>] => [b.name, b.t === "gh" ? ghList(b) : b.t === "lv" ? lvList(b) : abList(b)]),
-    ...(cc === "IN" || cc === "GB" || cc === "DE" ? SR_COMPANIES.slice(0, cc === "IN" ? 4 : 2).map((c): [string, Promise<Job[]>] => [c, srList(c, core0 || q, cc)]) : []),
+    ...(COUNTRY_WORDS[cc] ? SR_COMPANIES.slice(0, cc === "IN" ? 4 : 3).map((c): [string, Promise<Job[]>] => [c, srList(c, core0 || q, cc)]) : []),
     ["Jobicy", jobicy(core0 || q, cc)], ["Remotive", remotive(core0 || q)], ["RemoteOK", remoteok()],
     ...(["DE", "NL", "FR", "IT", "ES", "PL", "IE"].includes(cc) ? [["Arbeitnow", arbeitnow()] as [string, Promise<Job[]>]] : []),
     ["Adzuna", adzuna(env, q, cc, "")],
@@ -210,8 +212,17 @@ export async function searchJobs(env: Env, o: SearchOpts): Promise<{ jobs: Job[]
   const seen = new Set<string>();
   const unique = local.filter((j) => { const k = `${j.title}|${j.company}|${j.location}`.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
   const counts = new Map<string, number>();
-  for (const j of unique) for (const city of CITIES[cc] || []) if (cityMatch(j.location, city)) { counts.set(city, (counts.get(city) || 0) + 1); break; }
-  const cities = [...counts.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count).slice(0, 14);
+  const known = CITIES[cc] || [];
+  for (const j of unique) {
+    if (!inCountry(j.location, cc)) continue;
+    let city = known.find((k) => cityMatch(j.location, k));
+    if (!city) { // a city we do not list yet: take the first place name of the location
+      const first = j.location.split(/[;,/|(]/)[0].replace(GENERIC_REMOTE, "").replace(/[-–]/g, " ").replace(/\s+/g, " ").trim();
+      if (first.length >= 3 && first.length <= 28 && !COUNTRY_NAME_RX.test(first) && !/\d/.test(first)) city = first.replace(/\b\w/g, (c) => c.toUpperCase());
+    }
+    if (city) counts.set(city, (counts.get(city) || 0) + 1);
+  }
+  const cities = [...counts.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count).slice(0, 16);
 
   const where = (o.location || "").trim();
   const out = unique.filter((j) => (!cutoff || !j.posted || new Date(j.posted).getTime() >= cutoff) && (!o.source || j.source === o.source)

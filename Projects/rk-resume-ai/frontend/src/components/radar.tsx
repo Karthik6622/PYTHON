@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
 import { AgentProgress, Card, CreditTag, Empty, Modal, ScoreRing, Title, useStreamJob } from "./ui";
 import { ResumePicker } from "./panes";
+import { CountryPicker } from "./country";
 
 const ago = (iso?: string) => {
   if (!iso) return "";
@@ -16,7 +17,7 @@ const COUNTRY_NAME: Record<string, string> = { IN: "India", US: "the United Stat
 const PAGE = 25;
 
 export function JobRadar() {
-  const { me, refresh, guard, nav, country } = useApp();
+  const { me, refresh, guard, nav, country, setCountry } = useApp();
   const [rid, setRid] = useState<string>(nav.arg?.resume || "");
   const [profile, setProfile] = useState<any>(null);
   const [profLoading, setProfLoading] = useState(false);
@@ -28,7 +29,7 @@ export function JobRadar() {
   const [shown, setShown] = useState(PAGE);
   const [sel, setSel] = useState<any>(null);
   const [detail, setDetail] = useState<Record<string, any>>({});
-  const hoverT = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seq = useRef(0);
   const skills: string[] = profile?.skills || [];
   const cname = COUNTRY_NAME[country] || "your country";
 
@@ -46,18 +47,28 @@ export function JobRadar() {
     return sp;
   }, [q, country, location, skills, work, days]);
 
-  const search = useCallback(async () => {
+  /** Only the newest search may show its results: an older, slower search (e.g. for the previous country) is discarded. */
+  const search = useCallback(async (over: Record<string, string> = {}) => {
     if (q.trim().length < 2) return;
+    const my = ++seq.current;
     setSearching(true); setSel(null);
     try {
-      const r = await api("/radar/search?" + params().toString());
+      const r = await api("/radar/search?" + params(over).toString());
+      if (my !== seq.current) return;
       setRes(r); setShown(PAGE);
       setUnlocked((u) => ({ ...u, ...Object.fromEntries(r.jobs.filter((j: any) => j.unlocked).map((j: any) => [j.id, j.url])) }));
-    } catch (e) { guard(e); } finally { setSearching(false); }
+    } catch (e) { if (my === seq.current) guard(e); } finally { if (my === seq.current) setSearching(false); }
   }, [q, params]); // eslint-disable-line
 
   useEffect(() => { if (profile?.title) search(); }, [profile]); // eslint-disable-line
-  useEffect(() => { if (res) search(); }, [work, days, country, location]); // eslint-disable-line
+  useEffect(() => { if (res) search(); }, [work, days, location]); // eslint-disable-line
+  // A new country means new jobs AND new cities: clear the old city filter, results and details, then search again.
+  const firstCountry = useRef(true);
+  useEffect(() => {
+    if (firstCountry.current) { firstCountry.current = false; return; }
+    setLocation(""); setRes(null); setSel(null); setDetail({});
+    search({ country, location: "" });
+  }, [country]); // eslint-disable-line
 
   const jobs = useMemo(() => {
     const j = [...(res?.jobs || [])];
@@ -73,8 +84,6 @@ export function JobRadar() {
       setDetail((m) => ({ ...m, [job.id]: d }));
     } catch (e) { setDetail((m) => ({ ...m, [job.id]: { error: true } })); guard(e); }
   }, [detail, params]); // eslint-disable-line
-  const hover = (job: any) => { if (hoverT.current) clearTimeout(hoverT.current); hoverT.current = setTimeout(() => loadDetail(job), 250); };
-  const unhover = () => { if (hoverT.current) clearTimeout(hoverT.current); };
 
   async function apply(job: any) {
     try {
@@ -93,10 +102,10 @@ export function JobRadar() {
   const FitBtn = ({ j }: { j: any }) => <button className="btn" disabled={!paid} title={paid ? "AI fit check against the full job description (1 credit)" : "Available on paid plans"} onClick={(e) => { e.stopPropagation(); setFit({ job: j }); }}><Gauge size={15} />Fit check {paid && <CreditTag />}</button>;
 
   return (<>
-    <Title sub={`Live openings in ${cname} and remote roles open to ${cname}, matched to your resume. Change country from the top-right picker.`} right={<span className="chip font-mono text-[#c6ff3d]"><Unlock size={13} />{free} free applies left · 1 credit = 5 more</span>}>Job Radar</Title>
+    <Title sub={`Live openings in ${cname} and remote roles open to ${cname}, matched to your resume. Change the country below or from the top-right picker. Click a job to see its full details.`} right={<span className="chip font-mono text-[#c6ff3d]"><Unlock size={13} />{free} free applies left · 1 credit = 5 more</span>}>Job Finder</Title>
 
     <Card className="space-y-3">
-      <ResumePicker value={rid} onChange={setRid} />
+      <div className="grid gap-3 md:grid-cols-[1fr_auto] md:items-end"><div><span className="muted text-xs">Resume</span><ResumePicker value={rid} onChange={setRid} /></div><div><span className="muted block text-xs">Country</span><div className="mt-1 flex items-center gap-2"><CountryPicker value={country} onChange={setCountry} /><span className="text-sm font-semibold">{cname.replace(/^the /, "").replace(/^\w/, (c) => c.toUpperCase())}</span></div></div></div>
       {profLoading && <AgentProgress pct={45} label="Reading your resume to find your target role…" steps={["Reading your resume", "Detecting title & skills", "Preparing job search"]} title="Understanding your profile" />}
       {profile && !profLoading && (<>
         <div className="grid gap-3 md:grid-cols-[1.4fr_1fr]">
@@ -124,7 +133,7 @@ export function JobRadar() {
           const active = sel?.id === j.id;
           return (
             <Card key={j.id} className={cn("glow-card cursor-pointer transition", active && "!border-[#35e8ff]/60")}>
-              <div onMouseEnter={() => hover(j)} onMouseLeave={unhover} onClick={() => loadDetail(j)} className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div role="button" tabIndex={0} onClick={() => loadDetail(j)} onKeyDown={(e) => e.key === "Enter" && loadDetail(j)} className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2"><h3 className="text-lg font-bold">{j.title}</h3>{j.remote && <span className="chip text-[#35e8ff]">Remote</span>}</div>
                   <div className="muted mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"><span className="flex items-center gap-1"><Briefcase size={13} />{j.company}</span><span className="flex items-center gap-1"><MapPin size={13} />{j.location || "—"}</span>{j.posted && <span className="flex items-center gap-1"><Clock size={13} />{ago(j.posted)}</span>}{j.salary && <span className="text-[#c6ff3d]">{j.salary}</span>}</div>
@@ -141,7 +150,7 @@ export function JobRadar() {
       </div>
       <div className="hidden xl:block">
         <div className="glass sticky top-4 max-h-[calc(100vh-2rem)] overflow-auto p-5">
-          {!sel ? <div className="py-16 text-center"><Sparkles className="mx-auto text-[#35e8ff]" /><p className="muted mt-3 text-sm">Hover over or click a job to see the full description, salary, skills and how well you match.</p></div>
+          {!sel ? <div className="py-16 text-center"><Sparkles className="mx-auto text-[#35e8ff]" /><p className="muted mt-3 text-sm">Click a job to see the full description, salary, skills and how well you match.</p></div>
             : <><div className="flex items-start justify-between gap-3"><div><h3 className="text-lg font-bold">{sel.title}</h3><p className="muted text-sm">{sel.company} · {sel.location}</p></div><ScoreRing score={sel.match} size={64} label="match" /></div>
               <div className="mt-3 flex flex-wrap gap-2"><ApplyBtn j={sel} /><FitBtn j={sel} /></div>
               <div className="mt-4"><JobDetail d={detail[sel.id]} /></div></>}

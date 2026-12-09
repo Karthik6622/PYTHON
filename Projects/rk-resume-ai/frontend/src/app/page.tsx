@@ -7,27 +7,27 @@ import { CountryPicker } from "@/components/country";
 import { PRICES, currencyOf, detectCountry, money } from "@/lib/geo";
 
 const nav = [["Features", "#features"], ["How it works", "#how"], ["Pricing", "#pricing"], ["FAQ", "#faq"]];
-const ticker = ["AUTO ATS CHECK", "LIVE JOB RADAR", "NAUKRI-STYLE PROFILE", "AI RESUME BUILDER", "TRUTH-CHECKED REWRITES", "18 PRO TEMPLATES", "PAY ONCE · GLOBAL"];
+const ticker = ["FREE ATS SCORE", "JOB MATCH CHECKER", "LIVE JOB FINDER", "NAUKRI PROFILE BUILDER", "RESUME BUILDER", "23 RESUME TEMPLATES", "PAY ONCE · NO SUBSCRIPTION"];
 
 const bento = [
-  [ScanLine, "Auto ATS the moment you upload", "Drop a PDF or DOCX. We read every page and AI scores it on a transparent 100-point rubric — with a live progress bar and fixes you can act on.", "col-span-2", "53,232,255"],
-  [Radar, "Live Job Radar", "Your title and skills become a live search across job boards. Filter, see match %, apply directly.", "", "198,255,61"],
-  [UserSquare2, "Naukri-style profile studio", "Photo, headline, skills, employment, education, IT skills — built like the real thing and fully editable.", "", "139,92,246"],
-  [Bot, "AI Resume Builder", "Section-by-section AI writing help, live preview, and an instant ATS meter while you type.", "", "255,95,200"],
-  [ShieldCheck, "Truth-checked AI", "Numbers and skills not in your resume are blocked. Unknown results become [placeholders] you fill in.", "col-span-2", "255,184,77"],
+  [ScanLine, "Your ATS score in seconds", "Upload a PDF or Word resume. We read every page and score it out of 100 on a clear checklist — the same score for PDF and DOCX — with fixes you can apply.", "col-span-2", "53,232,255"],
+  [Radar, "Job Finder", "Live openings in your country that match your title and skills. Filter by city, see your match %, apply directly.", "", "198,255,61"],
+  [UserSquare2, "Naukri Profile Builder", "Photo, headline, skills, employment, education, IT skills — laid out like a real Naukri profile and fully editable.", "", "139,92,246"],
+  [Bot, "Resume Builder", "Write each section with AI help, add extra sections, and watch your ATS score update as you type.", "", "255,95,200"],
+  [ShieldCheck, "Honest suggestions", "We never add numbers or skills you did not write. Anything we do not know becomes a [placeholder] for you to fill in.", "col-span-2", "255,184,77"],
 ] as const;
 
 const pipeline = [
-  ["Read", "Full-text extraction from PDF, DOCX or scanned images (AI vision OCR)."],
-  ["Score", "Deterministic 100-point ATS rubric — never an LLM guess."],
-  ["Reason", "AI reviews wording, impact and gaps."],
-  ["Rewrite", "Premium AI proposes changes; you approve each one."],
-  ["Match & apply", "Live jobs ranked against your skills."],
+  ["Read", "We read every page of your PDF, Word file or photo of a resume."],
+  ["Score", "A clear 100-point ATS checklist — the same result every time."],
+  ["Advise", "We explain what is weak and how to fix it."],
+  ["Improve", "Apply fixes in one click and see the real points you gain."],
+  ["Match & apply", "Check your fit for a job and find live openings."],
 ];
 
 const faqs = [
   ["What is an ATS resume checker?", "An ATS (applicant tracking system) is software employers use to collect and filter resumes. An ATS resume checker reads your resume the way that software does and shows what it can and cannot parse, so you can fix problems before you apply."],
-  ["How can I check my resume ATS score?", "Create a free account, upload your PDF or DOCX in Resume Lab, and the ATS check starts automatically. You get a score out of 100 with a breakdown and a list of fixes. Paste a job description to get a job-specific score."],
+  ["How can I check my resume ATS score?", "Create a free account, upload your PDF or DOCX in the ATS Resume Checker, and the check starts automatically. You get a score out of 100 with a breakdown and a list of fixes. Use the Job Match Checker to get a score for one specific job."],
   ["Is RK Resume AI free?", "Yes, to start. Every account gets an instant rule-based ATS score at no cost, plus two AI-reviewed ATS checks. Premium rewrites and extra features use credits, which you buy once with no subscription."],
   ["How can I improve my resume for ATS?", "Use standard section headings, a clean single-column layout, and the keywords from the job description where they are true for you. Start bullets with action verbs and add measurable results. The Resume Improver applies these fixes for you."],
   ["What makes a resume ATS-friendly?", "Readable text rather than images, simple formatting, clear contact details, standard headings such as Experience and Education, and relevant skills spelled out the way the job post writes them."],
@@ -52,9 +52,9 @@ const ldJson = {
 };
 
 const planInfo = [
-  ["free", "Free", "2 AI-reviewed ATS checks", ["Instant ATS score, always free", "Free Resume Improver fixes", "5 job applies · 3 templates"]],
-  ["starter", "Starter", "5 credits", ["AI-reviewed & job-targeted ATS", "AI fit check on any job", "Unlimited AI writing assists"]],
-  ["professional", "Professional", "20 credits", ["AI resume rewrites, before/after", "Naukri Profile Studio", "18 pro templates + DOCX"]],
+  ["free", "Free", "2 AI-reviewed ATS checks", ["Instant ATS score, always free", "Free Resume Improver fixes", "5 job applies · 4 free templates"]],
+  ["starter", "Starter", "5 credits", ["AI-reviewed ATS & job match checks", "All premium templates", "Unlimited AI writing help"]],
+  ["professional", "Professional", "20 credits", ["AI resume rewrites, before/after", "Naukri Profile Builder", "PDF + Word downloads"]],
   ["premium", "Premium", "50 credits", ["Lowest price per credit", "Version history", "Everything in Professional"]],
 ] as const;
 
@@ -90,7 +90,7 @@ export default function Home() {
           <div>
             <span className="chip"><span className="pulse-dot" /><span className="font-mono text-[11px] tracking-wider text-[#c6ff3d]">AI CAREER SUITE · BUILT FOR JOB SEEKERS WORLDWIDE</span></span>
             <h1 className="mt-6 text-3xl font-bold tracking-tight text-white/90 md:text-4xl">Free AI Resume Checker &amp; ATS Score Analyzer</h1>
-            <div className="mt-3 text-5xl font-extrabold leading-[1.03] tracking-tight md:text-7xl" aria-hidden="true">Your resume,<br />reviewed by an <br /><Typer words={["AI engine.", "ATS engine.", "career coach.", "job radar."]} /></div>
+            <div className="mt-3 text-5xl font-extrabold leading-[1.03] tracking-tight md:text-7xl" aria-hidden="true">Your resume,<br />reviewed by an <br /><Typer words={["ATS checker.", "career coach.", "recruiter's eye.", "job finder."]} /></div>
             <p className="muted mt-6 max-w-xl text-lg">Upload once. We read it completely, score it like an ATS, find live jobs that fit, build a Naukri-ready profile and help you rewrite every line — without ever inventing facts.</p>
             <div className="mt-9 flex flex-wrap gap-4"><Link className="btn btn-primary !px-6 !py-3 text-base" href="/signup/">Analyze my resume free <ArrowUpRight size={18} /></Link><a className="btn !px-6 !py-3 text-base" href="#how">See how it works</a></div>
             <div className="mt-10 grid max-w-md grid-cols-3 gap-4 font-mono">
@@ -112,7 +112,7 @@ export default function Home() {
                 <ul className="flex-1 space-y-2 font-mono text-[11px]">{[["PARSING", 92], ["STRUCTURE", 80], ["KEYWORDS", 68], ["CLARITY", 74]].map(([k, v]) => <li key={k as string}><div className="muted flex justify-between"><span>{k}</span><span>{v}</span></div><div className="bar !h-1.5"><i style={{ width: `${v}%` }} /></div></li>)}</ul>
               </div>
             </div></div>
-            <div className="float b absolute -bottom-6 -left-6 hidden w-60 sm:block"><div className="glass p-3 text-xs"><div className="flex items-center gap-2 font-semibold"><Radar size={14} className="text-[#c6ff3d]" />Job Radar</div><div className="mt-2 flex items-center justify-between"><span>Automation Engineer</span><span className="font-mono text-[#c6ff3d]">91%</span></div><div className="muted">Remote · 2d ago</div></div></div>
+            <div className="float b absolute -bottom-6 -left-6 hidden w-60 sm:block"><div className="glass p-3 text-xs"><div className="flex items-center gap-2 font-semibold"><Radar size={14} className="text-[#c6ff3d]" />Job Finder</div><div className="mt-2 flex items-center justify-between"><span>Automation Engineer</span><span className="font-mono text-[#c6ff3d]">91%</span></div><div className="muted">Remote · 2d ago</div></div></div>
             <div className="float absolute -right-4 -top-5 hidden sm:block"><div className="glass p-3 text-xs"><div className="flex items-center gap-2 font-semibold"><Sparkles size={14} className="text-[#35e8ff]" />AI review</div><div className="muted mt-1">Reviewing wording… <span className="font-mono text-[#35e8ff]">64%</span></div><div className="bar mt-1.5 !h-1.5"><i style={{ width: "64%" }} /></div></div></div>
           </div>
         </div>

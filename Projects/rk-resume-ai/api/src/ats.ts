@@ -59,6 +59,7 @@ export function scoreResume(parsed: Parsed, requirements?: any) {
     [count(DATE_G, (s.experience || "") + (s.education || "")) >= 2, 4, "Dates are given for roles or education"],
     [words(s.summary || "").length >= 20, 3, "Summary is substantial (20+ words)"],
     [!!(s.certifications || s.achievements || s.projects), 2, "Has projects, certifications or achievements"],
+    [has("languages", "volunteer", "publications", "training", "interests", "custom"), 2, "Has extra sections that add context (languages, volunteering, publications, training)"],
     [words(text).length >= 250, 2, "Enough content overall (250+ words)"],
   ], WEIGHTS.completeness));
   add("clarity", grade([
@@ -66,7 +67,8 @@ export function scoreResume(parsed: Parsed, requirements?: any) {
     [long <= Math.max(1, sents.length * 0.08), 4, "Sentences are concise"],
     [count(WEAK, text) <= 2, 3, "Avoids weak phrases ('responsible for', 'worked on', 'etc.')"],
     [!FIRST_PERSON.test(text), 2, "Avoids first-person phrasing"],
-    [count(/[A-Z]{12,}/g, text) === 0, 2, "No long ALL-CAPS passages"],
+    [lines.filter((l) => l.split(/\s+/).length >= 8 && /[A-Z]/.test(l) && l === l.toUpperCase()).length === 0, 2, "No long ALL-CAPS passages"],
+    [words(text).length <= 1100, 3, "Concise: under about 1,100 words"],
   ], WEIGHTS.clarity));
 
   let mode = "general";
@@ -75,12 +77,17 @@ export function scoreResume(parsed: Parsed, requirements?: any) {
   const first = bl.map((b) => (b.split(/\s+/)[0] || "").toLowerCase().replace(/[.,;:]/g, "")).filter(Boolean);
   const verb = first.filter((w) => ACTION_VERBS.has(w) || w.endsWith("ed")).length / Math.max(1, first.length);
   const numbered = bl.filter((b) => NUM.test(b)).length / Math.max(1, bl.length);
-  const general = grade([
-    [verb >= 0.6, 8, "Bullets start with strong action verbs"],
-    [numbered >= 0.25, 8, "Some achievements are quantified with real numbers"],
-    [(s.skills || "").split(/[,;|\u2022\n]/).length >= 8, 5, "Skills section lists 8+ distinct skills"],
-    [bl.length >= 8, 4, "Enough achievement bullets (8+)"],
-  ], WEIGHTS.keywords);
+  const frac = (v: number, target: number) => Math.min(1, v / target);
+  const general = ((): [number, Check[]] => {
+    const parts: [number, number, string][] = [
+      [frac(verb, 0.6), 8, "Bullets start with strong action verbs"],
+      [frac(numbered, 0.25), 8, "Some achievements are quantified with real numbers"],
+      [frac((s.skills || "").split(/[,;|\u2022\n]/).filter((x) => x.trim()).length, 8), 5, "Skills section lists 8+ distinct skills"],
+      [frac(bl.length, 8), 4, "Enough achievement bullets (8+)"],
+    ];
+    const checks = parts.map(([f, max, check]) => ({ check, passed: f >= 1, points: Math.round(max * f * 10) / 10, max }));
+    return [Math.round(Math.min(WEIGHTS.keywords, checks.reduce((a, c) => a + c.points, 0))), checks];
+  })();
   if (requirements && ((requirements.required_skills || []).length || (requirements.preferred_skills || []).length)) {
     const [sc, checks, d] = keywordScore(requirements, text);
     // Half content strength, half job keywords: a job-targeted score stays close to the general score (at most ~12 points apart) while still reflecting the job.

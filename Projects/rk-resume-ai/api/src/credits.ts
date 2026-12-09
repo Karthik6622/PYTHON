@@ -3,16 +3,16 @@ import { ApiError, DB, User, nowIso, uid } from "./types";
 export const COSTS: Record<string, number> = { ats_detailed: 1, job_match: 1, optimize: 1, naukri: 1, apply_pack: 1, improve: 1 };
 
 export const FEATURES: Record<string, number> = {
-  ats_basic: 0, ats_detailed: 1, job_match: 1, download_pdf: 1,
-  optimize: 2, naukri: 2, download_docx: 2, premium_templates: 2, builder_ai: 2,
+  ats_basic: 0, ats_detailed: 1, job_match: 1, download_pdf: 1, premium_templates: 1,
+  optimize: 2, naukri: 2, download_docx: 2, builder_ai: 2,
   advanced_match: 3, version_history: 3,
 };
 export const PLAN_FOR_TIER = ["free", "starter", "professional", "premium"];
 
 export const PLANS = [
   { id: "free", name: "Free", price_inr: 0, credits: 0, tier: 0, expiry_days: 0, active: true, features: ["2 AI-reviewed ATS checks", "Free Resume Improver fixes", "3 ATS templates"] },
-  { id: "starter", name: "Starter", price_inr: 49, credits: 5, tier: 1, expiry_days: 365, active: true, features: ["5 credits for AI actions", "AI-reviewed and job-targeted ATS checks", "AI fit check on any live job", "Unlimited AI writing help in the builder", "PDF downloads"] },
-  { id: "professional", name: "Professional", price_inr: 149, credits: 20, tier: 2, expiry_days: 365, active: true, features: ["20 credits for AI actions", "AI resume rewrites with before/after", "Naukri Profile Studio", "All 18 pro templates", "PDF and DOCX downloads"] },
+  { id: "starter", name: "Starter", price_inr: 49, credits: 5, tier: 1, expiry_days: 365, active: true, features: ["5 credits for AI actions", "AI-reviewed and job-match ATS checks",   "AI fit check on any live job", "All premium resume templates", "Unlimited AI writing help in the builder", "PDF downloads"] },
+    { id: "professional", name: "Professional", price_inr: 149, credits: 20, tier: 2, expiry_days: 365, active: true, features: ["20 credits for AI actions", "Everything in Starter", "AI resume rewrites with before/after", "Naukri Profile Builder", "PDF and DOCX downloads"] },
   { id: "premium", name: "Premium", price_inr: 299, credits: 50, tier: 3, expiry_days: 365, active: true, features: ["50 credits — lowest price per credit", "Everything in Professional", "Advanced job matching", "Resume version history"] },
 ];
 export const POLICY = "1 credit = 1 AI improvement. Credits are valid for 365 days from your latest purchase. If an AI operation fails, the credit is returned automatically. Payments are one-time; there is no subscription.";
@@ -48,8 +48,8 @@ const addLedger = (db: DB, userId: string, type: string, change: number, ref: st
   db.ledger.push({ id: uid(), user_id: userId, type, change, ref, balance_after: balance, at: nowIso() });
 
 /** Take credits for an operation. Idempotent per (user, ref): a repeated reference never charges twice. */
-export function spend(db: DB, u: User, operation: string, ref: string): number {
-  const cost = COSTS[operation] ?? 0;
+export function spend(db: DB, u: User, operation: string, ref: string, amount?: number): number {
+  const cost = amount ?? COSTS[operation] ?? 0;
   if (!cost || hasLedger(db, u.id, "spend", ref)) return cost;
   if (!creditsValid(u) && u.balance > 0) throw new ApiError(402, "credits_expired", "Your credits have expired. Please buy a new package.");
   if (u.balance < cost) throw new ApiError(402, "insufficient_credits", "You do not have enough credits for this action.", { balance: u.balance, needed: cost });
