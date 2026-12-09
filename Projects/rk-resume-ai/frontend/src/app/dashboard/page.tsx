@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { BarChart3, CreditCard, FileText, LayoutDashboard, LayoutTemplate, LogOut, MessagesSquare, PenTool, Radar, Settings, ShieldAlert, Sparkles, UserSquare2, Wallet, Zap } from "lucide-react";
+import { BarChart3, CreditCard, FileText, FileWarning, Inbox, LayoutDashboard, LayoutTemplate, LogOut, MessageSquareHeart, MessagesSquare, PenTool, Radar, Settings, ShieldAlert, Sparkles, UserSquare2, Wallet } from "lucide-react";
 import { ApiFailure, api, isConfigured, supabase } from "@/lib/api";
 import { currencyOf, detectCountry } from "@/lib/geo";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,7 @@ import { NaukriStudio } from "@/components/naukri";
 import { Builder } from "@/components/builder";
 import { InterviewStudio } from "@/components/interview";
 import { Templates } from "@/components/templates";
+import { FeedbackInbox, FeedbackPane } from "@/components/feedback";
 import { CountryPicker } from "@/components/country";
 import { Logo } from "@/components/logo";
 import { Ctx } from "@/components/ctx";
@@ -30,9 +31,14 @@ const sections = [
   ["interview", "AI Interview Studio", MessagesSquare, "Practise interviews with personalised questions"],
   ["billing", "Plans & Credits", Wallet, "Buy credits, see your history"],
   ["settings", "Settings", Settings, "Profile, password and your data"],
+  ["feedback", "Feedback & Support", MessageSquareHeart, "Send a suggestion or report a problem"],
 ] as const;
-const GROUPS: [string, string[]][] = [["", ["overview"]], ["Check & improve", ["resumes", "improver", "ats"]], ["Create", ["builder", "templates"]], ["Find work", ["radar", "naukri"]], ["Prepare", ["interview"]], ["Account", ["billing", "settings", "admin"]]];
-const IDS: string[] = [...sections.map((s) => s[0]), "admin"];
+const ADMIN_ITEMS = [["admin", "Admin", ShieldAlert, "Users, credits and data"], ["inbox", "Customer Feedback", Inbox, "Suggestions and issues sent by users"]] as const;
+const GROUPS: [string, string[]][] = [["", ["overview"]], ["Check & improve", ["resumes", "improver", "ats"]], ["Create", ["builder", "templates"]], ["Find work", ["radar", "naukri"]], ["Prepare", ["interview"]], ["Account", ["billing", "settings", "feedback"]], ["Admin", ["admin", "inbox"]]];
+const IDS: string[] = [...sections.map((s) => s[0]), "admin", "inbox"];
+/** Work pages stay open in the background, so switching pages (or buying credits) never loses what you were doing. */
+const KEEP = ["resumes", "improver", "ats", "builder", "templates", "radar", "naukri", "interview"];
+const LAST = "rk_section";
 
 export default function Dashboard() {
   const [nav, setNav] = useState<{ section: string; arg?: any }>({ section: "overview" });
@@ -41,9 +47,18 @@ export default function Dashboard() {
   const [country, setCountryState] = useState("IN");
   const [upgrade, setUpgrade] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ title: string; text: string } | null>(null);
+  const [seq, setSeq] = useState<Record<string, number>>({});
+  const [visited, setVisited] = useState<string[]>([]);
 
   const refresh = useCallback(async () => { try { setMe(await api("/me")); } catch {} }, []);
-  const go = useCallback((section: string, arg?: any) => { setNav({ section, arg }); window.scrollTo({ top: 0, behavior: "smooth" }); try { history.replaceState(null, "", `#${section}`); } catch {} }, []);
+  const go = useCallback((section: string, arg?: any) => {
+    const s = section === "optimizer" ? "improver" : section;
+    setNav({ section: s, arg });
+    if (arg !== undefined) setSeq((q) => ({ ...q, [s]: (q[s] || 0) + 1 })); // opened with new content (e.g. a template or a resume): start that page fresh with it
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    try { history.replaceState(null, "", `#${s}`); sessionStorage.setItem(LAST, s); } catch {}
+  }, []);
 
   useEffect(() => {
     const sb = supabase();
@@ -53,8 +68,9 @@ export default function Dashboard() {
       refresh().finally(() => setReady(true));
     });
   }, [refresh]);
-  useEffect(() => { const h = location.hash.replace("#", ""); if (IDS.includes(h)) setNav({ section: h }); }, []);
+  useEffect(() => { let h = location.hash.replace("#", ""); try { if (!IDS.includes(h)) h = sessionStorage.getItem(LAST) || ""; } catch {} if (IDS.includes(h)) setNav({ section: h }); }, []);
   useEffect(() => { setCountryState(me?.country || detectCountry()); }, [me?.country]);
+  useEffect(() => { const s = nav.section; if (KEEP.includes(s)) setVisited((v) => (v.includes(s) ? v : [...v, s])); }, [nav.section]);
 
   const setCountry = useCallback((cc: string) => {
     setCountryState(cc);
@@ -65,6 +81,7 @@ export default function Dashboard() {
   const notify = (t: string) => { setToast(t); setTimeout(() => setToast(null), 4200); };
   const guard = (e: unknown) => {
     if (e instanceof ApiFailure && e.status === 402) { setUpgrade(e.message); return; }
+    if (e instanceof ApiFailure && (e.code === "not_a_resume" || e.code === "no_content")) { setNotice({ title: e.code === "no_content" ? "Nothing to read in this file" : "This does not look like a resume", text: e.message }); return; }
     notify(e instanceof Error ? e.message : "Something went wrong.");
   };
 
@@ -75,12 +92,14 @@ export default function Dashboard() {
   );
   if (!ready) return <main className="p-8"><Stage /><div className="skeleton h-10 w-64" /><div className="skeleton mt-6 h-64" /></main>;
 
-  const items = [...sections, ...(me?.is_admin ? [["admin", "Admin", ShieldAlert, "Users, credits and data"] as const] : [])];
+  const items = [...sections, ...(me?.is_admin ? ADMIN_ITEMS : [])];
   const byId = (id: string) => items.find((i) => i[0] === id);
-  const S = nav.section === "optimizer" ? "improver" : nav.section;
+  let S = nav.section === "optimizer" ? "improver" : nav.section;
+  if ((S === "admin" || S === "inbox") && !me?.is_admin) S = "overview";
   const cur = byId(S);
-  const pane = S === "overview" ? <Overview /> : S === "resumes" ? <Resumes /> : S === "radar" ? <JobRadar /> : S === "naukri" ? <NaukriStudio /> : S === "builder" ? <Builder /> : S === "interview" ? <InterviewStudio /> : S === "templates" ? <Templates />
-    : S === "ats" ? <Analyzer /> : S === "improver" || S === "optimizer" ? <Improver /> : S === "billing" ? <Billing /> : S === "settings" ? <SettingsPane /> : S === "admin" ? <Admin /> : <Overview />;
+  const render = (id: string) => id === "overview" ? <Overview /> : id === "resumes" ? <Resumes /> : id === "radar" ? <JobRadar /> : id === "naukri" ? <NaukriStudio /> : id === "builder" ? <Builder /> : id === "interview" ? <InterviewStudio /> : id === "templates" ? <Templates />
+    : id === "ats" ? <Analyzer /> : id === "improver" ? <Improver /> : id === "billing" ? <Billing /> : id === "settings" ? <SettingsPane /> : id === "admin" ? <Admin /> : id === "feedback" ? <FeedbackPane /> : id === "inbox" ? <FeedbackInbox /> : <Overview />;
+  const kept = KEEP.includes(S) && !visited.includes(S) ? [...visited, S] : visited;
 
   return (
     <Ctx.Provider value={{ me, refresh, guard, notify, country, currency: currencyOf(country), setCountry, go, nav }}>
@@ -91,10 +110,10 @@ export default function Dashboard() {
           {GROUPS.map(([g, ids]) => {
             const list = ids.map(byId).filter(Boolean) as unknown as (typeof items)[number][];
             if (!list.length) return null;
-            return (<div key={g || "home"} className="flex shrink-0 gap-1 lg:flex-col">
-              {g && <div className="muted hidden px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider lg:block">{g}</div>}
+            return (<div key={g || "home"} className="flex shrink-0 gap-1 lg:flex-col lg:gap-0.5">
+              {g && <div className="hidden items-center gap-2 px-3 pb-1.5 pt-5 lg:flex"><span className="text-[10.5px] font-bold uppercase tracking-[0.18em] text-[#35e8ff]">{g}</span><span className="h-px flex-1 bg-gradient-to-r from-[#35e8ff]/35 to-transparent" /></div>}
               {list.map(([id, label, Icon, hint]) => (
-                <button key={id} title={hint} onClick={() => go(id)} className={cn("flex items-center gap-2.5 whitespace-nowrap rounded-xl px-3 py-2 text-left text-sm transition", S === id ? "bg-gradient-to-r from-[#c6ff3d]/15 to-[#35e8ff]/10 font-semibold text-white shadow-[inset_2px_0_0_#c6ff3d]" : "muted hover:bg-white/5 hover:text-white")}><Icon size={17} className="shrink-0" /><span>{label}</span></button>
+                <button key={id} title={hint} onClick={() => go(id)} className={cn("group flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-left text-[13.5px] transition", S === id ? "bg-gradient-to-r from-[#c6ff3d]/15 to-[#35e8ff]/10 font-semibold text-white shadow-[inset_3px_0_0_#c6ff3d]" : "font-medium text-slate-300 hover:bg-white/[0.06] hover:text-white")}><Icon size={16} className={cn("shrink-0", S === id ? "text-[#c6ff3d]" : "text-slate-400 group-hover:text-[#35e8ff]")} /><span>{label}</span></button>
               ))}
             </div>);
           })}
@@ -113,11 +132,13 @@ export default function Dashboard() {
             </div>
           </header>
           <div className="p-4 md:p-8">
-            <AnimatePresence mode="wait"><motion.div key={S} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>{pane}</motion.div></AnimatePresence>
+            {kept.map((id) => <motion.div key={`${id}:${seq[id] || 0}`} hidden={id !== S} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }}>{render(id)}</motion.div>)}
+            {!KEEP.includes(S) && <AnimatePresence mode="wait"><motion.div key={S} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>{render(S)}</motion.div></AnimatePresence>}
           </div>
         </section>
       </div>
       {upgrade && <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-5 backdrop-blur-sm" role="dialog" aria-modal="true"><div className="glass hud max-w-sm p-6"><CreditCard className="text-[#35e8ff]" /><h2 className="mt-2 text-lg font-bold">Upgrade needed</h2><p className="muted mt-1 text-sm">{upgrade}</p><div className="mt-5 flex gap-2"><button className="btn btn-primary" onClick={() => { setUpgrade(null); go("billing"); }}>View plans</button><button className="btn" onClick={() => setUpgrade(null)}>Close</button></div></div></div>}
+      {notice && <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-5 backdrop-blur-sm" role="alertdialog" aria-modal="true"><div className="glass hud max-w-md p-6"><FileWarning className="text-[#ffb84d]" /><h2 className="mt-2 text-lg font-bold">{notice.title}</h2><p className="muted mt-2 text-sm">{notice.text}</p><p className="muted mt-3 text-xs">Tip: upload your resume as a PDF or Word (DOCX) file. A clear photo or scan of a resume also works.</p><div className="mt-5"><button className="btn btn-primary" onClick={() => setNotice(null)}>OK, choose another file</button></div></div></div>}
       {toast && <div role="status" className="glass fixed bottom-5 right-5 z-[60] max-w-sm px-4 py-3 text-sm shadow-2xl">{toast}</div>}
     </Ctx.Provider>
   );

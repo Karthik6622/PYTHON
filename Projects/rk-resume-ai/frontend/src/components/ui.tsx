@@ -38,6 +38,7 @@ export function Modal({ open, onClose, children, wide }: { open: boolean; onClos
 }
 
 /** Loads a GET endpoint. `error` is kept so panes can show a retry card instead of an empty screen. */
+const LISTS = ["/interview/sessions", "/interview/progress", "/interview/saved", "/feedback/mine", "/admin/feedback"];
 export function useLoad<T>(path: string | null, deps: unknown[] = []) {
   const { guard } = useApp();
   const [data, setData] = useState<T | null>(null);
@@ -49,6 +50,19 @@ export function useLoad<T>(path: string | null, deps: unknown[] = []) {
     try { setData(await api<T>(path)); } catch (e) { setError(e instanceof Error ? e.message : "Could not load this."); guard(e); } finally { setLoading(false); }
   }, [path]); // eslint-disable-line
   useEffect(() => { reload(); }, [reload, ...deps]); // eslint-disable-line
+  useEffect(() => { // pages stay open in the background, so lists refresh quietly when related data changes elsewhere
+    const base = (path || "").split("?")[0];
+    if (!path || (base.split("/").filter(Boolean).length > 1 && !LISTS.includes(base))) return; // only lists; a single open item is never replaced under the user
+    const seg = (p: string) => p.split(/[/?]/).filter(Boolean)[0] || "";
+    const mine = seg(path);
+    const on = (e: Event) => {
+      const changed = seg(String((e as CustomEvent).detail || ""));
+      if (changed !== mine && !(changed === "jobs" && ["analyses", "naukri", "improve", "matches"].includes(mine)) && !(changed === "admin" && mine === "admin")) return;
+      api<T>(path).then(setData).catch(() => {});
+    };
+    window.addEventListener("rk:data", on);
+    return () => window.removeEventListener("rk:data", on);
+  }, [path]);
   return { data, loading, error, reload, setData };
 }
 

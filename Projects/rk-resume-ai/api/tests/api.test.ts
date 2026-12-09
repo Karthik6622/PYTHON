@@ -342,6 +342,51 @@ describe("admin", () => {
   });
 });
 
+describe("customer feedback", () => {
+  it("anyone can send it, but only admins can read, update or delete it", async () => {
+    expect((await call("POST", "/api/feedback", { as: "alice", body: { type: "issue", message: "short" } })).status).toBe(400);
+    const sent = await call("POST", "/api/feedback", { as: "alice", body: { type: "issue", message: "The PDF download cuts off my LinkedIn link.", rating: 4, page: "improver" } });
+    expect(sent.data.sent).toBe(true);
+    await call("POST", "/api/feedback", { as: "bob", body: { type: "suggestion", message: "Please add a dark PDF template option." } });
+    expect((await call("GET", "/api/admin/feedback", { as: "alice" })).status).toBe(403);
+    expect((await call("GET", "/api/admin/feedback", { as: "bob" })).status).toBe(403);
+    const mine = await call("GET", "/api/feedback/mine", { as: "alice" });
+    expect(mine.data.map((f: any) => f.message)).toEqual(["The PDF download cuts off my LinkedIn link."]); // never someone else's
+    const all = await call("GET", "/api/admin/feedback", { as: "boss" });
+    expect(all.data).toHaveLength(2);
+    expect(all.data.find((f: any) => f.user_id === "u-alice")).toMatchObject({ email: people.alice.email, type: "issue", status: "new", rating: 4 });
+    expect((await call("PATCH", `/api/admin/feedback/${sent.data.id}`, { as: "alice", body: { status: "resolved" } })).status).toBe(403);
+    expect((await call("PATCH", `/api/admin/feedback/${sent.data.id}`, { as: "boss", body: { status: "resolved", admin_note: "Fixed" } })).data.status).toBe("resolved");
+    expect((await call("DELETE", `/api/admin/feedback/${sent.data.id}`, { as: "bob" })).status).toBe(403);
+    expect((await call("DELETE", `/api/admin/feedback/${sent.data.id}`, { as: "boss" })).data.deleted).toBe(true);
+    expect(Object.keys(store.db.feedback)).toHaveLength(1);
+  });
+});
+
+describe("upload check", () => {
+  it("turns away files that are not resumes, with a clear message", async () => {
+    const send = async (lines: string[], name = "file.pdf") => { const form = new FormData(); form.append("file", new File([await pdfBytes(lines) as BlobPart], name, { type: "application/pdf" })); return call("POST", "/api/resumes", { as: "alice", form }); };
+    const cover = await send(["THE SILENT RIVER", "A Novel", "by Jane Author", "Bestselling author of The Long Night. A gripping story of love, loss and the courage to begin again."], "ebook-cover.pdf");
+    expect(cover.status).toBe(400);
+    expect(cover.data.error.code).toBe("not_a_resume");
+    expect(cover.data.error.message).toContain("ebook-cover.pdf");
+    const simple = await send(["Ravi Kumar", "ravi.kumar@example.com", "Sales executive with five years of field sales experience in FMCG distribution across Tamil Nadu."]);
+    expect(simple.status).toBe(200); // a short but real resume still passes
+  });
+});
+
+describe("PDF export", () => {
+  it("keeps long contact links inside the page for every template", async () => {
+    const { TEMPLATES } = await import("../src/templates");
+    const link = "https://www.linkedin.com/in/" + "very-long-profile-name-".repeat(5) + "123456789";
+    const r = cleanStructured({ name: "Karthik Ramasamy Venkatasubramanian", headline: "Senior QA Automation Engineer | Playwright | Python | API Testing | CI/CD", contact: { email: "karthik.qa@example.com", phone: "+91 98765 43210", location: "Chennai, Tamil Nadu, India", links: [link, "github.com/karthik-automation"] }, summary: "QA engineer.", experience: [], education: [], skills: [{ group: "S", items: ["Python"] }] });
+    for (const t of Object.values<any>(TEMPLATES)) {
+      const p = await pdfText(await resumePdf(r, t.id));
+      expect(p.text.replace(/\s+/g, "")).toContain("very-long-profile-name-");
+    }
+  });
+});
+
 describe("account", () => {
   it("exports and deletes only the caller's data", async () => {
     await upload("alice"); await upload("bob");
@@ -366,7 +411,10 @@ describe("job radar", () => {
   it("shows ranked live jobs, keeps apply links locked, and meters unlocks", async () => {
     const r = await call("GET", "/api/radar/search?q=QA%20Automation%20Engineer&skills=Python,Playwright&country=IN", { as: "alice" });
     expect(r.status).toBe(200);
-    expect(r.data.jobs.map((j: any) => j.location).sort()).toEqual(["Chennai, India", "Worldwide"]); // right country + remote roles open to it; Zurich and "Remote - Colombia" are excluded
+    expect(r.data.jobs.filter((j: any) => j.scope === "local" || j.scope === "remote").map((j: any) => j.location).sort()).toEqual(["Chennai, India", "Worldwide"]); // right country + remote roles open to it
+    expect(r.data).toMatchObject({ local: 2, widened: true }); // few local roles: recent roles elsewhere are added after them, clearly marked
+    expect(r.data.jobs.slice(0, 2).every((j: any) => j.scope !== "global")).toBe(true);
+    expect(r.data.jobs.filter((j: any) => j.scope === "global").length).toBeGreaterThan(0);
     expect(r.data.jobs.every((j: any) => j.url === undefined)).toBe(true);
     expect(r.data.cities).toEqual([{ name: "Chennai", count: 1 }]);
     const chennai = await call("GET", "/api/radar/search?q=QA%20Automation%20Engineer&country=IN&location=chennai", { as: "alice" });
@@ -612,7 +660,7 @@ describe("AI Interview Studio", () => {
 
   it("validates the configuration", async () => {
     const up = await upload("alice"); withInterviewAi();
-    for (const bad of [{ role: "" }, { count: 99 }, { level: "Wizard" }, { types: ["Nonsense"] }, { duration: 7 }, { jd: "too short" }]) {
+    for (const bad of [{ role: "" }, { count: 99 }, { count: 5 }, { count: 30 }, { level: "Wizard" }, { types: ["Nonsense"] }, { duration: 7 }, { jd: "too short" }]) {
       const r = await generate("alice", up.data.id, cfg(bad));
       expect(r.status).toBe(400);
       expect(r.data.error.code).toBe("invalid_config");
@@ -642,10 +690,10 @@ describe("AI Interview Studio", () => {
   it("charges by size, adds deep reasoning, refunds on failure and reports a missing key clearly", async () => {
     const up = await upload("alice"); withInterviewAi();
     grant("u-alice", 1, 10);
-    const big = await generate("alice", up.data.id, cfg({ count: 30, answer_pref: "criteria" }));
+    const big = await generate("alice", up.data.id, cfg({ count: 25, answer_pref: "criteria" }));
     expect(big.data.charged).toBe(2);
-    expect((await call("GET", `/api/interview/sessions/${big.data.result.session_id}`, { as: "alice" })).data.questions).toHaveLength(30);
-    const deep = await generate("alice", up.data.id, cfg({ count: 5, deep: true }));
+    expect((await call("GET", `/api/interview/sessions/${big.data.result.session_id}`, { as: "alice" })).data.questions).toHaveLength(25);
+    const deep = await generate("alice", up.data.id, cfg({ count: 10, deep: true }));
     expect(deep.data.charged).toBe(2); // 1 + 1 for deep reasoning
     expect((await call("GET", "/api/me", { as: "alice" })).data.credits).toBe(6);
     aiReply = (p) => { if (p.includes("Create exactly")) throw new Error("boom"); return {}; };
@@ -659,12 +707,12 @@ describe("AI Interview Studio", () => {
 
   it("gives feedback on answers, saves questions, tracks progress, writes a report and exports", async () => {
     const up = await upload("alice"); withInterviewAi();
-    const g = await generate("alice", up.data.id, cfg({ count: 5 }));
+    const g = await generate("alice", up.data.id, cfg({ count: 10 }));
     const id = g.data.result.session_id;
     const q = (await call("GET", `/api/interview/sessions/${id}`, { as: "alice" })).data.questions[0];
     expect((await call("POST", `/api/interview/sessions/${id}/answer`, { as: "alice", body: { qid: q.id, answer: "no" } })).status).toBe(400);
     const a = await call("POST", `/api/interview/sessions/${id}/answer`, { as: "alice", body: { qid: q.id, answer: "I used Playwright with page objects and ran it in CI on every pull request." } });
-    expect(a.data).toMatchObject({ answered: 1, total: 5, average: 7.5 });
+    expect(a.data).toMatchObject({ answered: 1, total: 10, average: 7.5 });
     expect(a.data.feedback).toMatchObject({ score: 7.5, follow_up: "How did you measure it?" });
     expect((await call("GET", "/api/me", { as: "alice" })).data.free_ai).toBe(7);
     expect((await call("POST", `/api/interview/sessions/${id}/save`, { as: "alice", body: { qid: q.id } })).data.saved).toEqual([q.id]);
@@ -689,7 +737,7 @@ describe("AI Interview Studio", () => {
   it("returns the free assist when feedback fails", async () => {
     const up = await upload("alice"); withInterviewAi();
     grant("u-alice", 1, 5);
-    const id = (await generate("alice", up.data.id, cfg({ count: 5 }))).data.result.session_id;
+    const id = (await generate("alice", up.data.id, cfg({ count: 10 }))).data.result.session_id;
     store.db.users["u-alice"].tier = 0; // back to a free account to check the allowance
     aiReply = (p) => { if (p.includes("Evaluate the candidate's answer")) throw new Error("boom"); return {}; };
     const q = store.db.interviews[id].questions[0];
@@ -716,7 +764,7 @@ describe("AI Interview Studio", () => {
 
   it("is visible to admins as usage and counts, and is removed with the user's data", async () => {
     const up = await upload("alice"); withInterviewAi();
-    await generate("alice", up.data.id, cfg({ count: 5 }));
+    await generate("alice", up.data.id, cfg({ count: 10 }));
     await call("GET", "/api/me", { as: "boss" });
     const ov = await call("GET", "/api/admin/overview", { as: "boss" });
     expect(ov.data.interviews).toBe(1);
@@ -749,5 +797,26 @@ describe("AI Interview Studio free plan", () => {
     expect((await call("GET", "/api/interview/options", { as: "alice" })).data.premium).toBe(true);
     const paid = await make({ types: ["Coding"], answer_pref: "code" }, { preset: "coding" });
     expect(paid.data.status).toBe("done");
+  });
+});
+
+describe("AI Interview Studio job relevance", () => {
+  it("asks a bank-manager job's own questions, not coding, even with a QA resume", async () => {
+    const up = await upload("alice");
+    grant("u-alice", 1, 5);
+    const prompts: string[] = [];
+    aiReply = (p) => {
+      if (p.includes("Extract the hiring requirements")) return { title: "Bank Branch Manager", domain: "Retail banking", responsibilities: ["Manage branch operations", "Grow deposits and loans"], required_skills: ["Credit appraisal", "KYC"] };
+      if (p.includes("Create exactly")) { prompts.push(p); return { questions: Array.from({ length: Number(p.match(/Create exactly (\d+)/)![1]) }, (_, i) => ({ category: "scenario", question: `Bank question ${i}-${Math.random()}: how would you handle a KYC escalation?`, basis: "jd", follow_ups: [] })) }; }
+      return {};
+    };
+    const jd = "Bank Branch Manager. Manage branch operations, grow deposits and loans, ensure KYC and AML compliance, lead the branch team.";
+    const r = await call("POST", "/api/interview/sessions", { as: "alice", body: { resume_id: up.data.id, preset: "jd", config: { role: "Bank Manager", level: "4–6 years", difficulty: "Intermediate", types: ["Mixed Interview"], count: 12, style: "Direct questions", answer_pref: "questions", duration: 30, jd } } });
+    expect(r.data.status).toBe("done");
+    const all = prompts.join("\n");
+    expect(all).toContain('This interview is for THIS job: "Bank Branch Manager" in Retail banking');
+    expect(all).toContain("bridge questions"); // QA resume, banking job
+    expect(all).not.toMatch(/× (coding|system_design|architecture) \(/);
+    expect(all).toContain("core professional knowledge a Bank Branch Manager needs");
   });
 });

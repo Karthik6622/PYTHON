@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Briefcase, Clock, ExternalLink, Gauge, GraduationCap, Wallet, Loader2, MapPin, Mic, Search, Sparkles, Unlock, Wifi, X } from "lucide-react";
+import { Briefcase, ChevronDown, Clock, ExternalLink, Gauge, Globe2, GraduationCap, Info, Wallet, Loader2, MapPin, Mic, Search, Unlock, Wifi, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
@@ -27,7 +27,7 @@ export function JobRadar() {
   const [unlocked, setUnlocked] = useState<Record<string, string>>({});
   const [fit, setFit] = useState<any>(null);
   const [shown, setShown] = useState(PAGE);
-  const [sel, setSel] = useState<any>(null);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
   const [detail, setDetail] = useState<Record<string, any>>({});
   const seq = useRef(0);
   const skills: string[] = profile?.skills || [];
@@ -51,7 +51,7 @@ export function JobRadar() {
   const search = useCallback(async (over: Record<string, string> = {}) => {
     if (q.trim().length < 2) return;
     const my = ++seq.current;
-    setSearching(true); setSel(null);
+    setSearching(true); setOpen({});
     try {
       const r = await api("/radar/search?" + params(over).toString());
       if (my !== seq.current) return;
@@ -66,7 +66,7 @@ export function JobRadar() {
   const firstCountry = useRef(true);
   useEffect(() => {
     if (firstCountry.current) { firstCountry.current = false; return; }
-    setLocation(""); setRes(null); setSel(null); setDetail({});
+    setLocation(""); setRes(null); setOpen({}); setDetail({});
     search({ country, location: "" });
   }, [country]); // eslint-disable-line
 
@@ -76,14 +76,16 @@ export function JobRadar() {
     return j;
   }, [res, sort]);
 
-  const loadDetail = useCallback(async (job: any) => {
-    setSel(job);
-    if (detail[job.id]) return;
+  /** The arrow (or a click on the card) opens the full job description right under the job; clicking again closes it. */
+  const toggle = useCallback(async (job: any) => {
+    const willOpen = !open[job.id];
+    setOpen((o) => ({ ...o, [job.id]: willOpen }));
+    if (!willOpen || detail[job.id]) return;
     try {
       const d = await api("/radar/job?" + params({ id: job.id }).toString());
       setDetail((m) => ({ ...m, [job.id]: d }));
     } catch (e) { setDetail((m) => ({ ...m, [job.id]: { error: true } })); guard(e); }
-  }, [detail, params]); // eslint-disable-line
+  }, [open, detail, params]); // eslint-disable-line
 
   async function apply(job: any) {
     try {
@@ -102,7 +104,7 @@ export function JobRadar() {
   const FitBtn = ({ j }: { j: any }) => <button className="btn" disabled={!paid} title={paid ? "AI fit check against the full job description (1 credit)" : "Available on paid plans"} onClick={(e) => { e.stopPropagation(); setFit({ job: j }); }}><Gauge size={15} />Fit check {paid && <CreditTag />}</button>;
 
   return (<>
-    <Title sub={`Live openings in ${cname} and remote roles open to ${cname}, matched to your resume. Change the country below or from the top-right picker. Click a job to see its full details.`} right={<span className="chip font-mono text-[#c6ff3d]"><Unlock size={13} />{free} free applies left · 1 credit = 5 more</span>}>Job Finder</Title>
+    <Title sub={`Live openings in ${cname} and remote roles open to ${cname}, matched to your resume. Change the country below or from the top-right picker. Use the arrow on a job to read its full description.`} right={<span className="chip font-mono text-[#c6ff3d]"><Unlock size={13} />{free} free applies left · 1 credit = 5 more</span>}>Job Finder</Title>
 
     <Card className="space-y-3">
       <div className="grid gap-3 md:grid-cols-[1fr_auto] md:items-end"><div><span className="muted text-xs">Resume</span><ResumePicker value={rid} onChange={setRid} /></div><div><span className="muted block text-xs">Country</span><div className="mt-1 flex items-center gap-2"><CountryPicker value={country} onChange={setCountry} /><span className="text-sm font-semibold">{cname.replace(/^the /, "").replace(/^\w/, (c) => c.toUpperCase())}</span></div></div></div>
@@ -120,42 +122,41 @@ export function JobRadar() {
           <button className="btn btn-primary ml-auto" disabled={searching} onClick={() => search()}>{searching ? <Loader2 size={16} className="animate-spin" /> : <Search size={16} />}{searching ? "Searching live boards…" : "Search jobs"}</button>
         </div>
         {skills.length > 0 && <div className="flex flex-wrap gap-1.5"><span className="muted text-xs">Matching on:</span>{skills.slice(0, 12).map((s: string) => <span key={s} className="chip !py-0.5 text-[11px]">{s}</span>)}</div>}
-        {res && <p className="muted flex items-center gap-1 text-xs"><Wifi size={12} />{res.total} live openings from {res.sources.length} employers and job boards · updated {new Date(res.fetched_at).toLocaleTimeString()}</p>}
+        {res && <p className="muted flex items-center gap-1 text-xs"><Wifi size={12} />{res.local ?? res.total} live openings in {cname} from {res.sources.length} employers and job boards · updated {new Date(res.fetched_at).toLocaleTimeString()}</p>}
       </>)}
     </Card>
 
-    <div className="mt-6 grid gap-5 xl:grid-cols-[1fr_440px]">
-      <div className="space-y-3">
+    <div className="mt-6 space-y-3">
+        {res?.widened && <Card className="flex items-start gap-3 !border-[#35e8ff]/30 text-sm"><Info size={18} className="mt-0.5 shrink-0 text-[#35e8ff]" /><p><b>{res.local ? `Only ${res.local} matching ${res.local === 1 ? "role" : "roles"} in ${cname} right now.` : `No exact matches in ${cname} right now.`}</b> <span className="muted">So you still have options, we added closely related roles and the newest matching openings in other countries below. Each one is labelled.</span></p></Card>}
         {searching && !res && [0, 1, 2].map((i) => <div key={i} className="skeleton h-32" />)}
         {res && !jobs.length && <Empty text={location ? `No ${q} openings in ${location} right now. Try "All" cities or a broader title.` : "No openings matched right now. Try a broader title or switch work type to All."} />}
         {jobs.slice(0, shown).map((j) => {
           const d = detail[j.id];
-          const active = sel?.id === j.id;
+          const active = !!open[j.id];
           return (
-            <Card key={j.id} className={cn("glow-card cursor-pointer transition", active && "!border-[#35e8ff]/60")}>
-              <div role="button" tabIndex={0} aria-expanded={active} onClick={() => (active ? setSel(null) : loadDetail(j))} onKeyDown={(e) => e.key === "Enter" && (active ? setSel(null) : loadDetail(j))} className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2"><h3 className="text-lg font-bold">{j.title}</h3>{j.remote && <span className="chip text-[#35e8ff]">Remote</span>}</div>
+            <Card key={j.id} className={cn("glow-card transition", active && "!border-[#35e8ff]/60")}>
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                <div role="button" tabIndex={0} aria-expanded={active} onClick={() => toggle(j)} onKeyDown={(e) => e.key === "Enter" && toggle(j)} className="min-w-0 flex-1 cursor-pointer">
+                  <div className="flex flex-wrap items-center gap-2"><h3 className="text-lg font-bold">{j.title}</h3>{j.remote && <span className="chip text-[#35e8ff]">Remote</span>}
+                    {j.scope === "global" && <span className="chip text-[#ffb84d]" title={`Not in ${cname}: shown because there are few matching roles there right now`}><Globe2 size={11} />Outside {cname.replace(/^the /, "")}</span>}
+                    {j.scope === "related" && <span className="chip text-[#ffd37d]" title="A related role: the title is close to yours but not the same">Related role</span>}</div>
                   <div className="muted mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"><span className="flex items-center gap-1"><Briefcase size={13} />{j.company}</span><span className="flex items-center gap-1"><MapPin size={13} />{j.location || "—"}</span>{j.posted && <span className="flex items-center gap-1"><Clock size={13} />{ago(j.posted)}</span>}{j.salary && <span className="text-[#c6ff3d]">{j.salary}</span>}</div>
-                  {j.snippet && <p className="muted mt-2 line-clamp-2 text-sm">{j.snippet}</p>}
+                  {j.snippet && !active && <p className="muted mt-2 line-clamp-2 text-sm">{j.snippet}</p>}
                   {j.matched?.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{j.matched.map((s: string) => <span key={s} className="chip text-[#c6ff3d]">✓ {s}</span>)}</div>}
                 </div>
                 <div className="flex items-center justify-between gap-3 sm:flex-col"><ScoreRing score={j.match} size={72} label="match" />
                   <div className="flex flex-wrap justify-end gap-2 sm:justify-center"><ApplyBtn j={j} /><FitBtn j={j} /></div></div>
               </div>
-              {active && <div className="mt-4 border-t border-white/10 pt-4 xl:hidden"><JobDetail d={d} /></div>}
+              <button className={cn("mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/10 py-1.5 text-xs font-semibold transition hover:border-[#35e8ff]/60 hover:bg-[#35e8ff]/5", active ? "text-white" : "text-[#35e8ff]")} aria-expanded={active} aria-label={active ? "Hide job description" : "Show job description"} onClick={() => toggle(j)}>
+                {active ? "Hide job description" : "View job description"}<ChevronDown size={16} className={cn("text-[#35e8ff] transition", active && "rotate-180")} />
+              </button>
+              {active && <div className="mt-4 border-t border-white/10 pt-4">
+                <div className="mb-3 flex flex-wrap gap-2"><button className="btn !py-1.5 text-sm" title="Practise interview questions for this job" onClick={() => go("interview", { preset: "jd", resume: rid, role: j.title, jd: `${j.title} at ${j.company}\n${d?.description || j.snippet || ""}`.slice(0, 12000) })}><Mic size={15} />Interview prep for this job</button><button className="btn !py-1.5 text-sm" onClick={() => toggle(j)}><X size={14} />Close</button></div>
+                <JobDetail d={d} />
+              </div>}
             </Card>);
         })}
         {jobs.length > shown && <button className="btn w-full" onClick={() => setShown((n) => n + PAGE)}>Show more ({jobs.length - shown} more)</button>}
-      </div>
-      <div className="hidden xl:block">
-        <div className="glass sticky top-4 max-h-[calc(100vh-2rem)] overflow-auto p-5">
-          {!sel ? <div className="py-16 text-center"><Sparkles className="mx-auto text-[#35e8ff]" /><p className="muted mt-3 text-sm">Click a job to see the full description, salary, skills and how well you match.</p></div>
-            : <><div className="flex items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-lg font-bold">{sel.title}</h3><p className="muted text-sm">{sel.company} · {sel.location}</p></div><div className="flex shrink-0 items-center gap-2"><ScoreRing score={sel.match} size={64} label="match" /><button className="btn !p-1.5" aria-label="Close job details" title="Close" onClick={() => setSel(null)}><X size={16} /></button></div></div>
-              <div className="mt-3 flex flex-wrap gap-2"><ApplyBtn j={sel} /><FitBtn j={sel} /><button className="btn" title="Practise interview questions for this job" onClick={() => go("interview", { preset: "jd", resume: rid, role: sel.title, jd: `${sel.title} at ${sel.company}\n${detail[sel.id]?.description || sel.snippet || ""}`.slice(0, 12000) })}><Mic size={15} />Interview prep</button></div>
-              <div className="mt-4"><JobDetail d={detail[sel.id]} /></div></>}
-        </div>
-      </div>
     </div>
     <FitModal data={fit} rid={rid} qs={params().toString()} onClose={() => setFit(null)} />
     <p className="muted mt-6 text-xs">Listings come directly from employers&apos; career pages and trusted job boards. Apply links open the employer&apos;s own application page; we never apply on your behalf.</p>

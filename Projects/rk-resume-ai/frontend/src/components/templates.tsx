@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
-import { Columns2, Crown, Eye, Info, Lock, ShieldCheck, Wand2 } from "lucide-react";
+import { Columns2, Crown, Eye, FilePlus2, FileText, Info, Lock, PenLine, ShieldCheck, Wand2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
 import { FitPreview } from "./preview";
@@ -42,7 +42,20 @@ export function Templates() {
   const { data, loading, error, reload } = useLoad<any[]>("/templates");
   const [sel, setSel] = useState<any>(null);
   const [cat, setCat] = useState("All");
+  const resumes = useLoad<any[]>("/resumes");
+  const [fill, setFill] = useState("resume");
+  const [rid, setRid] = useState("");
   const paid = (me?.tier ?? 0) >= 1;
+  let draft: any = null;
+  try { draft = typeof window !== "undefined" ? JSON.parse(localStorage.getItem("rk_builder") || "null") : null; } catch {}
+  const hasDraft = !!(draft?.c && (draft.c.name || draft.c.summary || draft.c.experience?.length));
+  const chosenRid = rid || resumes.data?.[0]?.id || "";
+  const start = (id: string) => {
+    setSel(null);
+    if (fill === "resume" && chosenRid) go("builder", { template: id, resume: chosenRid });
+    else if (fill === "draft") go("builder", { template: id });
+    else go("builder", { template: id, blank: true });
+  };
   const cats = useMemo(() => ["All", "Free", "Best for ATS", ...[...new Set((data || []).map((t) => t.category).filter(Boolean))]], [data]);
   const match = (t: any, c: string) => c === "All" || (c === "Free" ? !t.premium : c === "Best for ATS" ? t.ats === "best" : t.category === c);
   const list = (data || []).filter((t) => match(t, cat));
@@ -77,7 +90,14 @@ export function Templates() {
           {sel.locked ? <>
             <p className="mt-4 rounded-lg border border-[#ffb84d]/40 p-3 text-xs text-[#ffd37d]">This template is part of the paid plans. Free templates are available to you right now.</p>
             <button className="btn btn-primary mt-4 w-full" onClick={() => { setSel(null); go("billing"); }}>See plans</button>
-          </> : <button className="btn btn-primary mt-5 w-full" onClick={() => { const id = sel.id; setSel(null); go("builder", { template: id }); }}><Wand2 size={16} />Use this template</button>}
+          </> : <div className="mt-5 space-y-2">
+            <p className="text-sm font-semibold">What should go into this template?</p>
+            {resumes.data?.length ? <label className={cn("glass flex cursor-pointer items-start gap-2 p-3 text-sm", fill === "resume" && "ring-1 ring-[#c6ff3d]")}><input type="radio" className="mt-1" checked={fill === "resume"} onChange={() => setFill("resume")} /><span className="flex-1"><span className="flex items-center gap-1.5 font-semibold"><FileText size={14} />My uploaded resume</span><span className="muted block text-xs">Fill the template with your resume's content, ready to edit.</span>
+              {fill === "resume" && <select className="input mt-2 !py-1.5 text-xs" value={chosenRid} onChange={(e) => setRid(e.target.value)} aria-label="Resume to use">{resumes.data.map((r) => <option key={r.id} value={r.id}>{r.filename}</option>)}</select>}</span></label> : null}
+            {hasDraft && <label className={cn("glass flex cursor-pointer items-start gap-2 p-3 text-sm", fill === "draft" && "ring-1 ring-[#c6ff3d]")}><input type="radio" className="mt-1" checked={fill === "draft"} onChange={() => setFill("draft")} /><span><span className="flex items-center gap-1.5 font-semibold"><PenLine size={14} />My current Builder draft</span><span className="muted block text-xs">Keep “{draft.title || "My resume"}” and switch it to this design.</span></span></label>}
+            <label className={cn("glass flex cursor-pointer items-start gap-2 p-3 text-sm", (fill === "blank" || (fill === "resume" && !resumes.data?.length) || (fill === "draft" && !hasDraft)) && "ring-1 ring-[#c6ff3d]")}><input type="radio" className="mt-1" checked={fill === "blank" || (fill === "resume" && !resumes.data?.length) || (fill === "draft" && !hasDraft)} onChange={() => setFill("blank")} /><span><span className="flex items-center gap-1.5 font-semibold"><FilePlus2 size={14} />Start blank</span><span className="muted block text-xs">Write a new resume from scratch with AI help.</span></span></label>
+            <button className="btn btn-primary w-full" onClick={() => start(sel.id)}><Wand2 size={16} />Use this template</button>
+          </div>}
           <p className="muted mt-3 text-xs">The preview shows sample content. Your own details appear once you open it in the Resume Builder.</p>
         </div>
       </div>}

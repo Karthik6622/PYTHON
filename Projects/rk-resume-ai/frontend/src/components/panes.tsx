@@ -143,7 +143,7 @@ export function Resumes() {
 /* ================================================================= ATS analyzer (job-specific) */
 export function ResumePicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const { data } = useLoad<any[]>("/resumes");
-  useEffect(() => { if (!value && data?.length) onChange(data[0].id); }, [data]); // eslint-disable-line
+  useEffect(() => { if (data?.length && (!value || !data.some((r) => r.id === value))) onChange(data[0].id); }, [data]); // eslint-disable-line -- also replaces a remembered resume that was deleted
   if (!data) return <div className="skeleton h-11" />;
   if (!data.length) return <p className="muted text-sm">Upload a resume first in the ATS Resume Checker.</p>;
   return <select className="input" value={value} onChange={(e) => onChange(e.target.value)} aria-label="Resume">{data.map((r) => <option key={r.id} value={r.id}>{r.filename}</option>)}</select>;

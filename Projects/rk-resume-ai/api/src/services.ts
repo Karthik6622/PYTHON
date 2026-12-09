@@ -150,16 +150,19 @@ export class AiServices {
       summary: "Write 3 alternative professional summaries (3-4 sentences each) for the candidate.",
       bullets: `Write 5 strong achievement bullet points for the role "${x.role}"${x.company ? ` at ${x.company}` : ""}. Start each with an action verb. ${x.text ? "Build on the notes the user typed." : ""}`,
       improve: "Rewrite the text 3 ways: clearer, more impactful, concise. Start with a strong action verb. Keep every fact and number unchanged.",
+      field: `The user typed this into the "${x.role || "text"}" field${x.company ? ` (${x.company})` : ""}. Rewrite it 3 ways so it reads professionally: fix grammar and spelling, use clear, confident wording and strong verbs where it fits, and keep it natural for that field. Keep every fact, name, date and number unchanged and add nothing new. If the text has several lines (one item per line), keep one item per line in the same order and separate lines with \\n inside each suggestion.`,
       grammar: "Correct grammar, spelling and punctuation only. Return 1 corrected version. Keep the meaning and every fact unchanged.",
       skills: "Suggest up to 12 additional skills or keywords the candidate could add ONLY IF they genuinely have them, based on their role and listed skills. These are suggestions for the user to confirm.",
       headline: "Write 4 resume headlines (max 110 characters) for the candidate.",
       tailor: "Compare the resume with the job description. Give 6 specific, truthful suggestions to tailor the resume (what to emphasise, reword or add if the user truly has it).",
     };
     const user = `${tasks[kind]}\n${rules}\nReply JSON: {"suggestions":["..."],"notes":["short tips"]}\n\n${x.text ? untrusted("text", x.text, 4000) : ""}\n${x.resume ? untrusted("resume_json", x.resume, 6000) : ""}\n${x.skills.length ? `Known skills: ${JSON.stringify(x.skills)}` : ""}\n${x.jd ? untrusted("job_description", x.jd, 6000) : ""}`;
-    const o = await this.call(SYSTEM_RULES, user, "fast", 1400);
-    let suggestions = arr(o.suggestions, 12).map((s) => s.replace(/^[\s\-•\d.)]+/, ""));
+    const o = await this.call(SYSTEM_RULES, user, "fast", kind === "field" ? Math.min(4000, 900 + Math.round(x.text.length * 1.2)) : 1400);
+    let suggestions: string[] = kind === "field"
+      ? (Array.isArray(o.suggestions) ? o.suggestions : []).map((v: any) => str(v, 4000).split("\n").map((l: string) => l.trim()).filter(Boolean).join("\n")).filter(Boolean).slice(0, 4)
+      : arr(o.suggestions, 12).map((s) => s.replace(/^[\s\-•\d.)]+/, ""));
     const notes = arr(o.notes, 5);
-    if (kind === "improve" || kind === "grammar") { // never allow new numbers into a rewrite
+    if (kind === "improve" || kind === "grammar" || kind === "field") { // never allow new numbers into a rewrite
       const before = numbers(x.text);
       suggestions = suggestions.filter((s) => numbers(s).every((n) => before.includes(n)));
       if (!suggestions.length) notes.push("Suggestions that introduced new numbers were removed.");

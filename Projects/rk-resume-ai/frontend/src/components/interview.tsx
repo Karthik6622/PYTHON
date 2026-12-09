@@ -5,6 +5,13 @@ import { ApiFailure, api, saveFile, streamEvents } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
 import { AgentProgress, Card, CreditTag, Empty, Modal, ScoreRing, Skeleton, Title, useLoad, useStreamJob } from "./ui";
+import { AiImprove } from "./aitext";
+
+/** Small helpers that keep work in this browser tab, so leaving a screen (or the dashboard) and coming back never loses it. */
+const keep = {
+  get<T>(k: string, fallback: T): T { try { const v = sessionStorage.getItem(k); return v ? (JSON.parse(v) as T) : fallback; } catch { return fallback; } },
+  set(k: string, v: unknown) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
 
 /* ================================================================= shared bits */
 const CAT: Record<string, string> = { technical: "Technical", advanced: "Advanced technical", project: "Project-based", scenario: "Scenario", troubleshooting: "Troubleshooting", coding: "Coding", system_design: "System design", architecture: "Architecture", behavioral: "Behavioral", hr: "HR", leadership: "Leadership" };
@@ -29,6 +36,18 @@ const Back = ({ onClick, label = "Interview Studio" }: { onClick: () => void; la
 
 function Sel({ label, value, onChange, items }: { label: string; value: string; onChange: (v: string) => void; items: string[] }) {
   return <label className="block"><span className="muted text-xs">{label}</span><select className="input mt-1" value={value} onChange={(e) => onChange(e.target.value)}>{items.map((x) => <option key={x}>{x}</option>)}</select></label>;
+}
+
+/** 10 to 25 questions. The free plan can choose 10; larger sessions are shown but need credits. */
+function QuestionCount({ value, onChange, counts, premium }: { value: number; onChange: (n: number) => void; counts: number[]; premium: boolean }) {
+  return (
+    <label className="block"><span className="muted text-xs">Number of questions</span>
+      <select className="input mt-1" value={value} onChange={(e) => onChange(Number(e.target.value))} aria-label="Number of questions">
+        {counts.map((c) => { const lock = !premium && c > 10; return <option key={c} value={c} disabled={lock}>{c} questions{c > 20 ? " · 2 credits" : ""}{lock ? " (needs credits)" : ""}</option>; })}
+      </select>
+      <span className="muted text-[11px]">{premium ? "More than 20 questions cost 2 credits." : "Free plan: 10 questions. Buy credits for up to 25."}</span>
+    </label>
+  );
 }
 
 function ChipEditor({ label, items, onChange, ph = "Add…" }: { label: string; items: string[]; onChange: (v: string[]) => void; ph?: string }) {
@@ -60,7 +79,7 @@ const CARDS: { id: string; icon: any; title: string; desc: string; go: "setup" |
   { id: "progress", icon: TrendingUp, title: "Preparation Progress", desc: "Scores, strengths, weak areas and your practice streak.", go: "view" },
 ];
 
-type Screen = { v: "home" } | { v: "setup"; card: (typeof CARDS)[number]; types?: string[]; resume?: string; jd?: string; role?: string } | { v: "session"; id: string } | { v: "mock"; id: string } | { v: "chat"; seed?: string; sid?: string } | { v: "history" } | { v: "saved" } | { v: "progress" };
+type Screen = { v: "home" } | { v: "setup"; card: (typeof CARDS)[number]; types?: string[]; resume?: string; jd?: string; role?: string } | { v: "session"; id: string } | { v: "mock"; id: string } | { v: "chat"; seed?: string; sid?: string; from?: Screen } | { v: "history" } | { v: "saved" } | { v: "progress" };
 
 export function InterviewStudio() {
   const { nav, go } = useApp();
@@ -70,20 +89,22 @@ export function InterviewStudio() {
   const [screen, setScreenRaw] = useState<Screen>(() => {
     const a = nav.arg;
     if (a?.preset === "jd") return { v: "setup", card: CARDS[1], resume: a.resume, jd: a.jd, role: a.role };
-    return { v: "home" };
+    return restore(keep.get<any>(SCREEN_KEY, null)) || { v: "home" }; // back where you were, e.g. on the questions you generated
   });
+  useEffect(() => { keep.set(SCREEN_KEY, store(screen)); }, [screen]);
   /** Free accounts get only the basics; anything else shows an upgrade prompt instead of opening. */
   const lockedScreen = (s: Screen) => !premium && ((s.v === "setup" && !FREE_CARDS.includes(s.card.id)) || s.v === "chat" || s.v === "mock");
   const setScreen = (s: Screen) => { if (lockedScreen(s)) setUpsell(s.v === "setup" ? s.card.title : s.v === "chat" ? "Ask Interview AI" : "AI Mock Interview"); else setScreenRaw(s); };
   useEffect(() => { if (opts.data && lockedScreen(screen)) { setUpsell(screen.v === "setup" ? (screen as any).card.title : "This feature"); setScreenRaw({ v: "home" }); } }, [opts.data]); // eslint-disable-line
   const home = () => setScreen({ v: "home" });
+  const back = (s: Screen) => () => setScreen((s as any).from || { v: "home" }); // the chat returns to the screen that opened it
   const open = (s: any) => setScreen(s.mode === "mock" && s.status !== "completed" ? { v: "mock", id: s.id } : { v: "session", id: s.id });
   const body =
     screen.v === "home" ? <Home opts={opts.data} premium={premium} onPick={(c) => (c.go === "setup" ? setScreen({ v: "setup", card: c }) : setScreen({ v: c.id } as Screen))} onProgress={() => setScreen({ v: "progress" })} />
     : screen.v === "setup" ? <Setup key={screen.card.id} card={screen.card} opts={opts.data} premium={premium} init={screen} onBack={home} onCreated={(id, mock) => setScreen({ v: mock ? "mock" : "session", id })} />
-    : screen.v === "session" ? <SessionView key={screen.id} id={screen.id} premium={premium} onUpsell={setUpsell} onBack={() => setScreen({ v: "history" })} onAsk={(t) => setScreen({ v: "chat", seed: t, sid: (screen as any).id })} onMock={() => setScreen({ v: "mock", id: (screen as any).id })} />
+    : screen.v === "session" ? <SessionView key={screen.id} id={screen.id} premium={premium} onUpsell={setUpsell} onBack={() => setScreen({ v: "history" })} onAsk={(t) => setScreen({ v: "chat", seed: t, sid: (screen as any).id, from: screen })} onMock={() => setScreen({ v: "mock", id: (screen as any).id })} />
     : screen.v === "mock" ? <MockRoom key={screen.id} id={screen.id} onBack={home} onReview={() => setScreen({ v: "session", id: (screen as any).id })} />
-    : screen.v === "chat" ? <Chat key={screen.sid || "free"} seed={screen.seed} sid={screen.sid} onBack={home} />
+    : screen.v === "chat" ? <Chat key={screen.sid || "free"} seed={screen.seed} sid={screen.sid} backLabel={screen.from?.v === "session" ? "Back to your questions" : undefined} onBack={back(screen)} />
     : screen.v === "history" ? <HistoryView premium={premium} onUpsell={setUpsell} onBack={home} onOpen={open} />
     : screen.v === "saved" ? <Saved onBack={home} onOpen={(id) => setScreen({ v: "session", id })} />
     : <Progress onBack={home} onPractice={(types) => setScreen({ v: "setup", card: CARDS[2], types })} />;
@@ -93,13 +114,22 @@ export function InterviewStudio() {
     <Modal open={!!upsell} onClose={() => setUpsell("")}>
       <div className="flex items-center gap-2"><Lock className="text-[#ffb84d]" /><h2 className="pr-8 text-xl font-bold">{upsell} needs credits</h2></div>
       <p className="muted mt-2 text-sm">The free plan includes one basic Resume-Based Interview (up to 10 questions with short answers), feedback on your answers, history, saved questions and progress.</p>
-      <ul className="mt-3 space-y-1 text-sm">{["Every interview type: job description, technical, project, coding, scenario, behavioral & HR", "Timed AI mock interviews with a full report", "Ask Interview AI chat", "Up to 50 questions, detailed answers, explanations and code", "Deep reasoning with our most advanced model", "PDF, Markdown and text exports"].map((x) => <li key={x} className="flex gap-2"><Check size={15} className="mt-0.5 shrink-0 text-[#c6ff3d]" />{x}</li>)}</ul>
+      <ul className="mt-3 space-y-1 text-sm">{["Every interview type: job description, technical, project, coding, scenario, behavioral & HR", "Timed AI mock interviews with a full report", "Ask Interview AI chat", "10 to 25 questions per session, detailed answers, explanations and code", "Deep reasoning with our most advanced model", "PDF, Markdown and text exports"].map((x) => <li key={x} className="flex gap-2"><Check size={15} className="mt-0.5 shrink-0 text-[#c6ff3d]" />{x}</li>)}</ul>
       <div className="mt-5 flex gap-2"><button className="btn btn-primary" onClick={() => { setUpsell(""); go("billing"); }}>Get credits</button><button className="btn" onClick={() => setUpsell("")}>Not now</button></div>
     </Modal>
   </>);
 }
 
 const FREE_CARDS = ["resume", "history", "saved", "progress"];
+const SCREEN_KEY = "rk_iv_screen";
+/** Screens are stored without their icons (cards are found again by id). */
+const store = (s: Screen): any => (s.v === "setup" ? { ...s, card: s.card.id } : s.v === "chat" ? { ...s, seed: undefined, from: s.from ? store(s.from) : undefined } : s);
+const restore = (s: any): Screen | null => {
+  if (!s || typeof s !== "object" || !s.v) return null;
+  if (s.v === "setup") { const card = CARDS.find((c) => c.id === s.card); return card ? { ...s, card } : null; }
+  if (s.v === "chat") return { ...s, from: restore(s.from) || undefined };
+  return s;
+};
 
 function Home({ opts, premium, onPick, onProgress }: { opts: any; premium: boolean; onPick: (c: (typeof CARDS)[number]) => void; onProgress: () => void }) {
   const { me } = useApp();
@@ -144,7 +174,6 @@ function Setup({ card, opts, premium, init, onBack, onCreated }: { card: (typeof
   const [difficulty, setDifficulty] = useState("Mixed");
   const [types, setTypes] = useState<string[]>(init.types || card.types || ["Mixed Interview"]);
   const [count, setCount] = useState(10);
-  const [customCount, setCustomCount] = useState("");
   const [style, setStyle] = useState("Direct questions");
   const [pref, setPref] = useState(card.pref || "short");
   const [duration, setDuration] = useState(30);
@@ -155,8 +184,8 @@ function Setup({ card, opts, premium, init, onBack, onCreated }: { card: (typeof
   const fileRef = useRef<HTMLInputElement>(null);
   const jdRef = useRef<HTMLInputElement>(null);
   const role = (roleSel === "__custom" ? customRole : roleSel || customRole).trim();
-  const mockCount: Record<number, number> = { 15: 5, 30: 8, 45: 12, 60: 15, 90: 20 };
-  const n = mock ? mockCount[duration] : customCount ? Math.trunc(Number(customCount)) || 0 : count;
+  const n = count;
+  const counts: number[] = opts?.counts || [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25];
 
   useEffect(() => { if (!rid && resumes.data?.length) setRid(resumes.data[0].id); }, [resumes.data]); // eslint-disable-line
   useEffect(() => { // pre-select the role passed from a job
@@ -190,7 +219,7 @@ function Setup({ card, opts, premium, init, onBack, onCreated }: { card: (typeof
   const problems: string[] = [];
   if (!rid) problems.push("Choose or upload a resume.");
   if (role.length < 2) problems.push("Choose or enter the target job role.");
-  if (!mock && (n < 1 || n > (opts?.max_questions || 50))) problems.push(`Choose between 1 and ${opts?.max_questions || 50} questions.`);
+  if (n < counts[0] || n > counts[counts.length - 1]) problems.push(`Choose between ${counts[0]} and ${counts[counts.length - 1]} questions.`);
   if (card.id === "jd" && jd.trim().length < 40) problems.push("Paste or upload the job description (at least 40 characters).");
   if (jd.trim().length > 0 && jd.trim().length < 40) problems.push("The job description is very short — paste the full posting or clear it.");
   if (profile && !profile.summary && !profile.experience.length && !profile.projects.length && !allSkills.length) problems.push("Your profile is empty — add some experience, projects or skills above.");
@@ -222,7 +251,7 @@ function Setup({ card, opts, premium, init, onBack, onCreated }: { card: (typeof
           <button className="flex w-full items-center justify-between text-left" onClick={() => setShowProfile(!showProfile)}><b className="text-sm">Review what we found <span className="muted font-normal">— edit anything before questions are written</span></b><ChevronDown size={16} className={cn("transition", showProfile && "rotate-180")} /></button>
           {reading === "basic" && <p className="rounded-lg border border-[#ffd37d]/30 p-2 text-xs text-[#ffd37d]">We used our quick reader for this resume, so please check the details below. Everything here comes from your resume; nothing was invented.</p>}
           {showProfile && <div className="space-y-4 border-t border-white/10 pt-3">
-            <div className="grid gap-3 sm:grid-cols-[1fr_200px]"><label className="block"><span className="muted text-xs">Professional summary</span><textarea className="input mt-1 text-sm" rows={3} value={profile.summary} onChange={(e) => upd((p) => { p.summary = e.target.value; })} /></label>
+            <div className="grid gap-3 sm:grid-cols-[1fr_200px]"><label className="block"><span className="flex items-center justify-between gap-2"><span className="muted text-xs">Professional summary</span><AiImprove text={profile.summary || ""} label="Professional summary" onApply={(v) => upd((p) => { p.summary = v; })} /></span><textarea className="input mt-1 text-sm" rows={3} value={profile.summary} onChange={(e) => upd((p) => { p.summary = e.target.value; })} /></label>
               <label className="block"><span className="muted text-xs">Total experience</span><input className="input mt-1" value={profile.total_experience} placeholder="e.g. 4.5 years" onChange={(e) => upd((p) => { p.total_experience = e.target.value; })} /></label></div>
             <ChipEditor label="Job titles" items={profile.titles} onChange={(v) => upd((p) => { p.titles = v; })} ph="Add title" />
             <div className="grid gap-3 md:grid-cols-2">{GROUPS.map(([g, l]) => <ChipEditor key={g} label={l} items={profile.skills[g] || []} onChange={(v) => upd((p) => { p.skills[g] = v; })} />)}</div>
@@ -230,7 +259,7 @@ function Setup({ card, opts, premium, init, onBack, onCreated }: { card: (typeof
               {profile.projects.map((pr: any, i: number) => <div key={i} className="space-y-2 rounded-xl border border-white/10 p-3">
                 <div className="grid gap-2 sm:grid-cols-3"><label className="block"><span className="muted text-xs">Project name</span><input className="input mt-1 text-sm" value={pr.name} onChange={(e) => upd((p) => { p.projects[i].name = e.target.value; })} /></label><label className="block"><span className="muted text-xs">Domain (optional)</span><input className="input mt-1 text-sm" value={pr.domain} onChange={(e) => upd((p) => { p.projects[i].domain = e.target.value; })} /></label><label className="block"><span className="muted text-xs">Your role (optional)</span><input className="input mt-1 text-sm" value={pr.role} onChange={(e) => upd((p) => { p.projects[i].role = e.target.value; })} /></label></div>
                 <ChipEditor label="Technologies" items={pr.technologies} onChange={(v) => upd((p) => { p.projects[i].technologies = v; })} />
-                <label className="block"><span className="muted text-xs">What you did (one per line)</span><textarea className="input mt-1 text-sm" rows={3} value={pr.responsibilities.join("\n")} onChange={(e) => upd((p) => { p.projects[i].responsibilities = e.target.value.split("\n").filter(Boolean); })} /></label>
+                <label className="block"><span className="flex items-center justify-between gap-2"><span className="muted text-xs">What you did (one per line)</span><AiImprove text={pr.responsibilities.join("\n")} label="Project responsibilities" onApply={(v) => upd((p) => { p.projects[i].responsibilities = v.split("\n").filter(Boolean); })} /></span><textarea className="input mt-1 text-sm" rows={3} value={pr.responsibilities.join("\n")} onChange={(e) => upd((p) => { p.projects[i].responsibilities = e.target.value.split("\n").filter(Boolean); })} /></label>
                 <button className="btn !py-1 text-xs text-[#ff8c8c]" onClick={() => upd((p) => { p.projects.splice(i, 1); })}><Trash2 size={12} />Remove project</button></div>)}
               {!profile.projects.length && <p className="muted text-xs">No projects found. Add one so project questions can be written about your real work.</p>}</div>
             <div className="grid gap-3 md:grid-cols-2"><ChipEditor label="Certifications" items={profile.certifications} onChange={(v) => upd((p) => { p.certifications = v; })} /><ChipEditor label="Domains you have worked in" items={profile.domains} onChange={(v) => upd((p) => { p.domains = v; })} /></div>
@@ -250,8 +279,8 @@ function Setup({ card, opts, premium, init, onBack, onCreated }: { card: (typeof
         </div>
         <div><span className="muted text-xs">Interview type {mock ? "" : premium ? "(choose one or more)" : "(free plan: mixed interview)"}</span><div className="mt-1 flex flex-wrap gap-1.5">{opts?.types.map((t: string) => { const lock = !premium && t !== "Mixed Interview"; return <button key={t} disabled={lock} title={lock ? "Needs credits" : ""} className={cn("chip", lock ? "cursor-not-allowed opacity-50" : "cursor-pointer", types.includes(t) && "!border-[#35e8ff] !bg-[#35e8ff]/10 text-[#35e8ff]")} onClick={() => toggleType(t)} aria-pressed={types.includes(t)}>{lock && <Lock size={10} />}{t}</button>; })}</div></div>
         <div className="grid gap-3 md:grid-cols-3">
-          {mock ? <div><span className="muted text-xs">Interview duration</span><div className="mt-1 flex flex-wrap gap-1.5">{opts?.durations.map((d: number) => <button key={d} className={cn("chip cursor-pointer", duration === d && "!border-[#c6ff3d] !bg-[#c6ff3d]/10 text-[#c6ff3d]")} onClick={() => setDuration(d)}>{d} min</button>)}</div><span className="muted text-[11px]">{n} questions, one at a time, with a countdown.</span></div>
-            : <div><span className="muted text-xs">Number of questions</span><div className="mt-1 flex flex-wrap items-center gap-1.5">{opts?.counts.map((c: number) => { const lock = !premium && c > 10; return <button key={c} disabled={lock} title={lock ? "Needs credits" : ""} className={cn("chip", lock ? "cursor-not-allowed opacity-50" : "cursor-pointer", !customCount && count === c && "!border-[#c6ff3d] !bg-[#c6ff3d]/10 text-[#c6ff3d]")} onClick={() => { setCount(c); setCustomCount(""); }}>{lock && <Lock size={10} />}{c}</button>; })}{premium && <input className="input !w-20 !py-1 text-sm" type="number" min={1} max={opts?.max_questions || 50} placeholder="Custom" value={customCount} aria-label="Custom number of questions" onChange={(e) => setCustomCount(e.target.value)} />}</div>{!premium && <span className="muted text-[11px]">Free plan: up to 10 questions.</span>}</div>}
+          <QuestionCount value={count} onChange={setCount} counts={counts} premium={premium} />
+          {mock && <div><span className="muted text-xs">Interview duration</span><div className="mt-1 flex flex-wrap gap-1.5">{opts?.durations.map((d: number) => <button key={d} className={cn("chip cursor-pointer", duration === d && "!border-[#c6ff3d] !bg-[#c6ff3d]/10 text-[#c6ff3d]")} onClick={() => setDuration(d)}>{d} min</button>)}</div><span className="muted text-[11px]">{n} questions, one at a time, with a countdown.</span></div>}
           <Sel label="Question style" value={style} onChange={setStyle} items={opts?.styles || []} />
           {!mock && <label className="block"><span className="muted text-xs">What to include with each question</span><select className="input mt-1" value={pref} onChange={(e) => setPref(e.target.value)}>{opts?.answer_prefs.map((a: any) => { const lock = !premium && !["questions", "short"].includes(a.id); return <option key={a.id} value={a.id} disabled={lock}>{a.label}{lock ? " (needs credits)" : ""}</option>; })}</select></label>}
           {!mock && <div><span className="muted text-xs">Practice session length</span><div className="mt-1 flex flex-wrap gap-1.5">{opts?.durations.map((d: number) => <button key={d} className={cn("chip cursor-pointer", duration === d && "!border-[#c6ff3d] !bg-[#c6ff3d]/10 text-[#c6ff3d]")} onClick={() => setDuration(d)}>{d} min</button>)}</div></div>}
@@ -274,7 +303,7 @@ function Setup({ card, opts, premium, init, onBack, onCreated }: { card: (typeof
         <label className={cn("flex items-start gap-2 text-sm", premium ? "cursor-pointer" : "cursor-not-allowed opacity-60")}><input type="checkbox" className="mt-1" disabled={!premium} checked={deep} onChange={(e) => setDeep(e.target.checked)} /><span>{!premium && <Lock size={12} className="mr-1 inline text-[#ffb84d]" />}<b>Deep reasoning</b> <span className="muted">— uses our most advanced model for the hardest, most insightful questions. Slower (up to a few minutes) and costs 1 extra credit.</span></span></label>
         {problems.length > 0 && <ul className="space-y-1 text-xs text-[#ffd37d]">{problems.map((p) => <li key={p}>• {p}</li>)}</ul>}
         <div className="flex flex-wrap items-center gap-3">
-          <button className="btn btn-primary" disabled={job.running || problems.length > 0 || profLoading} onClick={generate}>{job.running ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}{mock ? "Create mock interview" : `Generate ${n} questions`}</button>
+          <button className="btn btn-primary" disabled={job.running || problems.length > 0 || profLoading} onClick={generate}>{job.running ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}{mock ? `Create mock interview (${n} questions)` : `Generate ${n} questions`}</button>
           {free ? <CreditTag free="Your free interview session" /> : <CreditTag cost={cost} />}
           <span className="muted text-xs">{free ? "This one is on us." : `Credits left: ${me?.credits ?? 0}. If anything fails, your credit comes back automatically.`}</span>
         </div>
@@ -307,7 +336,8 @@ function SessionView({ id, premium, onUpsell, onBack, onAsk, onMock }: { id: str
   const [search, setSearch] = useState("");
   const [savedOnly, setSavedOnly] = useState(false);
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [draft, setDraftRaw] = useState<Record<string, string>>(() => keep.get(`rk_iv_draft_${id}`, {}));
+  const setDraft = (d: Record<string, string> | ((d: Record<string, string>) => Record<string, string>)) => setDraftRaw((cur) => { const n = typeof d === "function" ? d(cur) : d; keep.set(`rk_iv_draft_${id}`, n); return n; });
   const [busy, setBusy] = useState("");
   const [report, setReport] = useState<any>(null);
   const [exportOpen, setExportOpen] = useState(false);
@@ -383,7 +413,7 @@ function SessionView({ id, premium, onUpsell, onBack, onAsk, onMock }: { id: str
               <div className="text-xs font-semibold">Practise your answer</div>
               {a && <div className="space-y-2"><div className="rounded-lg bg-black/20 p-3 text-xs"><span className="muted">Your answer: </span>{a.text}</div><FeedbackCard f={a.feedback} /></div>}
               <textarea className="input min-h-24 text-sm" maxLength={6000} placeholder={a ? "Try again with an improved answer…" : "Type your answer as you would say it in the interview…"} value={draft[x.id] || ""} onChange={(e) => setDraft({ ...draft, [x.id]: e.target.value })} aria-label={`Your answer to question ${n}`} />
-              <div className="flex flex-wrap items-center gap-2"><button className="btn btn-primary" disabled={busy === x.id || (draft[x.id] || "").trim().length < 5} onClick={() => submit(x.id)}>{busy === x.id ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}Get feedback</button>
+              <div className="flex flex-wrap items-center gap-2"><AiImprove text={draft[x.id] || ""} label="Your answer" onApply={(v) => setDraft((d) => ({ ...d, [x.id]: v }))} /><button className="btn btn-primary" disabled={busy === x.id || (draft[x.id] || "").trim().length < 5} onClick={() => submit(x.id)}>{busy === x.id ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}Get feedback</button>
                 <button className="btn" onClick={() => onAsk(`Help me answer this interview question: "${x.question}"`)}>{premium ? <MessagesSquare size={15} /> : <Lock size={14} />}Ask AI about this</button><span className="muted text-[11px]">{(draft[x.id] || "").length}/6000</span></div>
             </div>
           </div>}
@@ -463,7 +493,7 @@ function MockRoom({ id, onBack, onReview }: { id: string; onBack: () => void; on
         <div className="ml-[52px] flex gap-2"><button className="btn btn-primary" onClick={next}>{idx + 1 < sess.questions.length ? "Next question" : "Finish & see report"}</button></div>
       </> : <div className="ml-[52px] space-y-2">
         <textarea className="input min-h-36 text-sm" maxLength={6000} autoFocus value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Answer as you would in a real interview…" aria-label="Your answer" />
-        <div className="flex flex-wrap items-center gap-2"><button className="btn btn-primary" disabled={busy || answer.trim().length < 5} onClick={submit}>{busy ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}Submit answer</button><button className="btn" disabled={busy} onClick={next}>Skip</button><span className="muted text-[11px]">{answer.length}/6000</span></div>
+        <div className="flex flex-wrap items-center gap-2"><AiImprove text={answer} label="Your answer" onApply={setAnswer} /><button className="btn btn-primary" disabled={busy || answer.trim().length < 5} onClick={submit}>{busy ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}Submit answer</button><button className="btn" disabled={busy} onClick={next}>Skip</button><span className="muted text-[11px]">{answer.length}/6000</span></div>
       </div>}
     </div>
   </>);
@@ -472,10 +502,11 @@ function MockRoom({ id, onBack, onReview }: { id: string; onBack: () => void; on
 /* ================================================================= Ask Interview AI */
 type Msg = { role: "user" | "assistant"; content: string };
 const SUGGESTIONS = ["How do I answer “Tell me about yourself”?", "Give me 5 tricky questions on REST API testing, with answers.", "Explain the STAR method with an example.", "How should I explain a project I led in an interview?", "What should I ask the interviewer at the end?", "Show me a coding question on string manipulation with a solution."];
-function Chat({ seed, sid, onBack }: { seed?: string; sid?: string; onBack: () => void }) {
+function Chat({ seed, sid, onBack, backLabel }: { seed?: string; sid?: string; onBack: () => void; backLabel?: string }) {
   const { guard, refresh } = useApp();
   const sessions = useLoad<any[]>("/interview/sessions");
-  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const chatKey = `rk_iv_chat_${sid || "free"}`;
+  const [msgs, setMsgs] = useState<Msg[]>(() => keep.get<Msg[]>(chatKey, []).filter((m) => m.content)); // the conversation survives going back and forth
   const [input, setInput] = useState(seed || "");
   const [ctx, setCtx] = useState(sid || "");
   const [busy, setBusy] = useState(false);
@@ -483,6 +514,7 @@ function Chat({ seed, sid, onBack }: { seed?: string; sid?: string; onBack: () =
   const ctl = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs]);
+  useEffect(() => { if (!busy) keep.set(chatKey, msgs.slice(-40)); }, [msgs, busy]); // eslint-disable-line
   useEffect(() => () => ctl.current?.abort(), []);
 
   async function send(text: string) {
@@ -502,7 +534,7 @@ function Chat({ seed, sid, onBack }: { seed?: string; sid?: string; onBack: () =
   }
   const stop = () => ctl.current?.abort();
   return (<>
-    <Back onClick={onBack} />
+    <Back onClick={onBack} label={backLabel} />
     <Card className="mb-4 flex flex-wrap items-center gap-3">
       <MessagesSquare className="text-[#35e8ff]" /><div className="min-w-[180px] flex-1"><b>Ask Interview AI</b><p className="muted text-xs">Ask about questions, answers, concepts, coding, behavioural and HR topics, or practise out loud in writing.</p></div>
       <label className="flex items-center gap-2 text-xs"><span className="muted">Context</span><select className="input !w-56 !py-1.5 text-sm" value={ctx} onChange={(e) => setCtx(e.target.value)} aria-label="Interview context"><option value="">General (no resume)</option>{sessions.data?.map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}</select></label>

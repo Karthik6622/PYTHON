@@ -15,15 +15,15 @@ export const ROLES = ["Software Engineer", "Python Developer", "Java Developer",
 export const LEVELS = ["Fresher", "0–2 years", "2–4 years", "4–6 years", "6–8 years", "8–10 years", "10+ years"];
 export const DIFFICULTIES = ["Beginner", "Intermediate", "Advanced", "Expert", "Mixed"];
 export const TYPES = ["Technical", "Coding", "Project-Based", "Architecture", "System Design", "Scenario-Based", "Troubleshooting", "Behavioral", "HR", "Leadership", "Mixed Interview"];
-export const COUNTS = [5, 10, 15, 20, 30, 50];
-export const MAX_QUESTIONS = 50;
+export const MIN_QUESTIONS = 10;
+export const MAX_QUESTIONS = 25;
+export const COUNTS = Array.from({ length: MAX_QUESTIONS - MIN_QUESTIONS + 1 }, (_, i) => MIN_QUESTIONS + i);
 export const STYLES = ["Direct questions", "Detailed technical questions", "Real-world scenarios", "Tricky questions", "Deep technical follow-ups", "Problem-solving questions", "Interviewer-style questioning"];
 export const ANSWER_PREFS: { id: string; label: string }[] = [
   { id: "questions", label: "Questions only" }, { id: "short", label: "Questions with short answers" }, { id: "detailed", label: "Questions with detailed answers" },
   { id: "explanation", label: "Questions with explanations" }, { id: "code", label: "Questions with code examples" }, { id: "criteria", label: "Questions with evaluation criteria" },
 ];
 export const DURATIONS = [15, 30, 45, 60, 90];
-const MOCK_COUNT: Record<number, number> = { 15: 5, 30: 8, 45: 12, 60: 15, 90: 20 };
 export const MAX_SESSIONS = 40;
 
 export type Category = "technical" | "advanced" | "project" | "scenario" | "troubleshooting" | "coding" | "system_design" | "architecture" | "behavioral" | "hr" | "leadership";
@@ -72,8 +72,7 @@ export function cleanConfig(b: any, mode: "prep" | "mock"): InterviewConfig {
   const types = list(b.types, 12, 40);
   for (const t of types) if (!TYPES.includes(t)) bad(`"${t}" is not a valid interview type.`);
   let count = Math.trunc(Number(b.count) || 10);
-  if (mode === "mock") count = MOCK_COUNT[duration];
-  if (count < 1 || count > MAX_QUESTIONS) bad(`Choose between 1 and ${MAX_QUESTIONS} questions.`);
+  if (count < MIN_QUESTIONS || count > MAX_QUESTIONS) bad(`Choose between ${MIN_QUESTIONS} and ${MAX_QUESTIONS} questions.`);
   const jd = block(b.jd, 12000);
   if (jd && jd.length < 40) bad("The job description is very short. Paste the full posting or leave it empty.");
   return {
@@ -230,13 +229,34 @@ export function allocate(count: number, weights: Partial<Record<Category, number
   for (const r of [...raw].sort((a, b) => b.v - Math.floor(b.v) - (a.v - Math.floor(a.v)))) { if (left <= 0) break; n.set(r.c, n.get(r.c)! + 1); left--; }
   return CATEGORY_ORDER.flatMap((c) => Array(n.get(c) || 0).fill(c));
 }
-export function categoryWeights(cfg: InterviewConfig, p: Profile): Partial<Record<Category, number>> {
+/** Software, data, QA, cloud and similar jobs. Other jobs (bank manager, nurse, sales, teacher…) get questions about their own field instead of coding and system design. */
+const TECH_ROLE = /\b(software|developer|engineer(ing)?|programmer|sdet|qa|quality assurance|tester|testing|test automation|automation|devops|sre|cloud|data|machine learning|ml|ai|llm|genai|frontend|front-end|backend|back-end|full[- ]?stack|web|mobile|android|ios|python|java|javascript|typescript|\.net|c\+\+|golang|security|cyber|network|it support|system admin|sysadmin|database|dba|architect|tech lead|technical|scrum|product manager|business analyst)\b/i;
+export const isTechRole = (title: string) => TECH_ROLE.test(title || "");
+/** The job the questions are for: the posting's title when a job description is given, otherwise the chosen role. */
+export const targetRole = (cfg: InterviewConfig, jd: JdAnalysis | null) => (jd?.title && jd.title.length > 2 ? jd.title : cfg.role);
+/** True when the target job is outside tech while the resume is a tech resume, or the reverse: questions must then test the new field. */
+export function careerSwitch(target: string, p: Profile): boolean {
+  const titles = p.titles.join(" ");
+  if (!titles) return false;
+  if (isTechRole(target) !== isTechRole(titles)) return true;
+  if (isTechRole(target)) return false; // tech to tech (e.g. QA to developer) keeps the normal resume-based mix
+  const words = (t: string) => new Set(t.toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 3 && !/^(senior|junior|lead|staff|manager|engineer|specialist|associate|executive|officer|head)$/.test(w)));
+  const a = words(target), b = words(titles);
+  return a.size > 0 && ![...a].some((w) => b.has(w));
+}
+export function categoryWeights(cfg: InterviewConfig, p: Profile, target = cfg.role): Partial<Record<Category, number>> {
   const junior = /fresher|0–2/.test(cfg.level);
   const w: Partial<Record<Category, number>> = {};
   const add = (src: Partial<Record<Category, number>>) => { for (const [k, v] of Object.entries(src)) w[k as Category] = (w[k as Category] || 0) + (v as number); };
   if (cfg.types.includes("Mixed Interview")) add(MIXED); else for (const t of cfg.types) add(TYPE_WEIGHTS[t] || {});
   if (junior) { delete w.architecture; delete w.system_design; delete w.leadership; if (w.advanced) w.advanced *= 0.3; }
   if (!p.projects.length && w.project) { w.technical = (w.technical || 0) + w.project; delete w.project; }
+  if (!isTechRole(target)) { // no coding or system design for a bank manager: that time goes to role knowledge and real situations
+    const moved = (w.coding || 0) + (w.system_design || 0) + (w.architecture || 0);
+    delete w.coding; delete w.system_design; delete w.architecture;
+    if (moved) { w.technical = (w.technical || 0) + moved * 0.6; w.scenario = (w.scenario || 0) + moved * 0.4; }
+    if (careerSwitch(target, p) && w.project) { w.scenario = (w.scenario || 0) + w.project * 0.5; w.project *= 0.5; }
+  }
   if (!Object.keys(w).length) add(MIXED);
   return w;
 }
@@ -249,7 +269,11 @@ const pool = async <T>(tasks: (() => Promise<T>)[], size: number): Promise<Promi
   await Promise.all(Array.from({ length: Math.min(size, tasks.length) }, async () => { for (;;) { const i = next++; if (i >= tasks.length) return; try { out[i] = { status: "fulfilled", value: await tasks[i]() }; } catch (reason) { out[i] = { status: "rejected", reason }; } } }));
   return out;
 };
-export interface JdAnalysis { title: string; required: string[]; preferred: string[]; matched: string[]; gaps: string[] }
+export interface JdAnalysis { title: string; required: string[]; preferred: string[]; matched: string[]; gaps: string[]; domain?: string; responsibilities?: string[] }
+/** For jobs outside tech, the "technical" and "advanced" questions are about the job's own field. */
+const roleMeaning = (c: Category, tech: boolean, target: string): string => !tech && (c === "technical" || c === "advanced")
+  ? (c === "technical" ? `core professional knowledge a ${target} needs: the field's products, processes, regulations, tools, numbers and day-to-day responsibilities` : `harder ${target} questions: judgement calls, risk, compliance, targets, difficult customers or stakeholders`)
+  : CATEGORY_MEANING[c];
 export interface Feedback { score: number; verdict: string; strengths: string[]; improvements: string[]; missing_points: string[]; better_answer: string; follow_up: string; at: string }
 
 export class InterviewAi {
@@ -258,7 +282,7 @@ export class InterviewAi {
 
   /** Generates the questions in small parallel batches, validates every one, and tops up a shortfall once. */
   async generate(cfg: InterviewConfig, profile: Profile, jd: JdAnalysis | null, onProgress: (done: number, total: number) => void): Promise<{ questions: Question[]; requested: number }> {
-    const slots = allocate(cfg.count, categoryWeights(cfg, profile));
+    const slots = allocate(cfg.count, categoryWeights(cfg, profile, targetRole(cfg, jd)));
     const [size, maxTokens] = CHUNK[cfg.answer_pref] || CHUNK.questions;
     const chunks: Category[][] = [];
     for (let i = 0; i < slots.length; i += size) chunks.push(slots.slice(i, i + size));
@@ -292,7 +316,14 @@ export class InterviewAi {
   }
 
   private async chunk(cfg: InterviewConfig, p: Profile, jd: JdAnalysis | null, cats: Category[], focus: string[], avoid: string[], maxTokens: number) {
-    const mix = [...new Set(cats)].map((c) => `${cats.filter((x) => x === c).length} × ${c} (${CATEGORY_MEANING[c]})`).join("\n- ");
+    const target = targetRole(cfg, jd);
+    const tech = isTechRole(target);
+    const switching = careerSwitch(target, p);
+    const mix = [...new Set(cats)].map((c) => `${cats.filter((x) => x === c).length} × ${c} (${roleMeaning(c, tech, target)})`).join("\n- ");
+    const share = Math.max(1, Math.ceil(cats.length * (switching ? 0.7 : 0.6)));
+    const relevance = jd
+      ? `This interview is for THIS job: "${target}"${jd.domain ? ` in ${jd.domain}` : ""}. At least ${share} of the ${cats.length} questions must test what the job description asks for: its responsibilities${jd.responsibilities?.length ? ` (${jd.responsibilities.slice(0, 8).join("; ")})` : ""}, its field, processes and real situations. Set basis to "jd" for those. ${switching ? `The resume is from a different field, so the rest should be bridge questions: how the candidate's experience would transfer to ${target}.` : "The rest may come from the resume."}\n`
+      : switching ? `The candidate is applying for "${target}", which is a different field from the resume. At least ${share} of the ${cats.length} questions must test knowledge and situations of a ${target} (basis "general"); the rest are bridge questions on how their experience transfers.\n` : "";
     const pref = cfg.answer_pref;
     const fields = pref === "questions" ? "" : pref === "short" ? ', "answer": "model answer, at most 70 words"'
       : pref === "detailed" ? ', "answer": "thorough model answer, 120 to 220 words"' : pref === "explanation" ? ', "answer": "model answer, about 80 words", "explanation": "why this is the right answer, common pitfalls and trade-offs, 60 to 120 words"'
@@ -302,7 +333,7 @@ Candidate level: ${cfg.level}. Difficulty: ${cfg.difficulty}. Style: ${STYLE_TEX
 Calibrate depth to the level: a fresher is asked fundamentals; ten-plus years is asked about decisions, trade-offs and leadership.
 Questions to create (in this batch):
 - ${mix}
-${focus.length ? `Spread these focus areas across the questions: ${focus.join("; ")}.\n` : ""}${avoid.length ? `Do NOT repeat these questions: ${JSON.stringify(avoid)}.\n` : ""}${jd ? `The job asks for: ${JSON.stringify({ title: jd.title, required: jd.required, preferred: jd.preferred })}. Skills the job needs that are NOT on the resume: ${JSON.stringify(jd.gaps)}. Ask about those as "how would you approach / have you worked with" and set basis to "jd"; never claim the candidate has them.\n` : ""}Rules:
+${relevance}${focus.length ? `Spread these focus areas across the questions: ${focus.join("; ")}.\n` : ""}${avoid.length ? `Do NOT repeat these questions: ${JSON.stringify(avoid)}.\n` : ""}${jd ? `The job asks for: ${JSON.stringify({ title: jd.title, required: jd.required, preferred: jd.preferred })}. Skills the job needs that are NOT on the resume: ${JSON.stringify(jd.gaps)}. Ask about those as "how would you approach / have you worked with" and set basis to "jd"; never claim the candidate has them.\n` : ""}Rules:
 - "basis" is the exact project name or skill from <resume_json> that the question is about, "jd" for job-description questions, or "general".
 - Project questions must name the project and ask about real details from its description (architecture, contribution, challenges, alternatives).
 - Every question must be specific, different from the others, and answerable in an interview. No yes/no questions.
@@ -317,11 +348,11 @@ ${cfg.jd ? untrusted("job_description", cfg.jd, 5000) : ""}`;
 
   /** Reads a job description and compares it with the resume. The comparison is done by software, not by the model. */
   async analyzeJd(jd: string, profile: Profile, resumeText: string): Promise<JdAnalysis> {
-    const user = `Extract the hiring requirements. Reply JSON: {"title":"","required_skills":[],"preferred_skills":[],"tools":[]}\nSkills are short names (e.g. 'Playwright', 'REST APIs'). Copy only what the text states.\n\n${untrusted("job_description", jd, 12000)}`;
+    const user = `Extract the hiring requirements. Reply JSON: {"title":"","domain":"industry or field, e.g. retail banking","responsibilities":["up to 8 short duties"],"required_skills":[],"preferred_skills":[],"tools":[]}\nSkills are short names (e.g. 'Playwright', 'REST APIs', 'Credit appraisal'). Copy only what the text states.\n\n${untrusted("job_description", jd, 12000)}`;
     const o = await chatJson(this.env, { system: SYSTEM_RULES, user, model: interviewModel(this.env), maxTokens: 1500, timeoutMs: 40_000, attempts: 2, signal: this.signal }, this.log);
     const req = list(o.required_skills, 25, 60), pref = list([...(Array.isArray(o.preferred_skills) ? o.preferred_skills : []), ...(Array.isArray(o.tools) ? o.tools : [])], 25, 60).filter((x) => !req.includes(x));
     const have = (k: string) => allSkills(profile).some((x) => x.toLowerCase() === k.toLowerCase()) || skillPresent(k, resumeText);
-    return { title: s(o.title, 120), required: req, preferred: pref, matched: [...req, ...pref].filter(have), gaps: [...req, ...pref].filter((k) => !have(k)).slice(0, 15) };
+    return { title: s(o.title, 120), required: req, preferred: pref, matched: [...req, ...pref].filter(have), gaps: [...req, ...pref].filter((k) => !have(k)).slice(0, 15), domain: s(o.domain, 80), responsibilities: list(o.responsibilities, 8, 160) };
   }
 
   /** Feedback on one answer. The reference answer may only reuse facts the candidate gave. */

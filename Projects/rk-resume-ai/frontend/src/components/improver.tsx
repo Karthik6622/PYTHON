@@ -49,7 +49,9 @@ export function ImprovePanel({ rid, analysisId, jd = "", onChange }: { rid: stri
   const [err, setErr] = useState("");
   const [open, setOpen] = useState<string>("");
   const [filter, setFilter] = useState<"all" | "free" | "paid">("all");
-  const [template, setTemplate] = useState("classic_ats");
+  const tplKey = `rk_tpl_${analysisId ? "job" : "general"}`;
+  const [template, setTemplateState] = useState(() => { try { return localStorage.getItem(tplKey) || "classic_ats"; } catch { return "classic_ats"; } });
+  const setTemplate = (t: string) => { setTemplateState(t); try { localStorage.setItem(tplKey, t); } catch {} }; // the chosen design is remembered across pages and visits
   const [busy, setBusy] = useState("");
   const [flash, setFlash] = useState<number | null>(null);
   const [have, setHave] = useState<Record<string, boolean>>({});
@@ -236,8 +238,10 @@ export function ImprovePanel({ rid, analysisId, jd = "", onChange }: { rid: stri
 
 export function Improver() {
   const { me, nav } = useApp();
-  const [rid, setRid] = useState<string>(nav.arg?.resume || "");
-  const [jd, setJd] = useState<string>(nav.arg?.jd || "");
+  const saved = (k: string) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } };
+  const [rid, setRid] = useState<string>(nav.arg?.resume || saved("rk_improver_rid"));
+  const [jd, setJd] = useState<string>(nav.arg?.jd ?? saved("rk_improver_jd"));
+  useEffect(() => { try { localStorage.setItem("rk_improver_rid", rid); localStorage.setItem("rk_improver_jd", jd); } catch {} }, [rid, jd]);
   return (<>
     <Title sub="Apply improvements one by one and watch your ATS score rise. Free fixes are instant; AI rewrites use 1 credit each. Every point shown is measured on your resume, and your progress is saved automatically." right={me && <span className="chip font-mono text-[#c6ff3d]"><Zap size={12} />{me.credits ?? 0} credits</span>}>Resume Improver</Title>
     <Card className="mb-5"><div className="grid gap-3 md:grid-cols-2 md:items-end">

@@ -1,7 +1,7 @@
 import { ApiError, DB, Env, emptyDB } from "./types";
 
 /** The database is split into several JSON files ("parts") so each stays small and writes to different parts never collide. */
-export type Part = "users" | "billing" | "resumes" | "results" | "drafts" | "interviews";
+export type Part = "users" | "billing" | "resumes" | "results" | "drafts" | "interviews" | "feedback";
 export const PARTS: Record<Part, (keyof DB)[]> = {
   users: ["users", "admins", "webhook_events"],
   billing: ["orders", "payments", "ledger", "audit"],
@@ -9,6 +9,7 @@ export const PARTS: Record<Part, (keyof DB)[]> = {
   results: ["analyses", "matches", "naukri", "jds", "jobs", "ai_log"],
   drafts: ["versions", "improve"],
   interviews: ["interviews"],
+  feedback: ["feedback"],
 };
 export const ALL_PARTS = Object.keys(PARTS) as Part[];
 

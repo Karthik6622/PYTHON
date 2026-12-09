@@ -38,7 +38,13 @@ class Pdf {
     const out: string[] = [];
     for (const para of latin(text).split("\n")) {
       let line = "";
-      for (const w of para.split(/\s+/).filter(Boolean)) {
+      for (let w of para.split(/\s+/).filter(Boolean)) {
+        while (font.widthOfTextAtSize(w, size) > width && w.length > 1) { // a long URL or word is split so it never runs off the page
+          let n = w.length - 1;
+          while (n > 1 && font.widthOfTextAtSize(w.slice(0, n), size) > width) n--;
+          if (line) { out.push(line); line = ""; }
+          out.push(w.slice(0, n)); w = w.slice(n);
+        }
         const t = line ? line + " " + w : w;
         if (font.widthOfTextAtSize(t, size) > width && line) { out.push(line); line = w; } else line = t;
       }
@@ -104,7 +110,10 @@ function header(p: Pdf, r: Structured, d: TemplateDef) {
   const contact = [r.contact.email, r.contact.phone, r.contact.location, ...r.contact.links].filter(Boolean);
   const nameSize = d.header === "band" ? 22 : d.font === "serif" ? 21 : 23;
   if (d.header === "band") {
-    const top = p.H, h = 92 * p.scale + (r.headline ? 0 : -12);
+    // The band grows with the text, so a long contact line (e.g. a LinkedIn URL) that wraps stays inside the coloured band.
+    const lh = (size: number, text: string, bold = false) => p.wrap(text, bold ? p.bold : p.font, size * p.scale, p.w).length * size * p.scale * 1.36;
+    const contactH = contact.length ? lh(8.8, contact.join("   |   ")) - 8.8 * p.scale * 1.36 : 0;
+    const top = p.H, h = Math.max(92 * p.scale + (r.headline ? 0 : -12), 38 + lh(nameSize, r.name || "Your Name", true) + (r.headline ? lh(11, r.headline) : 0) + contactH + 11);
     p.page.drawRectangle({ x: 0, y: top - h, width: p.W, height: h, color: hex(d.accent) });
     p.y = top - 38;
     p.text(r.name || "Your Name", { size: nameSize, bold: true, color: "#ffffff" });

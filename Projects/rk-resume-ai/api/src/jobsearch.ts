@@ -4,6 +4,8 @@ import { Env } from "./types";
 export interface Job {
   id: string; title: string; company: string; location: string; remote: boolean; url: string; source: string;
   posted: string; salary: string; tags: string[]; snippet: string; description?: string; match?: number; matched?: string[];
+  /** local = in the chosen country, remote = remote and open to it, related = close title match, global = recent role elsewhere shown when the country has few. */
+  scope?: "local" | "remote" | "related" | "global";
 }
 
 /* ------------------------------------------------------------------ helpers */
@@ -61,7 +63,7 @@ const COUNTRY_WORDS: Record<string, RegExp> = {
   BR: /brazil|brasil|são paulo|sao paulo|rio de janeiro/i, MX: /mexico|méxico|mexico city|guadalajara|monterrey/i, PL: /poland|warsaw|krakow|wroclaw|gdansk/i,
 };
 const OPEN_REMOTE = /worldwide|anywhere|global|international|any location|all countries/i;
-const COUNTRY_NAME_RX = /^(india|ind|united states|usa|us|united kingdom|uk|england|scotland|germany|deutschland|canada|australia|singapore|united arab emirates|uae|france|netherlands|ireland|spain|italy|new zealand|south africa|brazil|mexico|poland|europe|emea|apac|americas|latam|north america)$/i;
+const COUNTRY_NAME_RX = /^(india|ind|united states|usa|us|united kingdom|uk|england|scotland|germany|deutschland|canada|australia|singapore|united arab emirates|uae|france|netherlands|ireland|spain|italy|new zealand|south africa|brazil|mexico|poland|europe|emea|apac|americas|latam|north america|argentina|colombia|chile|peru|uruguay|costa rica|portugal|sweden|denmark|norway|finland|belgium|austria|switzerland|czechia|romania|ukraine|israel|turkey|egypt|nigeria|kenya|japan|china|korea|philippines|vietnam|indonesia|malaysia|thailand|pakistan|bangladesh|sri lanka)$/i;
 export const inCountry = (loc: string, cc: string) => !!loc && !!COUNTRY_WORDS[cc]?.test(loc);
 const mentionsOtherCountry = (loc: string, cc: string) => Object.entries(COUNTRY_WORDS).some(([k, rx]) => k !== cc && rx.test(loc));
 const isRemote = (s: string) => /remote|work from home|wfh|anywhere|distributed/i.test(s);
@@ -94,6 +96,35 @@ const GLOBAL_BOARDS: Board[] = [
   B("gh", "grafanalabs", "Grafana Labs"), B("gh", "intercom", "Intercom"), B("gh", "zscaler", "Zscaler"), B("gh", "toast", "Toast"), B("gh", "flexport", "Flexport"), B("gh", "roblox", "Roblox"),
   B("lv", "spotify", "Spotify"), B("lv", "palantir", "Palantir"), B("ab", "openai", "OpenAI"), B("ab", "snowflake", "Snowflake"), B("ab", "notion", "Notion"),
 ];
+/** Companies hiring across Europe, the Middle East and Asia-Pacific, so those countries get local roles and not only US ones. Every slug was checked to answer. */
+const CORE_BOARDS: Board[] = [
+  B("gh", "stripe", "Stripe"), B("gh", "databricks", "Databricks"), B("gh", "mongodb", "MongoDB"), B("gh", "gitlab", "GitLab"), B("gh", "datadog", "Datadog"), B("gh", "cloudflare", "Cloudflare"),
+  B("gh", "okta", "Okta"), B("gh", "elastic", "Elastic"), B("gh", "twilio", "Twilio"), B("gh", "figma", "Figma"), B("gh", "algolia", "Algolia"), B("gh", "fivetran", "Fivetran"),
+  B("lv", "spotify", "Spotify"), B("lv", "palantir", "Palantir"), B("lv", "nielsen", "Nielsen"), B("ab", "openai", "OpenAI"), B("ab", "deel", "Deel"), B("ab", "posthog", "PostHog"),
+];
+const EU_BOARDS: Board[] = [
+  B("gh", "wise", "Wise"), B("gh", "monzo", "Monzo"), B("gh", "deliveroo", "Deliveroo"), B("gh", "n26", "N26"), B("gh", "gocardless", "GoCardless"), B("gh", "trivago", "trivago"),
+  B("gh", "celonis", "Celonis"), B("gh", "wolt", "Wolt"), B("gh", "typeform", "Typeform"), B("gh", "adyen", "Adyen"), B("gh", "bitpanda", "Bitpanda"), B("gh", "sumup", "SumUp"),
+  B("gh", "flix", "Flix"), B("gh", "mirakl", "Mirakl"), B("gh", "contentful", "Contentful"), B("lv", "jobandtalent", "Jobandtalent"), B("lv", "farfetch", "Farfetch"),
+  B("ab", "bolt", "Bolt"), B("ab", "paddle", "Paddle"), B("ab", "multiverse", "Multiverse"), B("ab", "synthesia", "Synthesia"), B("ab", "elevenlabs", "ElevenLabs"), B("ab", "carwow", "carwow"),
+];
+const ME_APAC_BOARDS: Board[] = [
+  B("gh", "careem", "Careem"), B("gh", "wise", "Wise"), B("gh", "adyen", "Adyen"), B("gh", "sumup", "SumUp"), B("gh", "zscaler", "Zscaler"), B("gh", "coinbase", "Coinbase"),
+  B("gh", "airbnb", "Airbnb"), B("gh", "samsara", "Samsara"), B("ab", "snowflake", "Snowflake"), B("ab", "elevenlabs", "ElevenLabs"), B("ab", "airtable", "Airtable"), B("ab", "zapier", "Zapier"),
+];
+const LATAM_BOARDS: Board[] = [
+  B("gh", "coinbase", "Coinbase"), B("gh", "airbnb", "Airbnb"), B("gh", "toast", "Toast"), B("gh", "robinhood", "Robinhood"), B("gh", "squarespace", "Squarespace"), B("gh", "duolingo", "Duolingo"),
+  B("gh", "pagerduty", "PagerDuty"), B("gh", "webflow", "Webflow"), B("gh", "vercel", "Vercel"), B("ab", "ramp", "Ramp"), B("ab", "linear", "Linear"), B("ab", "vanta", "Vanta"), B("ab", "supabase", "Supabase"),
+];
+const EU = ["GB", "DE", "FR", "NL", "IE", "ES", "IT", "PL"];
+/** Each country searches the boards most likely to hire there; the lists stay under ~40 fetches so a cold search fits Cloudflare's per-request limit. */
+const boardsFor = (cc: string): Board[] => {
+  if (cc === "IN") return INDIA_BOARDS;
+  if (cc === "US" || cc === "CA") return GLOBAL_BOARDS;
+  const extra = EU.includes(cc) ? EU_BOARDS : ["AE", "SG", "AU", "NZ", "ZA"].includes(cc) ? ME_APAC_BOARDS : ["BR", "MX"].includes(cc) ? LATAM_BOARDS : [];
+  const seen = new Set<string>();
+  return [...extra, ...CORE_BOARDS].filter((b) => !seen.has(b.slug) && !!seen.add(b.slug));
+};
 const SR_COMPANIES = ["BoschGroup", "Experian", "Freshworks", "NielsenIQ", "Visa", "ServiceNow"];
 
 const ghList = (b: Board) => memo(`gh:${b.slug}`, async (): Promise<Job[]> => {
@@ -170,7 +201,7 @@ const syn = (t: string) => SYN[t] || [t];
 
 export interface SearchOpts { q: string; location?: string; country?: string; remote?: "only" | "no" | ""; days?: number; skills?: string[]; source?: string }
 type Scored = Job & { match: number; matched: string[] };
-interface Base { unique: Scored[]; sources: string[]; failed: string[]; cities: { name: string; count: number }[] }
+interface Base { unique: Scored[]; extra: Scored[]; sources: string[]; failed: string[]; cities: { name: string; count: number }[] }
 
 const NOT_CITY = /\b(only|select|update|locations?|various|multiple|anywhere|nationwide|remote|hybrid|office|offices|flexible|worldwide|global|distributed|home|other|tbd|relocation)\b/i;
 const LEAD_COUNTRY = /^(united states|united kingdom|canada|india|australia|germany|singapore|usa|u\.s\.a?\.?|us|uk|ca|in|au|de|sg)\b[\s:\-–,]*(?:[A-Z]{2}\b[\s:\-–,]*)?/i;
@@ -181,7 +212,7 @@ function cityOf(loc: string, cc: string, known: string[]): string {
   let first = loc.split(/[;,/|(]/)[0].replace(GENERIC_REMOTE, " ").replace(/[-–]/g, " ").replace(/\s+/g, " ").trim();
   first = first.replace(LEAD_COUNTRY, "").trim();
   if (first.length < 3 || first.length > 28 || /\d/.test(first) || NOT_CITY.test(first) || COUNTRY_NAME_RX.test(first)) return "";
-  return first.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+  return first.toLowerCase().replace(/(^|[\s-])(\S)/g, (_m, a, c) => a + c.toUpperCase());
 }
 
 /** Everything that depends only on the query, country and skills. It is cached, so changing a filter (city, work type, date) costs almost nothing.
@@ -191,7 +222,7 @@ async function baseSearch(env: Env, q: string, cc: string, skills: string[]): Pr
   const qt = tokens(q);
   const core = qt.filter((t) => !GENERIC.has(t) && !ROLE_NOISE.has(t));
   const core0 = core.join(" ");
-  const boards = cc === "IN" ? INDIA_BOARDS : GLOBAL_BOARDS;
+  const boards = boardsFor(cc);
   const tasks: [string, Promise<Job[]>][] = [
     ...boards.map((b): [string, Promise<Job[]>] => [b.name, b.t === "gh" ? ghList(b) : b.t === "lv" ? lvList(b) : abList(b)]),
     ...(COUNTRY_WORDS[cc] ? SR_COMPANIES.slice(0, cc === "IN" ? 4 : 3).map((c): [string, Promise<Job[]>] => [c, srList(c, core0 || q, cc)]) : []),
@@ -210,13 +241,17 @@ async function baseSearch(env: Env, q: string, cc: string, skills: string[]): Pr
   const need = core.length ? Math.ceil(core.length / 2) : 0;
   const seen = new Set<string>();
   const unique: Scored[] = [];
+  const extra: Scored[] = []; // weaker matches kept aside for countries with few listings
   for (const list of lists) for (const j of list) {
     if (!j || !j.title || !j.id) continue;
     // 1. cheap text test: the title or tags must contain a word of the query
     if (needles.length) { const lt = (j.title + " " + (j.tags?.join(" ") || "")).toLowerCase(); if (!needles.some((n) => lt.includes(n))) continue; }
     // 2. geography: jobs in the chosen country, plus remote roles that are open to it
     const loc = j.location || "";
-    if (geo && !(inCountry(loc, cc) || (j.remote && remoteOpen(loc, cc)))) continue;
+    const local = !geo || inCountry(loc, cc);
+    const open = !local && j.remote && remoteOpen(loc, cc);
+    let scope: Job["scope"] = local ? "local" : open ? "remote" : "global";
+    if (scope === "global" && extra.length >= 250) continue;
     // 3. exact relevance on whole words
     const title = String(j.title).trim();
     const titleWords = new Set(tokens(title));
@@ -226,7 +261,10 @@ async function baseSearch(env: Env, q: string, cc: string, skills: string[]): Pr
     const titleHit = qt.filter(inTitle).length;
     const hits = qt.filter((t) => inTitle(t) || inTags(t)).length;
     if (qt.length && hits === 0) continue;
-    if (core.filter(inTitle).length < need) continue;
+    const weak = core.filter(inTitle).length < need;
+    if (weak && (scope === "global" || extra.length >= 250)) continue;
+    if (weak && core.length && !core.some((t) => syn(t).some((w) => `${title} ${(j.tags || []).join(" ")} ${j.snippet || ""}`.toLowerCase().includes(w)))) continue; // a related role must still mention the field (e.g. "bank")
+    if (weak) scope = "related";
     const dupe = `${title}|${j.company || ""}|${loc}`.toLowerCase();
     if (seen.has(dupe)) continue;
     // 4. skill match, only for what is left
@@ -238,7 +276,8 @@ async function baseSearch(env: Env, q: string, cc: string, skills: string[]): Pr
     const match = Math.min(99, Math.round(100 * (0.6 * Math.min(1, rel) + 0.4 * skillPart)));
     if (match < 15) continue;
     seen.add(dupe);
-    unique.push({ ...j, title, company: String(j.company || "").trim(), location: loc, tags: j.tags || [], snippet: j.snippet || "", match, matched: matched.slice(0, 6) });
+    const row: Scored = { ...j, title, company: String(j.company || "").trim(), location: loc, tags: j.tags || [], snippet: j.snippet || "", match, matched: matched.slice(0, 6), scope };
+    (scope === "local" || scope === "remote" ? unique : extra).push(row);
   }
   const counts = new Map<string, number>();
   const known = CITIES[cc] || [];
@@ -248,10 +287,11 @@ async function baseSearch(env: Env, q: string, cc: string, skills: string[]): Pr
     if (city) counts.set(city, (counts.get(city) || 0) + 1);
   }
   const cities = [...counts.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count).slice(0, 16);
-  return { unique, sources: [...new Set(unique.map((j) => j.source))].slice(0, 40), failed: failed.slice(0, 8), cities };
+  return { unique, extra, sources: [...new Set([...unique, ...extra].map((j) => j.source))].slice(0, 40), failed: failed.slice(0, 8), cities };
 }
 
-export async function searchJobs(env: Env, o: SearchOpts): Promise<{ jobs: Job[]; sources: string[]; failed: string[]; cities: { name: string; count: number }[]; total: number }> {
+const FILL_TO = 15;
+export async function searchJobs(env: Env, o: SearchOpts): Promise<{ jobs: Job[]; sources: string[]; failed: string[]; cities: { name: string; count: number }[]; total: number; local: number; widened: boolean }> {
   const q = o.q.trim().slice(0, 80);
   const cc = (o.country || "").toUpperCase();
   const skills = (o.skills || []).slice(0, 40);
@@ -263,9 +303,22 @@ export async function searchJobs(env: Env, o: SearchOpts): Promise<{ jobs: Job[]
     && (o.remote === "only" ? j.remote : o.remote === "no" ? !j.remote || inCountry(j.location, cc) : true)
     && (!where || cityMatch(j.location, where) || (COUNTRY_WORDS[cc] && where.toLowerCase() === (cc === "IN" ? "india" : "") && inCountry(j.location, cc))));
   out.sort((a, b) => b.match - a.match || (new Date(b.posted).getTime() || 0) - (new Date(a.posted).getTime() || 0));
+  const local = out.length;
+  // Few roles in this country: add close title matches, then the newest matching roles elsewhere, so every country shows something useful.
+  // Not when the user picked a city, because then they asked for that place only.
+  let widened = false;
+  if (out.length < FILL_TO && !where) {
+    const recent = (a: Scored, b: Scored) => (new Date(b.posted).getTime() || 0) - (new Date(a.posted).getTime() || 0);
+    const ok = (j: Scored) => (!cutoff || !j.posted || new Date(j.posted).getTime() >= cutoff) && (!o.source || j.source === o.source) && (o.remote !== "only" || j.remote);
+    const related = base.extra.filter((j) => j.scope === "related" && ok(j)).sort((a, b) => b.match - a.match || recent(a, b));
+    const global = base.extra.filter((j) => j.scope === "global" && ok(j)).sort((a, b) => recent(a, b) || b.match - a.match);
+    const add = [...related, ...global].slice(0, Math.max(0, 40 - out.length));
+    widened = add.length > 0;
+    out.push(...add);
+  }
   const jobs = out.slice(0, 200);
   remember(jobs);
-  return { jobs: jobs.map(({ description, ...j }) => j as Job), sources: base.sources, failed: base.failed, cities: base.cities, total: out.length };
+  return { jobs: jobs.map(({ description, ...j }) => j as Job), sources: base.sources, failed: base.failed, cities: base.cities, total: out.length, local, widened };
 }
 
 /* ------------------------------------------------------------------ details */

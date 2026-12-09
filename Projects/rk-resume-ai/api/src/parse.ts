@@ -170,3 +170,17 @@ export function buildParsed(rawText: string, pages: number, notes: string[] = []
   const text = normalizeText(rawText);
   return { text, pages, sections: detectSections(text), contact: contactInfo(text), needs_ocr: text.length < 200, parse_notes: notes };
 }
+
+const RESUME_WORDS = /\b(experience|employment|work history|education|skills?|projects?|certifications?|internships?|responsibilities|achievements|university|college|school|degree|bachelor|master|b\.?\s?tech|b\.?\s?e\.?|m\.?\s?tech|mba|diploma|engineer|developer|manager|analyst|intern|consultant|designer|teacher|nurse|accountant|executive|officer|assistant|specialist|worked|managed|developed|led|designed|implemented|curriculum vitae|resume|résumé|profile|objective|summary|linkedin)\b/gi;
+const DATE_RANGE = /\b((19|20)\d{2}|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*(?:(19|20)\d{2})?\s*(?:-|–|—|to)\s*((19|20)\d{2}|present|current|now|till date|date)\b/i;
+/** A light check that a file is a resume at all (a book cover or a random document is not). It counts basic signals and needs only a few, so unusual resumes still pass. */
+export function looksLikeResume(p: Parsed): { ok: boolean; signals: string[] } {
+  const signals: string[] = [];
+  if (p.contact.email || p.contact.phone || p.contact.links.length) signals.push("contact");
+  const heads = Object.keys(p.sections).filter((k) => k !== "header");
+  if (heads.length) signals.push("sections");
+  if (DATE_RANGE.test(p.text)) signals.push("dates");
+  const words = new Set((p.text.match(RESUME_WORDS) || []).map((w) => w.toLowerCase()));
+  if (words.size >= 4) signals.push("vocabulary");
+  return { ok: signals.length >= 2 || (heads.length >= 2 && words.size >= 3) || (signals.includes("contact") && words.size >= 2), signals };
+}

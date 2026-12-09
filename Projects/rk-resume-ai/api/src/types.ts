@@ -42,6 +42,7 @@ export interface DB {
   versions: Record<string, any>;
   improve: Record<string, any>;
   interviews: Record<string, any>;
+  feedback: Record<string, any>;
   jobs: Record<string, any>;
   jds: Record<string, any>;
   orders: Record<string, any>;
@@ -54,7 +55,7 @@ export interface DB {
 }
 
 export const emptyDB = (): DB => ({
-  users: {}, resumes: {}, analyses: {}, matches: {}, naukri: {}, versions: {}, improve: {}, interviews: {}, jobs: {}, jds: {},
+  users: {}, resumes: {}, analyses: {}, matches: {}, naukri: {}, versions: {}, improve: {}, interviews: {}, feedback: {}, jobs: {}, jds: {},
   orders: {}, payments: {}, ledger: [], audit: [], ai_log: [], webhook_events: {}, admins: [],
 });
 

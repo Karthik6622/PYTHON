@@ -6,6 +6,7 @@ import { ArrowUpRight, BarChart3, Bot, Check, ChevronDown, FileText, Globe2, Loc
 import { CountUp, Reveal, Stage, Tilt, Typer } from "@/components/fx";
 import { CountryPicker } from "@/components/country";
 import { PRICES, currencyOf, detectCountry, money } from "@/lib/geo";
+import { supabase } from "@/lib/api";
 
 const nav = [["Features", "#features"], ["How it works", "#how"], ["Pricing", "#pricing"], ["FAQ", "#faq"]];
 const ticker = ["FREE ATS SCORE", "JOB MATCH CHECKER", "LIVE JOB FINDER", "NAUKRI PROFILE BUILDER", "RESUME BUILDER", "23 RESUME TEMPLATES", "PAY ONCE · NO SUBSCRIPTION"];
@@ -62,10 +63,13 @@ const planInfo = [
 export default function Home() {
   const [open, setOpen] = useState(false);
   const [country, setCountry] = useState("IN");
+  const [signedIn, setSignedIn] = useState(false);
   useEffect(() => { // Supabase may return a login token to the site root; hand it to the dashboard
     if (location.hash.includes("access_token")) location.replace("/dashboard/" + location.hash);
     setCountry(detectCountry());
+    supabase()?.auth.getSession().then(({ data }) => setSignedIn(!!data.session)).catch(() => {});
   }, []);
+  const start = signedIn ? "/dashboard/" : "/signup/";
   const pick = (cc: string) => { setCountry(cc); try { localStorage.setItem("rk_country", cc); } catch {} };
   const cur = currencyOf(country);
   return (
@@ -78,11 +82,11 @@ export default function Home() {
           <nav className="hidden gap-7 text-sm md:flex">{nav.map(([n, h]) => <a key={n} href={h} className="muted transition hover:text-white">{n}</a>)}</nav>
           <div className="flex items-center gap-2">
             <CountryPicker value={country} onChange={pick} />
-            <Link className="btn hidden sm:inline-flex" href="/login/">Log in</Link><Link className="btn btn-primary hidden sm:inline-flex" href="/signup/">Start free</Link>
+            {signedIn ? <Link className="btn btn-primary hidden sm:inline-flex" href="/dashboard/">Open my dashboard</Link> : <><Link className="btn hidden sm:inline-flex" href="/login/">Log in</Link><Link className="btn btn-primary hidden sm:inline-flex" href="/signup/">Start free</Link></>}
             <button className="md:hidden" aria-label="Menu" onClick={() => setOpen(!open)}>{open ? <X /> : <Menu />}</button>
           </div>
         </div>
-        {open && <div className="flex flex-col gap-3 px-5 pb-4 md:hidden">{nav.map(([n, h]) => <a key={n} href={h} onClick={() => setOpen(false)}>{n}</a>)}<Link className="btn btn-primary" href="/signup/">Start free</Link><Link className="btn" href="/login/">Log in</Link></div>}
+        {open && <div className="flex flex-col gap-3 px-5 pb-4 md:hidden">{nav.map(([n, h]) => <a key={n} href={h} onClick={() => setOpen(false)}>{n}</a>)}{signedIn ? <Link className="btn btn-primary" href="/dashboard/">Open my dashboard</Link> : <><Link className="btn btn-primary" href="/signup/">Start free</Link><Link className="btn" href="/login/">Log in</Link></>}</div>}
       </header>
 
       {/* HERO */}
@@ -93,7 +97,7 @@ export default function Home() {
             <h1 className="mt-6 text-3xl font-bold tracking-tight text-white/90 md:text-4xl">Free AI Resume Checker &amp; ATS Score Analyzer</h1>
             <div className="mt-3 text-5xl font-extrabold leading-[1.03] tracking-tight md:text-7xl" aria-hidden="true">Your resume,<br />reviewed by an <br /><Typer words={["ATS checker.", "career coach.", "recruiter's eye.", "job finder."]} /></div>
             <p className="muted mt-6 max-w-xl text-lg">Upload once. We read it completely, score it like an ATS, find live jobs that fit, build a Naukri-ready profile and help you rewrite every line — without ever inventing facts.</p>
-            <div className="mt-9 flex flex-wrap gap-4"><Link className="btn btn-primary !px-6 !py-3 text-base" href="/signup/">Analyze my resume free <ArrowUpRight size={18} /></Link><a className="btn !px-6 !py-3 text-base" href="#how">See how it works</a></div>
+            <div className="mt-9 flex flex-wrap gap-4"><Link className="btn btn-primary !px-6 !py-3 text-base" href={start}>Analyze my resume free <ArrowUpRight size={18} /></Link><a className="btn !px-6 !py-3 text-base" href="#how">See how it works</a></div>
             <div className="mt-10 grid max-w-md grid-cols-3 gap-4 font-mono">
               {[[100, "point ATS rubric"], [10, "seconds to your ATS score"], [0, "invented facts"]].map(([n, l]) => <div key={l as string}><div className="neon text-4xl font-bold"><CountUp to={n as number} /></div><div className="muted text-[11px] leading-tight">{l}</div></div>)}
             </div>
@@ -157,7 +161,7 @@ export default function Home() {
               {id === "professional" && <span className="absolute -top-3 right-4 rounded-full bg-gradient-to-r from-[#c6ff3d] to-[#35e8ff] px-3 py-0.5 font-mono text-[10px] font-bold text-[#04110a]">MOST POPULAR</span>}
               <h3 className="font-bold">{n}</h3><div className="mt-3 text-4xl font-extrabold">{id === "free" ? money(0, cur) : money(PRICES[id][cur], cur)}</div><div className="muted font-mono text-xs">{c}</div>
               <ul className="muted mt-5 space-y-2 text-sm">{f.map((x) => <li key={x} className="flex gap-2"><Check size={15} className="mt-0.5 shrink-0 text-[#c6ff3d]" />{x}</li>)}</ul>
-              <Link href="/signup/" className={`btn mt-6 w-full ${id === "professional" ? "btn-primary" : ""}`}>Get started</Link>
+              <Link href={signedIn ? "/dashboard/#billing" : "/signup/"} className={`btn mt-6 w-full ${id === "professional" ? "btn-primary" : ""}`}>Get started</Link>
             </Tilt></Reveal>
           ))}
         </div>
@@ -179,7 +183,7 @@ export default function Home() {
       </section>
 
       <section className="mx-auto max-w-6xl px-5 pb-16">
-        <Reveal><div className="glass hud overflow-hidden p-10 text-center"><div className="pointer-events-none absolute left-1/2 top-0 h-48 w-96 -translate-x-1/2 rounded-full bg-[#35e8ff]/20 blur-[80px]" /><h2 className="relative text-4xl font-extrabold md:text-6xl">Get shortlisted <span className="neon">faster.</span></h2><p className="muted relative mx-auto mt-3 max-w-lg">Your first AI-reviewed ATS check is free. No card needed.</p><Link href="/signup/" className="btn btn-primary relative mt-7 !px-7 !py-3 text-base">Start free <ArrowUpRight size={18} /></Link></div></Reveal>
+        <Reveal><div className="glass hud overflow-hidden p-10 text-center"><div className="pointer-events-none absolute left-1/2 top-0 h-48 w-96 -translate-x-1/2 rounded-full bg-[#35e8ff]/20 blur-[80px]" /><h2 className="relative text-4xl font-extrabold md:text-6xl">Get shortlisted <span className="neon">faster.</span></h2><p className="muted relative mx-auto mt-3 max-w-lg">Your first AI-reviewed ATS check is free. No card needed.</p><Link href={start} className="btn btn-primary relative mt-7 !px-7 !py-3 text-base">{signedIn ? "Open my dashboard" : "Start free"} <ArrowUpRight size={18} /></Link></div></Reveal>
       </section>
 
       <footer className="border-t border-white/10 px-5 py-10 text-sm">

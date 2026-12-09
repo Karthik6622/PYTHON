@@ -87,6 +87,11 @@ export default function AuthForm({ mode }: { mode: Mode }) {
     return () => { clearInterval(timer); document.removeEventListener("visibilitychange", wake); window.removeEventListener("focus", wake); };
   }, [awaiting, check]);
 
+  useEffect(() => { // already signed in (the session is kept until you log out): go straight to the dashboard
+    if (mode === "forgot" || !sb) return;
+    sb.auth.getSession().then(({ data }) => { if (data.session && data.session.user?.email_confirmed_at) window.location.replace("/dashboard/"); }).catch(() => {});
+  }, [mode, sb]);
+
   useEffect(() => { if (cooldown <= 0) return; const t = setTimeout(() => setCooldown(cooldown - 1), 1000); return () => clearTimeout(t); }, [cooldown]);
 
   async function onSubmit(v: any) {

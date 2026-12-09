@@ -26,6 +26,9 @@ export function supabase(): SupabaseClient | null {
   return client;
 }
 
+/** Tells open pages that saved data changed (a resume was uploaded, a report was created…), so their lists refresh without losing what the user is doing. */
+export function dataChanged(path: string) { try { window.dispatchEvent(new CustomEvent("rk:data", { detail: path })); } catch {} }
+
 export class ApiFailure extends Error {
   constructor(public status: number, public code: string, message: string) {
     super(message);
@@ -56,6 +59,8 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
     } catch {}
     throw new ApiFailure(res.status, code, message);
   }
+  const method = String(init.method || "GET").toUpperCase();
+  if (method !== "GET" && !/\/live\/|^\/ai\/|^\/me\b|^\/improve\/plan|^\/interview\/(profile|chat)|^\/radar\//.test(path)) setTimeout(() => dataChanged(path), 0); // only real saves, not previews
   if (res.status === 204) return undefined as T;
   return res.json();
 }
@@ -97,7 +102,7 @@ export async function streamJob(path: string, json: unknown, onProgress: (e: Pro
       if (!line) continue;
       const ev = JSON.parse(line);
       if (ev.type === "progress") { if (ev.job_id) jobId = ev.job_id; onProgress({ pct: ev.pct, label: ev.label }); }
-      else if (ev.type === "done") return ev.job;
+      else if (ev.type === "done") { setTimeout(() => dataChanged(path), 0); return ev.job; }
       else if (ev.type === "error") throw new ApiFailure(ev.status || 500, ev.code || "error", ev.message || "Something went wrong.");
     }
     if (done) break;

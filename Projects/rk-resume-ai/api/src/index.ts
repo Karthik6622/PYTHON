@@ -6,7 +6,7 @@ import * as credits from "./credits";
 import * as pay from "./razorpay";
 import { AiServices, Structured, applyChanges, cleanStructured } from "./services";
 import { atsReportPdf, interviewPdf, naukriText, resumeDocx, resumePdf, TEMPLATES, toDataUrl } from "./docs";
-import { buildParsed, cleanFilename, docxPhoto, docxText, pdfNotes, pdfText, validateUpload } from "./parse";
+import { buildParsed, cleanFilename, docxPhoto, docxText, looksLikeResume, pdfNotes, pdfText, validateUpload } from "./parse";
 import { keywordScore, scoreResume } from "./ats";
 import { chatModel, interviewModel, deepModel, ocrImage, requireAiKey, streamChat } from "./ai";
 import * as iv from "./interview";
@@ -115,7 +115,9 @@ async function readUpload(c: Ctx): Promise<any> {
   else if (kind === "docx") { text = docxText(data); pages = Math.max(1, Math.round(text.split(/\s+/).length / 500)); photo = docxPhoto(data); }
   else { text = await ocrImage(c.env, kind === "png" ? "image/png" : "image/jpeg", data); source = "ocr"; pages = 1; notes.push("Read from an image using OCR. Check the text for mistakes."); }
   const parsed = buildParsed(text, pages, notes);
+  if (kind !== "pdf" && kind !== "docx" && parsed.text.replace(/\W/g, "").length < 30) throw new ApiError(400, "no_content", "There is no text to read in this image. Upload a clear photo or scan of your resume, or a PDF/DOCX file.");
   if (parsed.text.length < 50) throw new ApiError(400, "unreadable_file", kind === "pdf" ? "We could not find readable text. If this is a scanned PDF, upload it as a PNG/JPG image or a DOCX." : "We could not find readable text in that file.");
+  if (!looksLikeResume(parsed).ok) throw new ApiError(400, "not_a_resume", `"${name}" does not look like a resume. We could not find the basics of a resume (contact details, sections such as Experience, Education or Skills, or job dates). Please upload your resume.`);
   return { filename: name, file_type: kind, size_bytes: data.length, parsed, structured: null, source, photo: photo && photo.length < 400_000 ? photo : null };
 }
 async function saveResume(c: Ctx, userId: string, f: any, label = "resume uploaded") {
@@ -407,7 +409,7 @@ route("GET", "/radar/search", async (c) => {
   if (o.q.length < 2) throw new ApiError(400, "query_required", "Enter a job title to search.");
   const res = await searchJobs(c.env, o);
   const unlocked = await view(c.store, (db) => new Set(db.ledger.filter((l) => l.user_id === u.id && l.type === "apply").map((l) => l.ref)), ["billing"]);
-  return { jobs: res.jobs.map(({ url, ...j }) => ({ ...j, unlocked: unlocked.has(j.id), url: unlocked.has(j.id) ? url : undefined })), sources: res.sources, failed: res.failed, cities: res.cities, total: res.total, country: o.country, free_applies: u.free_applies ?? 5, fetched_at: nowIso() };
+  return { jobs: res.jobs.map(({ url, ...j }) => ({ ...j, unlocked: unlocked.has(j.id), url: unlocked.has(j.id) ? url : undefined })), sources: res.sources, failed: res.failed, cities: res.cities, total: res.total, local: res.local, widened: res.widened, country: o.country, free_applies: u.free_applies ?? 5, fetched_at: nowIso() };
 });
 /** Listings live in this server's memory; if another server handled the search, quietly rebuild them from the same search. */
 async function jobFor(c: Ctx, u: User, id: string) {
@@ -447,7 +449,8 @@ route("POST", "/ai/suggest", async (c) => {
   limit(`ai:${u.id}`, 20);
   const b = await body(c);
   const kind = String(b.kind || "improve");
-  if (!["summary", "bullets", "improve", "skills", "headline", "tailor", "grammar"].includes(kind)) throw new ApiError(400, "invalid_kind", "Unknown AI action.");
+  if (!["summary", "bullets", "improve", "skills", "headline", "tailor", "grammar", "field"].includes(kind)) throw new ApiError(400, "invalid_kind", "Unknown AI action.");
+  if (kind === "field" && String(b.text || "").trim().length < 3) throw new ApiError(400, "empty_text", "Type something first, then AI can improve it.");
   await mutate(c.store, "ai assist", (db) => {
     const user = db.users[u.id];
     if (user.tier >= 1) return; // paid plans: unlimited assists (rate-limited)
@@ -754,11 +757,58 @@ const userData = (db: DB, id: string) => ({ profile: db.users[id], resumes: list
 route("GET", "/account/export", async (c) => { const u = await currentUser(c); return view(c.store, (db) => userData(db, u.id)); });
 route("DELETE", "/account/resumes", async (c) => { const u = await currentUser(c); await mutate(c.store, "resumes cleared", (db) => { for (const r of list(db.resumes, u.id)) dropResume(db, (r as any).id); }); return { deleted: true }; });
 const purge = (db: DB, id: string) => {
-  for (const t of [db.resumes, db.analyses, db.matches, db.naukri, db.versions, db.improve, db.interviews, db.jobs, db.jds]) for (const [k, v] of Object.entries<any>(t)) if (v.user_id === id) delete t[k];
+  for (const t of [db.resumes, db.analyses, db.matches, db.naukri, db.versions, db.improve, db.interviews, db.jobs, db.jds, db.feedback]) for (const [k, v] of Object.entries<any>(t)) if (v.user_id === id) delete t[k];
   db.ledger = db.ledger.filter((l) => l.user_id !== id);
   delete db.users[id];
 };
 route("DELETE", "/account", async (c) => { const u = await currentUser(c); await mutate(c.store, "account deleted", (db) => purge(db, u.id)); return { deleted: true }; });
+
+// ------------------------------------------------------------------ feedback (anyone can send; only admins can read)
+const FEEDBACK_TYPES = ["suggestion", "issue", "praise", "other"];
+const FEEDBACK_STATUS = ["new", "in_progress", "resolved", "closed"];
+const MAX_FEEDBACK = 3000;
+route("POST", "/feedback", async (c) => {
+  const u = await currentUser(c);
+  limit(`fb:${u.id}`, 6);
+  const b = await body(c);
+  const type = FEEDBACK_TYPES.includes(String(b.type)) ? String(b.type) : "other";
+  const message = String(b.message || "").replace(/\r/g, "").trim().slice(0, 3000);
+  if (message.length < 10) throw new ApiError(400, "invalid", "Please write at least a sentence so we can understand it.");
+  const rating = Math.max(0, Math.min(5, Math.trunc(Number(b.rating) || 0)));
+  const row = { id: uid(), user_id: u.id, email: u.email, name: u.name || "", type, message, rating, page: String(b.page || "").slice(0, 60), status: "new", admin_note: "", created_at: nowIso(), updated_at: nowIso() };
+  await mutate(c.store, "feedback sent", (db) => {
+    db.feedback[row.id] = row;
+    const all = Object.values<any>(db.feedback).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+    for (const old of all.slice(0, Math.max(0, all.length - MAX_FEEDBACK))) delete db.feedback[old.id];
+  }, ["feedback"]);
+  return { sent: true, id: row.id };
+});
+/** A user sees only what they sent (and its status), never anyone else's. */
+route("GET", "/feedback/mine", async (c) => {
+  const u = await currentUser(c);
+  return view(c.store, (db) => list(db.feedback, u.id).sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 20).map((f: any) => ({ id: f.id, type: f.type, message: f.message, rating: f.rating, status: f.status, created_at: f.created_at })), ["feedback"]);
+});
+route("GET", "/admin/feedback", async (c) => {
+  await requireAdmin(c);
+  return view(c.store, (db) => Object.values<any>(db.feedback).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 500), ["feedback"]);
+});
+route("PATCH", "/admin/feedback/:id", async (c) => {
+  const admin = await requireAdmin(c);
+  const b = await body(c);
+  return mutate(c.store, "feedback updated", (db) => {
+    const f = db.feedback[c.params.id];
+    if (!f) throw new ApiError(404, "not_found", "Feedback not found.");
+    if (b.status !== undefined) { if (!FEEDBACK_STATUS.includes(String(b.status))) throw new ApiError(400, "invalid", "Unknown status."); f.status = String(b.status); }
+    if (b.admin_note !== undefined) f.admin_note = String(b.admin_note || "").slice(0, 1000);
+    f.updated_at = nowIso(); f.updated_by = admin.id;
+    return f;
+  }, ["feedback"]);
+});
+route("DELETE", "/admin/feedback/:id", async (c) => {
+  await requireAdmin(c);
+  await mutate(c.store, "feedback deleted", (db) => { if (!db.feedback[c.params.id]) throw new ApiError(404, "not_found", "Feedback not found."); delete db.feedback[c.params.id]; }, ["feedback"]);
+  return { deleted: true };
+});
 
 // ------------------------------------------------------------------ admin (access comes ONLY from the ADMIN_EMAILS secret)
 const TABLES = ["resumes", "analyses", "matches", "naukri", "versions", "improve", "interviews", "jobs", "jds", "orders", "payments"] as const;
