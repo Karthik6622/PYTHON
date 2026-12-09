@@ -121,7 +121,6 @@ async function readUpload(c: Ctx): Promise<any> {
 async function saveResume(c: Ctx, userId: string, f: any, label = "resume uploaded") {
   const row = { id: uid(), user_id: userId, ...f, created_at: nowIso() };
   await mutate(c.store, label, (db) => {
-    if (!db.users[userId]) throw new ApiError(404, "not_found", "User not found.");
     if (list(db.resumes, userId).length >= 20) throw new ApiError(409, "limit_reached", "You have reached the limit of 20 resumes. Delete one first.");
     db.resumes[row.id] = row;
   }, ["resumes"]);
@@ -838,6 +837,7 @@ route("GET", "/admin/users/:id/resumes/:rid", async (c) => {
 });
 route("POST", "/admin/users/:id/resumes", async (c) => {
   const admin = await requireAdmin(c);
+  if (!(await view(c.store, (db) => !!db.users[c.params.id], ["users"]))) throw new ApiError(404, "not_found", "User not found.");
   const row = await saveResume(c, c.params.id, await readUpload(c), "admin uploaded resume");
   await mutate(c.store, "audit", (db) => { db.audit.push({ id: uid(), actor: admin.id, action: "add_resume", target: c.params.id, detail: row.filename, created_at: nowIso() }); });
   return resumeOut(row);
@@ -876,7 +876,7 @@ route("PATCH", "/admin/users/:id", async (c) => {
     if (!changed.length) throw new ApiError(400, "invalid", "Nothing to change.");
     db.audit.push({ id: uid(), actor: admin.id, action: "edit_user", target: u.id, detail: changed.join(", "), created_at: nowIso() });
     return mePayload(c.env, u);
-  }, ["users"]);
+  }, ["users", "billing"]);
 });
 
 // ------------------------------------------------------------------ AI Interview Studio

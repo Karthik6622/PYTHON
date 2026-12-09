@@ -122,10 +122,18 @@ export class CachedStore implements Store {
 export class MemoryStore implements Store {
   db: DB = emptyDB();
   version = 0;
-  async read() { return { db: structuredClone(this.db), token: String(this.version) }; }
+  /** Like the real store, a read returns only the parts asked for, so code that touches data outside the parts it loaded fails in tests, not in production. */
+  async read(parts: Part[] = ALL_PARTS) {
+    const full = structuredClone(this.db) as any, out = emptyDB() as any;
+    for (const p of parts) for (const k of PARTS[p]) out[k] = full[k];
+    return { db: out as DB, token: `${this.version}|${parts.join(",")}` };
+  }
   async write(db: DB, token: string) {
-    if (token !== String(this.version)) return false;
-    this.db = structuredClone(db);
+    const [v, list] = token.split("|");
+    if (v !== String(this.version)) return false;
+    const next = structuredClone(this.db) as any, src = structuredClone(db) as any;
+    for (const p of (list ? list.split(",") : []) as Part[]) for (const k of PARTS[p]) next[k] = src[k];
+    this.db = next;
     this.version++;
     return true;
   }
