@@ -3,7 +3,7 @@ import type { Parsed } from "./parse";
 
 export const WEIGHTS = { parsing: 20, structure: 20, completeness: 20, keywords: 25, clarity: 15 };
 export const DISCLAIMER =
-  "This is an estimated compatibility score from RK Resume AI's own rubric. It is not an official score from Naukri, Workday, Greenhouse or any other ATS vendor, and real systems may parse your resume differently.";
+  "This is an estimated compatibility score from ResumeNova AI's own rubric. It is not an official score from Naukri, Workday, Greenhouse or any other ATS vendor, and real systems may parse your resume differently.";
 
 const ACTION_VERBS = new Set("built developed designed implemented led managed created delivered automated engineered optimized improved reduced increased launched migrated integrated tested validated analyzed owned drove established standardized maintained deployed executed configured wrote conducted coordinated streamlined enabled selected tuned architected resolved documented trained mentored".split(" "));
 const NUM = /\b\d[\d,.]*\s?(%|\+|x|k|m|hrs?|hours|days|users|tests|files|workflows|modules|projects|types)?/i;

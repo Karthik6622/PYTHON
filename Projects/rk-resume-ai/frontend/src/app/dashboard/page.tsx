@@ -14,6 +14,7 @@ import { Builder } from "@/components/builder";
 import { InterviewStudio } from "@/components/interview";
 import { Templates } from "@/components/templates";
 import { CountryPicker } from "@/components/country";
+import { Logo } from "@/components/logo";
 import { Ctx } from "@/components/ctx";
 import { Stage } from "@/components/fx";
 
@@ -86,7 +87,7 @@ export default function Dashboard() {
       <Stage />
       <div className="flex min-h-screen flex-col lg:flex-row">
         <aside className="glass m-0 flex shrink-0 gap-1 overflow-x-auto rounded-none border-0 border-b p-2 lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:flex-col lg:overflow-y-auto lg:border-b-0 lg:border-r lg:p-4">
-          <Link href="/" className="hidden items-center gap-2 px-2 pb-4 pt-1 text-lg font-extrabold lg:flex"><span className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-[#c6ff3d] to-[#35e8ff] text-[#04110a]"><Zap size={16} /></span>RK Resume <span className="neon">AI</span></Link>
+          <Link href="/" className="hidden px-2 pb-4 pt-1 text-lg lg:flex" aria-label="ResumeNova AI home"><Logo /></Link>
           {GROUPS.map(([g, ids]) => {
             const list = ids.map(byId).filter(Boolean) as unknown as (typeof items)[number][];
             if (!list.length) return null;

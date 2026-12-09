@@ -1,4 +1,4 @@
-# RK Resume AI
+# ResumeNova AI
 
 ATS resume checker, truthful AI resume improver, job matcher, Naukri profile builder, resume builder and AI interview preparation studio.
 

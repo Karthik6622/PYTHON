@@ -29,7 +29,7 @@ async function memo<T>(key: string, fn: () => Promise<T>, ttl = TTL): Promise<T>
   return v;
 }
 async function get(url: string, ms = 8000): Promise<any> {
-  const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; RKResumeAI/1.0)", Accept: "application/json" }, signal: AbortSignal.timeout(ms), cf: { cacheTtl: 600, cacheEverything: true } } as RequestInit);
+  const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; ResumeNovaAI/1.0)", Accept: "application/json" }, signal: AbortSignal.timeout(ms), cf: { cacheTtl: 600, cacheEverything: true } } as RequestInit);
   if (!res.ok) throw new Error(`${res.status}`);
   return res.json();
 }

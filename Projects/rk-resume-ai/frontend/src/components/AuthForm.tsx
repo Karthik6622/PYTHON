@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { Logo } from "./logo";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -139,7 +140,7 @@ export default function AuthForm({ mode }: { mode: Mode }) {
       <Stage />
       {verified !== null && <VerifiedPopup name={verified} onDone={() => router.push("/dashboard/")} />}
       <div className="glass w-full max-w-md p-7">
-        <Link href="/" className="muted text-sm">← RK Resume <span className="neon font-bold">AI</span></Link>
+        <Link href="/" className="inline-flex text-base" aria-label="ResumeNova AI home"><Logo size={28} /></Link>
 
         {awaiting ? (
           <div className="mt-6 text-center" role="status" aria-live="polite">

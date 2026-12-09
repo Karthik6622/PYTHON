@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { Logo, LogoMark } from "@/components/logo";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, BarChart3, Bot, Check, ChevronDown, FileText, Globe2, Lock, Menu, Radar, ScanLine, ShieldCheck, Sparkles, UserSquare2, X, Zap } from "lucide-react";
 import { CountUp, Reveal, Stage, Tilt, Typer } from "@/components/fx";
@@ -28,7 +29,7 @@ const pipeline = [
 const faqs = [
   ["What is an ATS resume checker?", "An ATS (applicant tracking system) is software employers use to collect and filter resumes. An ATS resume checker reads your resume the way that software does and shows what it can and cannot parse, so you can fix problems before you apply."],
   ["How can I check my resume ATS score?", "Create a free account, upload your PDF or DOCX in the ATS Resume Checker, and the check starts automatically. You get a score out of 100 with a breakdown and a list of fixes. Use the Job Match Checker to get a score for one specific job."],
-  ["Is RK Resume AI free?", "Yes, to start. Every account gets an instant rule-based ATS score at no cost, plus two AI-reviewed ATS checks. Premium rewrites and extra features use credits, which you buy once with no subscription."],
+  ["Is ResumeNova AI free?", "Yes, to start. Every account gets an instant rule-based ATS score at no cost, plus two AI-reviewed ATS checks. Premium rewrites and extra features use credits, which you buy once with no subscription."],
   ["How can I improve my resume for ATS?", "Use standard section headings, a clean single-column layout, and the keywords from the job description where they are true for you. Start bullets with action verbs and add measurable results. The Resume Improver applies these fixes for you."],
   ["What makes a resume ATS-friendly?", "Readable text rather than images, simple formatting, clear contact details, standard headings such as Experience and Education, and relevant skills spelled out the way the job post writes them."],
   ["Can AI help improve my resume?", "Yes. The AI suggests clearer summaries and stronger bullets based on what is already in your resume, and you approve every change. It is blocked from inventing numbers or skills."],
@@ -45,8 +46,8 @@ const SITE = "https://rk-resume-ai.pages.dev/";
 const ldJson = {
   "@context": "https://schema.org",
   "@graph": [
-    { "@type": "WebSite", "@id": SITE + "#website", url: SITE, name: "RK Resume AI" },
-    { "@type": "WebApplication", "@id": SITE + "#app", name: "RK Resume AI", url: SITE, applicationCategory: "BusinessApplication", operatingSystem: "Any", description: "AI-powered resume analysis and ATS resume checking tool." },
+    { "@type": "WebSite", "@id": SITE + "#website", url: SITE, name: "ResumeNova AI" },
+    { "@type": "WebApplication", "@id": SITE + "#app", name: "ResumeNova AI", url: SITE, applicationCategory: "BusinessApplication", operatingSystem: "Any", description: "AI-powered resume analysis and ATS resume checking tool." },
     { "@type": "FAQPage", mainEntity: faqs.slice(0, 7).map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) },
   ],
 };
@@ -73,7 +74,7 @@ export default function Home() {
       <Stage />
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#05070f]/60 backdrop-blur-xl">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 py-3">
-          <Link href="/" className="flex items-center gap-2 text-lg font-extrabold tracking-tight"><span className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-[#c6ff3d] to-[#35e8ff] text-[#04110a]"><Zap size={16} /></span>RK Resume <span className="neon">AI</span></Link>
+          <Link href="/" className="flex text-lg" aria-label="ResumeNova AI home"><Logo /></Link>
           <nav className="hidden gap-7 text-sm md:flex">{nav.map(([n, h]) => <a key={n} href={h} className="muted transition hover:text-white">{n}</a>)}</nav>
           <div className="flex items-center gap-2">
             <CountryPicker value={country} onChange={pick} />
@@ -164,8 +165,8 @@ export default function Home() {
 
       {/* ABOUT */}
       <section id="about" className="mx-auto max-w-4xl px-5 py-16">
-        <Reveal><h2 className="text-3xl font-bold md:text-4xl">What is <span className="neon">RK Resume AI?</span></h2>
-          <p className="muted mt-4 leading-relaxed">RK Resume AI is an online resume checker and ATS resume analyzer. Upload your resume and it is read completely, scored on a transparent 100-point rubric covering parsing, structure, completeness, keywords and clarity, and reviewed by AI for wording and gaps. You then get clear fixes you can apply in one click.</p></Reveal>
+        <Reveal><h2 className="text-3xl font-bold md:text-4xl">What is <span className="neon">ResumeNova AI?</span></h2>
+          <p className="muted mt-4 leading-relaxed">ResumeNova AI is an online resume checker and ATS resume analyzer. Upload your resume and it is read completely, scored on a transparent 100-point rubric covering parsing, structure, completeness, keywords and clarity, and reviewed by AI for wording and gaps. You then get clear fixes you can apply in one click.</p></Reveal>
         <div className="mt-8 grid gap-4 md:grid-cols-3">
           {[["How the resume checker works", "Your file is read page by page, split into sections, scored by the rubric, and reviewed by AI. Add a job description to see a keyword-match score for that role."], ["Why use it", "Instant results, a free rule-based score, specific fixes instead of generic tips, and AI that never invents facts about you."], ["Improve your ATS score", "Use standard headings, a simple layout, quantified achievements and the keywords the job asks for. The Resume Improver walks you through each change."]].map(([t, d]) => <Reveal key={t}><div className="glass h-full p-5"><h3 className="font-bold">{t}</h3><p className="muted mt-2 text-sm leading-relaxed">{d}</p></div></Reveal>)}
         </div>
@@ -182,7 +183,7 @@ export default function Home() {
       </section>
 
       <footer className="border-t border-white/10 px-5 py-10 text-sm">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3"><span className="flex items-center gap-2"><FileText size={16} /> RK Resume AI</span><span className="muted">Scores are estimates, not guarantees of interviews or hiring.</span></div>
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3"><span className="flex items-center gap-2"><LogoMark size={20} /> ResumeNova AI</span><span className="muted">Scores are estimates, not guarantees of interviews or hiring.</span></div>
       </footer>
     </main>
   );
