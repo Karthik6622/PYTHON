@@ -881,6 +881,10 @@ route("PATCH", "/admin/users/:id", async (c) => {
 
 // ------------------------------------------------------------------ AI Interview Studio
 const PRESETS: Record<string, string> = { resume: "Resume-based interview", jd: "Job description interview", technical: "Technical interview", project: "Project-based interview", coding: "Coding interview", scenario: "Scenario-based interview", behavioral: "Behavioral & HR interview", mock: "AI mock interview", custom: "Custom interview" };
+/** Only the basics are free: one Resume-Based interview (up to 10 questions, short answers), feedback on answers, history, saved questions and progress. Everything else needs credits. */
+const hasCredits = (u: User) => credits.effectiveBalance(u) > 0;
+const UPGRADE = "This part of the AI Interview Studio needs credits. The free plan includes one basic Resume-Based Interview (up to 10 questions with short answers), feedback on your answers, history and progress. Buy a small credit pack to unlock every interview type, mock interviews, longer sessions, job descriptions, Ask Interview AI, deep reasoning and exports.";
+const requireCredits = (u: User) => { if (!hasCredits(u)) throw new ApiError(402, "upgrade_required", UPGRADE, { required_plan: "starter" }); };
 const ownedSession = (c: Ctx, u: User, id: string) => view(c.store, (db) => owned(db.interviews, id, u.id, "interview session"), ["interviews"]);
 
 /** Coaching actions (feedback on an answer, chat, report): free accounts have a small allowance of AI assists, paid accounts are unlimited (rate-limited). */
@@ -907,7 +911,7 @@ route("GET", "/interview/options", async (c) => {
     configured: !!c.env.NVIDIA_API_KEY,
     roles: iv.ROLES, levels: iv.LEVELS, difficulties: iv.DIFFICULTIES, types: iv.TYPES, counts: iv.COUNTS, max_questions: iv.MAX_QUESTIONS, styles: iv.STYLES, answer_prefs: iv.ANSWER_PREFS, durations: iv.DURATIONS, categories: iv.CATEGORY_LABEL,
     models: { interview: interviewModel(c.env), chat: chatModel(c.env), deep: deepModel(c.env) },
-    free_interviews: u.free_interviews ?? 1, free_max_questions: 10,
+    free_interviews: u.free_interviews ?? 1, free_max_questions: 10, premium: hasCredits(u),
   };
 });
 
@@ -922,6 +926,7 @@ route("POST", "/interview/profile", async (c) => {
 /** A job description from a file (PDF, Word or text) or pasted text. The text is returned to the browser and is not stored here. */
 route("POST", "/interview/jd", async (c) => {
   const u = await currentUser(c);
+  requireCredits(u);
   limit(`up:${u.id}`, 20);
   let file: File | null = null;
   try { const f = (await c.req.formData()).get("file"); if (f && typeof f !== "string") file = f as File; } catch { /* handled below */ }
@@ -952,6 +957,10 @@ route("POST", "/interview/sessions", async (c) => {
   const cfg = iv.cleanConfig(b.config, mode);
   const preset = mode === "mock" ? "mock" : PRESETS[String(b.preset)] ? String(b.preset) : "custom";
   if (preset === "jd" && !cfg.jd) throw new ApiError(400, "invalid_config", "Paste or upload the job description for a job-description interview.");
+  if (!hasCredits(u)) {
+    const basic = mode === "prep" && preset === "resume" && cfg.count <= 10 && !cfg.deep && !cfg.jd && cfg.types.length === 1 && cfg.types[0] === "Mixed Interview" && ["questions", "short"].includes(cfg.answer_pref);
+    if (!basic) requireCredits(u);
+  }
   const { resume, structured } = await structuredFor(c, u, String(b.resume_id || ""));
   const profile = b.profile ? iv.cleanProfile(b.profile) : iv.buildProfile(structured, resume.parsed.text, cfg.role);
   if (!profile.summary && !profile.experience.length && !profile.projects.length && !iv.allSkills(profile).length) throw new ApiError(400, "empty_profile", "We could not find any experience, projects or skills to base questions on. Add some in the profile review step.");
@@ -1064,6 +1073,7 @@ route("GET", "/interview/progress", async (c) => { const u = await currentUser(c
 /** Questions and answers as PDF, Markdown or plain text. Exporting your own study material never uses a download or a credit. */
 route("POST", "/interview/sessions/:id/export", async (c) => {
   const u = await currentUser(c);
+  requireCredits(u);
   const b = await body(c);
   const sess = await ownedSession(c, u, c.params.id);
   const base = (sess.title || "interview").replace(/[^\w\- ]/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "interview";
@@ -1076,6 +1086,7 @@ route("POST", "/interview/sessions/:id/export", async (c) => {
 /** Ask Interview AI: a streamed chat. Replies arrive token by token; closing the page cancels the request. */
 route("POST", "/interview/chat", async (c) => {
   const u = await currentUser(c);
+  requireCredits(u);
   requireAiKey(c.env);
   limit(`chat:${u.id}`, 20);
   const b = await body(c);

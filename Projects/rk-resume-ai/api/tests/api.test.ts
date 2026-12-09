@@ -659,7 +659,7 @@ describe("AI Interview Studio", () => {
 
   it("gives feedback on answers, saves questions, tracks progress, writes a report and exports", async () => {
     const up = await upload("alice"); withInterviewAi();
-    const g = await generate("alice", up.data.id, cfg({ count: 5, answer_pref: "criteria" }));
+    const g = await generate("alice", up.data.id, cfg({ count: 5 }));
     const id = g.data.result.session_id;
     const q = (await call("GET", `/api/interview/sessions/${id}`, { as: "alice" })).data.questions[0];
     expect((await call("POST", `/api/interview/sessions/${id}/answer`, { as: "alice", body: { qid: q.id, answer: "no" } })).status).toBe(400);
@@ -676,6 +676,8 @@ describe("AI Interview Studio", () => {
     const fin = await call("POST", `/api/interview/sessions/${id}/finish`, { as: "alice" });
     expect(fin.data).toMatchObject({ summary: "You did well.", average: 7.5 });
     expect((await call("GET", "/api/interview/sessions", { as: "alice" })).data[0]).toMatchObject({ id, status: "completed", answered: 1 });
+    expect((await call("POST", `/api/interview/sessions/${id}/export`, { as: "alice", body: { format: "md" } })).status).toBe(402); // exports are a paid feature
+    grant("u-alice", 1, 2);
     const md = await call("POST", `/api/interview/sessions/${id}/export`, { as: "alice", body: { format: "md" } });
     expect(Buffer.from(md.data.url.split(",")[1], "base64").toString()).toContain(q.question);
     const pdf = await call("POST", `/api/interview/sessions/${id}/export`, { as: "alice", body: { format: "pdf" } });
@@ -697,6 +699,7 @@ describe("AI Interview Studio", () => {
 
   it("streams the chat reply, falls back when the fast model is unavailable, and counts the free assist", async () => {
     await call("GET", "/api/me", { as: "alice" });
+    store.db.users["u-alice"].balance = 3; store.db.users["u-alice"].expires_at = new Date(Date.now() + 86400_000).toISOString(); // has credits, free-tier assists
     const chat = async (body: unknown) => { const res = await handle(new Request("https://app.test/api/interview/chat", { method: "POST", headers: { authorization: "Bearer alice", "content-type": "application/json" }, body: JSON.stringify(body) }), env, store); return { status: res.status, events: (await res.text()).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) }; };
     const ok = await chat({ messages: [{ role: "user", content: "How do I answer 'tell me about yourself'?" }] });
     expect(ok.events.filter((e) => e.type === "delta").map((e) => e.text).join("")).toBe("Use the STAR method.");
@@ -721,5 +724,30 @@ describe("AI Interview Studio", () => {
     expect((await call("GET", "/api/admin/users/u-alice", { as: "boss" })).data.interviews).toHaveLength(1);
     await call("DELETE", "/api/account", { as: "alice" });
     expect(Object.keys(store.db.interviews)).toHaveLength(0);
+  });
+});
+
+describe("AI Interview Studio free plan", () => {
+  it("keeps only the basics free and unlocks everything else with credits", async () => {
+    const up = await upload("alice");
+    aiReply = (p) => p.includes("Create exactly") ? { questions: Array.from({ length: Number(p.match(/Create exactly (\d+)/)![1]) }, (_, i) => ({ category: "technical", question: `Free plan question number ${i}-${Math.random()} about Playwright testing?`, basis: "Playwright", follow_ups: [], answer: "A." })) } : {};
+    const base = { role: "QA Automation Engineer", level: "4–6 years", difficulty: "Intermediate", types: ["Mixed Interview"], count: 10, style: "Direct questions", answer_pref: "short", duration: 30 };
+    const make = (o: any, extra: any = {}) => call("POST", "/api/interview/sessions", { as: "alice", body: { resume_id: up.data.id, preset: "resume", config: { ...base, ...o }, ...extra } });
+    expect((await call("GET", "/api/interview/options", { as: "alice" })).data.premium).toBe(false);
+    const jd = "We need a QA automation engineer with Playwright, Python and API testing experience.";
+    for (const [o, extra] of [[{ count: 20 }, {}], [{ answer_pref: "detailed" }, {}], [{ types: ["Coding"] }, {}], [{ deep: true }, {}], [{ jd }, {}], [{}, { preset: "coding" }], [{}, { mode: "mock" }]] as const) {
+      const r = await make(o, extra);
+      expect(r.status).toBe(402);
+      expect(r.data.error.code).toBe("upgrade_required");
+    }
+    expect((await call("POST", "/api/interview/chat", { as: "alice", body: { messages: [{ role: "user", content: "hi" }] } })).status).toBe(402);
+    const form = new FormData(); form.append("file", new File(["We need a QA automation engineer with Playwright and Python."], "jd.txt", { type: "text/plain" }));
+    expect((await call("POST", "/api/interview/jd", { as: "alice", form })).status).toBe(402);
+    const ok = await make({}); // the one basic session is free
+    expect(ok.data).toMatchObject({ status: "done", charged: 0 });
+    grant("u-alice", 1, 5);
+    expect((await call("GET", "/api/interview/options", { as: "alice" })).data.premium).toBe(true);
+    const paid = await make({ types: ["Coding"], answer_pref: "code" }, { preset: "coding" });
+    expect(paid.data.status).toBe("done");
   });
 });
