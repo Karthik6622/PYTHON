@@ -7,7 +7,7 @@ import { buildChanges, enforceNaukriLimits, applyChanges, cleanStructured } from
 import { cleanBullets } from "../src/improve";
 import { resumeDocx, resumePdf } from "../src/docs";
 import { buildParsed, docxText, pdfText } from "../src/parse";
-import { scoreResume } from "../src/ats";
+import { scoreResume, skillMatcher, skillPresent } from "../src/ats";
 import { Env } from "../src/types";
 
 const env: Env = {
@@ -558,5 +558,14 @@ describe("naukri profile builder", () => {
     const n = await call("GET", `/api/naukri/${r.data.result.naukri_id}`, { as: "alice" });
     expect(n.data.sections.resume_headline).toBe("QA Automation Engineer");
     expect(n.data.sections.employment_description.length).toBeGreaterThan(0); // filled from the resume itself
+  });
+});
+
+describe("job search speed-up", () => {
+  it("the fast skill matcher gives the same answers as the original check", () => {
+    const skills = ["JavaScript", "js", "Node.js", "k8s", "Kubernetes", "C++", "Machine Learning", "CI/CD", "Page Object Model (POM)", "SQL", "Go"];
+    const texts = ["Senior JS developer, node and kubernetes", "We use k8s and CI/CD with C++", "machine learning engineer (SQL)", "Playwright tester", "Go developer, POM", ""];
+    const match = skillMatcher(skills);
+    for (const t of texts) expect(match(t)).toEqual(skills.filter((s) => skillPresent(s, t)));
   });
 });

@@ -118,6 +118,19 @@ export function skillPresent(skill: string, resumeText: string): boolean {
   return hay.includes(` ${n} `) || Object.entries(ALIASES).some(([a, full]) => full === n && hay.includes(` ${a} `));
 }
 
+/** Matches many skills against many short texts: each skill is normalised once, each text once. Same rules as skillPresent. */
+export function skillMatcher(skills: string[]): (text: string) => string[] {
+  const needles = skills.map((s) => {
+    let n = norm(s);
+    n = ALIASES[n] || n;
+    return { s, alts: n ? [n, ...Object.entries(ALIASES).filter(([, full]) => full === n).map(([a]) => a)].map((a) => ` ${a} `) : [] };
+  }).filter((x) => x.alts.length);
+  return (text) => {
+    const hay = ` ${norm(text)} `;
+    return needles.filter((x) => x.alts.some((a) => hay.includes(a))).map((x) => x.s);
+  };
+}
+
 export function keywordScore(req: any, resumeText: string): [number, Check[], any] {
   const required: string[] = (req.required_skills || []).filter(Boolean);
   const pref: string[] = [...(req.preferred_skills || []), ...(req.tools || [])].filter((s: string) => s && !required.includes(s));

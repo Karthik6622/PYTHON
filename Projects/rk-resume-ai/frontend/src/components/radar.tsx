@@ -133,7 +133,7 @@ export function JobRadar() {
           const active = sel?.id === j.id;
           return (
             <Card key={j.id} className={cn("glow-card cursor-pointer transition", active && "!border-[#35e8ff]/60")}>
-              <div role="button" tabIndex={0} onClick={() => loadDetail(j)} onKeyDown={(e) => e.key === "Enter" && loadDetail(j)} className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div role="button" tabIndex={0} aria-expanded={active} onClick={() => (active ? setSel(null) : loadDetail(j))} onKeyDown={(e) => e.key === "Enter" && (active ? setSel(null) : loadDetail(j))} className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2"><h3 className="text-lg font-bold">{j.title}</h3>{j.remote && <span className="chip text-[#35e8ff]">Remote</span>}</div>
                   <div className="muted mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"><span className="flex items-center gap-1"><Briefcase size={13} />{j.company}</span><span className="flex items-center gap-1"><MapPin size={13} />{j.location || "—"}</span>{j.posted && <span className="flex items-center gap-1"><Clock size={13} />{ago(j.posted)}</span>}{j.salary && <span className="text-[#c6ff3d]">{j.salary}</span>}</div>
@@ -151,7 +151,7 @@ export function JobRadar() {
       <div className="hidden xl:block">
         <div className="glass sticky top-4 max-h-[calc(100vh-2rem)] overflow-auto p-5">
           {!sel ? <div className="py-16 text-center"><Sparkles className="mx-auto text-[#35e8ff]" /><p className="muted mt-3 text-sm">Click a job to see the full description, salary, skills and how well you match.</p></div>
-            : <><div className="flex items-start justify-between gap-3"><div><h3 className="text-lg font-bold">{sel.title}</h3><p className="muted text-sm">{sel.company} · {sel.location}</p></div><ScoreRing score={sel.match} size={64} label="match" /></div>
+            : <><div className="flex items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-lg font-bold">{sel.title}</h3><p className="muted text-sm">{sel.company} · {sel.location}</p></div><div className="flex shrink-0 items-center gap-2"><ScoreRing score={sel.match} size={64} label="match" /><button className="btn !p-1.5" aria-label="Close job details" title="Close" onClick={() => setSel(null)}><X size={16} /></button></div></div>
               <div className="mt-3 flex flex-wrap gap-2"><ApplyBtn j={sel} /><FitBtn j={sel} /></div>
               <div className="mt-4"><JobDetail d={detail[sel.id]} /></div></>}
         </div>

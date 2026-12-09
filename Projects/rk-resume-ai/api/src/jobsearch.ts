@@ -1,4 +1,4 @@
-import { skillPresent } from "./ats";
+import { skillMatcher, skillPresent } from "./ats";
 import { Env } from "./types";
 
 export interface Job {
@@ -23,8 +23,9 @@ async function memo<T>(key: string, fn: () => Promise<T>, ttl = TTL): Promise<T>
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < ttl) return hit.v as T;
   const v = await fn();
+  if (Array.isArray(v)) for (const j of v as any[]) if (j && typeof j.description === "string" && j.description.length > 6000) j.description = j.description.slice(0, 6000); // keeps the cache small
   cache.set(key, { at: Date.now(), v });
-  if (cache.size > 400) for (const k of [...cache.keys()].slice(0, 100)) cache.delete(k);
+  if (cache.size > 120) for (const k of [...cache.keys()].slice(0, 40)) cache.delete(k);
   return v;
 }
 async function get(url: string, ms = 8000): Promise<any> {
@@ -168,9 +169,25 @@ const SYN: Record<string, string[]> = { qa: ["qa", "quality", "test", "testing",
 const syn = (t: string) => SYN[t] || [t];
 
 export interface SearchOpts { q: string; location?: string; country?: string; remote?: "only" | "no" | ""; days?: number; skills?: string[]; source?: string }
-export async function searchJobs(env: Env, o: SearchOpts): Promise<{ jobs: Job[]; sources: string[]; failed: string[]; cities: { name: string; count: number }[]; total: number }> {
-  const q = o.q.trim().slice(0, 80);
-  const cc = (o.country || "").toUpperCase();
+type Scored = Job & { match: number; matched: string[] };
+interface Base { unique: Scored[]; sources: string[]; failed: string[]; cities: { name: string; count: number }[] }
+
+const NOT_CITY = /\b(only|select|update|locations?|various|multiple|anywhere|nationwide|remote|hybrid|office|offices|flexible|worldwide|global|distributed|home|other|tbd|relocation)\b/i;
+const LEAD_COUNTRY = /^(united states|united kingdom|canada|india|australia|germany|singapore|usa|u\.s\.a?\.?|us|uk|ca|in|au|de|sg)\b[\s:\-–,]*(?:[A-Z]{2}\b[\s:\-–,]*)?/i;
+/** The city a listing is in: a known city, otherwise the first place name of its location with country and state prefixes removed. */
+function cityOf(loc: string, cc: string, known: string[]): string {
+  const k = known.find((c) => cityMatch(loc, c));
+  if (k) return k;
+  let first = loc.split(/[;,/|(]/)[0].replace(GENERIC_REMOTE, " ").replace(/[-–]/g, " ").replace(/\s+/g, " ").trim();
+  first = first.replace(LEAD_COUNTRY, "").trim();
+  if (first.length < 3 || first.length > 28 || /\d/.test(first) || NOT_CITY.test(first) || COUNTRY_NAME_RX.test(first)) return "";
+  return first.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/** Everything that depends only on the query, country and skills. It is cached, so changing a filter (city, work type, date) costs almost nothing.
+ *  The order matters for speed: a cheap text test first, then geography, and only the few listings that survive are scored in detail
+ *  (scoring every listing of every board used to take ~800 ms of CPU, which Cloudflare cuts off with error 1102). */
+async function baseSearch(env: Env, q: string, cc: string, skills: string[]): Promise<Base> {
   const qt = tokens(q);
   const core = qt.filter((t) => !GENERIC.has(t) && !ROLE_NOISE.has(t));
   const core0 = core.join(" ");
@@ -183,55 +200,72 @@ export async function searchJobs(env: Env, o: SearchOpts): Promise<{ jobs: Job[]
     ["Adzuna", adzuna(env, q, cc, "")],
   ];
   const settled = await Promise.allSettled(tasks.map((t) => t[1]));
-  const all: Job[] = [];
   const failed: string[] = [];
-  settled.forEach((r, i) => { if (r.status === "fulfilled") all.push(...r.value); else failed.push(tasks[i][0]); });
+  const lists: Job[][] = [];
+  settled.forEach((r, i) => { if (r.status === "fulfilled") lists.push(r.value); else failed.push(tasks[i][0]); });
 
-  const cutoff = o.days ? Date.now() - o.days * 86400_000 : 0;
-  const skills = (o.skills || []).slice(0, 40);
-  const scored = all.map((j) => {
-    const titleWords = new Set(tokens(j.title));
-    const tagWords = new Set(tokens(j.tags.join(" ")));
+  const needles = [...new Set(qt.flatMap(syn))];
+  const geo = !!COUNTRY_WORDS[cc];
+  const matchSkills = skillMatcher(skills);
+  const need = core.length ? Math.ceil(core.length / 2) : 0;
+  const seen = new Set<string>();
+  const unique: Scored[] = [];
+  for (const list of lists) for (const j of list) {
+    if (!j || !j.title || !j.id) continue;
+    // 1. cheap text test: the title or tags must contain a word of the query
+    if (needles.length) { const lt = (j.title + " " + (j.tags?.join(" ") || "")).toLowerCase(); if (!needles.some((n) => lt.includes(n))) continue; }
+    // 2. geography: jobs in the chosen country, plus remote roles that are open to it
+    const loc = j.location || "";
+    if (geo && !(inCountry(loc, cc) || (j.remote && remoteOpen(loc, cc)))) continue;
+    // 3. exact relevance on whole words
+    const title = String(j.title).trim();
+    const titleWords = new Set(tokens(title));
+    const tagWords = new Set(tokens((j.tags || []).join(" ")));
     const inTitle = (t: string) => syn(t).some((s) => titleWords.has(s));
     const inTags = (t: string) => syn(t).some((s) => tagWords.has(s));
     const titleHit = qt.filter(inTitle).length;
     const hits = qt.filter((t) => inTitle(t) || inTags(t)).length;
-    const coreHit = core.filter(inTitle).length;
-    const text = `${j.title} ${j.tags.join(" ")} ${j.snippet}`;
-    const matched = skills.filter((s) => skillPresent(s, text));
-    const hasText = !!(j.snippet || j.tags.length);
+    if (qt.length && hits === 0) continue;
+    if (core.filter(inTitle).length < need) continue;
+    const dupe = `${title}|${j.company || ""}|${loc}`.toLowerCase();
+    if (seen.has(dupe)) continue;
+    // 4. skill match, only for what is left
+    const matched = matchSkills(`${title} ${(j.tags || []).join(" ")} ${j.snippet || ""}`);
+    const hasText = !!(j.snippet || j.tags?.length);
     const rel = qt.length ? (titleHit * 3 + (hits - titleHit)) / (qt.length * 3) : 0;
     // Feeds without a description cannot be skill-checked yet: use a neutral skill part instead of penalising them (the detail view and fit check read the full text).
     const skillPart = !skills.length ? 0.3 : hasText ? Math.min(1, matched.length / Math.max(4, skills.length * 0.5)) : 0.45;
     const match = Math.min(99, Math.round(100 * (0.6 * Math.min(1, rel) + 0.4 * skillPart)));
-    return { ...j, title: j.title.trim(), company: j.company.trim(), match, matched: matched.slice(0, 6), _rel: titleHit + hits, _core: coreHit, _need: core.length ? Math.ceil(core.length / 2) : 0 };
-  }).filter((j) => (!qt.length || j._rel > 0) && j._core >= j._need && j.match >= 15);
-
-  // geography: jobs in the chosen country, plus remote roles that are open to it
-  const local = scored.filter((j) => !cc || !COUNTRY_WORDS[cc] ? true : inCountry(j.location, cc) || (j.remote && remoteOpen(j.location, cc)));
-  const seen = new Set<string>();
-  const unique = local.filter((j) => { const k = `${j.title}|${j.company}|${j.location}`.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+    if (match < 15) continue;
+    seen.add(dupe);
+    unique.push({ ...j, title, company: String(j.company || "").trim(), location: loc, tags: j.tags || [], snippet: j.snippet || "", match, matched: matched.slice(0, 6) });
+  }
   const counts = new Map<string, number>();
   const known = CITIES[cc] || [];
   for (const j of unique) {
-    if (!inCountry(j.location, cc)) continue;
-    let city = known.find((k) => cityMatch(j.location, k));
-    if (!city) { // a city we do not list yet: take the first place name of the location
-      const first = j.location.split(/[;,/|(]/)[0].replace(GENERIC_REMOTE, "").replace(/[-–]/g, " ").replace(/\s+/g, " ").trim();
-      if (first.length >= 3 && first.length <= 28 && !COUNTRY_NAME_RX.test(first) && !/\d/.test(first)) city = first.replace(/\b\w/g, (c) => c.toUpperCase());
-    }
+    if (geo && !inCountry(j.location, cc)) continue;
+    const city = cityOf(j.location, cc, known);
     if (city) counts.set(city, (counts.get(city) || 0) + 1);
   }
   const cities = [...counts.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count).slice(0, 16);
+  return { unique, sources: [...new Set(unique.map((j) => j.source))].slice(0, 40), failed: failed.slice(0, 8), cities };
+}
 
+export async function searchJobs(env: Env, o: SearchOpts): Promise<{ jobs: Job[]; sources: string[]; failed: string[]; cities: { name: string; count: number }[]; total: number }> {
+  const q = o.q.trim().slice(0, 80);
+  const cc = (o.country || "").toUpperCase();
+  const skills = (o.skills || []).slice(0, 40);
+  const base = await memo(`base:${q.toLowerCase()}|${cc}|${skills.join("|").toLowerCase()}`, () => baseSearch(env, q, cc, skills), 10 * 60_000);
+
+  const cutoff = o.days ? Date.now() - o.days * 86400_000 : 0;
   const where = (o.location || "").trim();
-  const out = unique.filter((j) => (!cutoff || !j.posted || new Date(j.posted).getTime() >= cutoff) && (!o.source || j.source === o.source)
+  const out = base.unique.filter((j) => (!cutoff || !j.posted || new Date(j.posted).getTime() >= cutoff) && (!o.source || j.source === o.source)
     && (o.remote === "only" ? j.remote : o.remote === "no" ? !j.remote || inCountry(j.location, cc) : true)
     && (!where || cityMatch(j.location, where) || (COUNTRY_WORDS[cc] && where.toLowerCase() === (cc === "IN" ? "india" : "") && inCountry(j.location, cc))));
   out.sort((a, b) => b.match - a.match || (new Date(b.posted).getTime() || 0) - (new Date(a.posted).getTime() || 0));
-  const jobs = out.slice(0, 200).map(({ _rel, _core, _need, ...j }) => j);
+  const jobs = out.slice(0, 200);
   remember(jobs);
-  return { jobs: jobs.map(({ description, ...j }) => j as Job), sources: [...new Set(unique.map((j) => j.source))].slice(0, 40), failed: failed.slice(0, 8), cities, total: out.length };
+  return { jobs: jobs.map(({ description, ...j }) => j as Job), sources: base.sources, failed: base.failed, cities: base.cities, total: out.length };
 }
 
 /* ------------------------------------------------------------------ details */
