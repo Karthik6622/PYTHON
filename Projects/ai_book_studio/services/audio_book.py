@@ -58,6 +58,12 @@ NVIDIA_VOICES = {
     "ja-JP": ["Louise", "Isabela", "Jason", "Ray", "Pascal", "HouZhen", "Siwei", "Long"],
 }
 NVIDIA_MAX_CHARS = 450  # the NVIDIA endpoint rejects replies over ~4 MB, so each request stays well under a minute of speech
+# Expressive English narrator voices (voice id = Magpie-Multilingual.EN-US.<Name>.<Emotion>); used to match a voice to a book's genre.
+NARRATOR_VOICES_EN = [
+    "Aria", "Aria.Calm", "Aria.Neutral", "Aria.Sad", "Mia", "Mia.Calm", "Mia.Neutral", "Jason", "Jason.Calm", "Jason.Neutral", "Jason.Happy",
+    "Leo", "Leo.Calm", "Leo.Neutral", "Leo.Sad", "Sofia", "Sofia.Calm", "Sofia.Neutral", "Sofia.Fearful", "Ray", "Ray.Calm", "Ray.Neutral",
+    "Ray.Fearful", "Diego", "Pascal", "Isabela", "Louise",
+]
 MAX_CHARS = 800  # characters per speech request (about a minute of speech)
 PAUSE_SECONDS = 0.25
 _WRITTEN_BY = {"English": "Written by", "Spanish": "Escrito por", "French": "Écrit par"}
@@ -411,6 +417,8 @@ class NvidiaTTS:
         voices = NVIDIA_VOICES.get(language_code)
         if voices is None:
             raise AudioError("This language is not available for audio.")
+        if language_code == "en-US" and self.voice in NARRATOR_VOICES_EN:
+            voices = NARRATOR_VOICES_EN  # expressive variants such as Aria.Calm or Ray.Fearful
         name = self.voice if self.voice in voices else voices[0]
         voice = f"Magpie-Multilingual.{language_code.upper()}.{name}"
         return call_with_retries(lambda: self._split_if_large(text, language_code, voice), retryable=(TransientAudioError,))

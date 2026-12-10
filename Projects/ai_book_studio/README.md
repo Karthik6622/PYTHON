@@ -97,10 +97,11 @@ To use FLUX on AI Horde, set `AI_HORDE_MODEL=Flux.1-Schnell fp8 (Compact)`. It h
 **Parallel chapters.** `CHAPTER_WORKERS` (default 4, max 8) writes chapters at the same time. Each chapter sees the book bible and the
 full outline, plus the summaries of earlier chapters that have already finished. Use `1` for strictly sequential writing; lower it if you hit rate limits.
 
-**Audiobook.** The Audio tab narrates the finished chapters with OpenAI `tts-1` on Pollinations (any book language).
-Set `POLLINATIONS_API_KEY` in `.streamlit/secrets.toml` or the environment; the key must allow the audio models and the account needs Pollen. Optional: `POLLINATIONS_TTS_MODEL` (`openai/tts-1` or `openai/tts-1-hd`), `TTS_VOICE` and `TTS_WORKERS` (parallel requests, 1-6); the voice can also be chosen in the tab.
-Kokoro on fal.ai (English, Spanish, French) remains available: set `FAL_KEY` instead (or `TTS_PROVIDER=fal`).
-fal bills per request. Each section is saved as a WAV file under the project's `audio` folder and finished sections are reused.
+**Audiobook.** The Audio tab narrates with the NVIDIA Magpie text-to-speech model (English, Spanish, French, German, Hindi, Japanese) using your `NVIDIA_API_KEY`; OpenAI `tts-1` on Pollinations and Kokoro on fal.ai remain as fallbacks (`TTS_PROVIDER=auto|nvidia|pollinations|fal`).
+
+**Audiobook from an uploaded ebook.** In the Audio tab choose "An ebook I upload" and add a PDF, Word or text file (up to 60 MB), so you do not have to write the book here. The file is read with the Nemotron document reader: text is read locally and scanned pages are read with Nemotron Nano Omni vision (`NVIDIA_VISION_MODEL`). Running headers, page numbers, the copyright page, the printed contents list and "About the author" are left out; the chapters are found and announced ("Chapter 3. The Storm."), and opening and closing credits (title and author) are added like a published audiobook. Nemotron detects the title, author, language and genre, and a narrator voice is chosen to match (for example Romance → Aria Calm, Horror → Ray Fearful, Comedy → Jason Happy, Business → Leo Neutral). You can change any of it, hear the voice on your own first paragraph, choose which sections to narrate, and download each chapter, the full audiobook (WAV) and a chapter list with start times. Files are kept under `data/audiobooks/` (not in git).
+
+**Audiobook settings.** Optional: `NVIDIA_TTS_SAMPLE_RATE` (`22050` or `44100`) and `TTS_WORKERS` (parallel requests, 1-6). Pollinations needs `POLLINATIONS_API_KEY`; fal needs `FAL_KEY`. Each section is saved as a WAV file under the audio folder and finished sections are reused.
 
 ## 8. Nemotron settings
 

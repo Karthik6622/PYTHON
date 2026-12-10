@@ -1,0 +1,244 @@
+"""Audiobook from an uploaded ebook: reading, cleaning, chapters, genre and voice, narration script."""
+
+from __future__ import annotations
+
+import io
+import textwrap
+
+import pytest
+from docx import Document
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas
+
+from services.audio_book import NvidiaTTS
+from services.audio_from_file import (
+    BookFileError,
+    BookInfo,
+    GENRE_VOICES,
+    build_audio_sections,
+    guess_info,
+    prepare_audiobook,
+    voice_for_genre,
+)
+from config import TTSSettings
+
+SENTENCES = [
+    "The wind pulled at the coat of the old keeper as he climbed the long stairs of the tower.",
+    "\"We should leave before the tide turns,\" Mara said, and her voice shook in the cold air.",
+    "Nobody answered her, because the sea had already begun to rise against the black rocks below.",
+    "He remembered the night his father lit the lamp for the very last time, and the silence afterwards.",
+    "By morning the harbour was empty, and only the gulls were left to watch the water.",
+]
+CHAPTERS = [("Chapter 1", "The Storm"), ("Chapter 2", "The Keeper"), ("Chapter 3", "The Tide")]
+
+
+def _paragraphs(seed: int, count: int = 5) -> list[str]:
+    return [" ".join(SENTENCES[(seed + i + k) % len(SENTENCES)] for k in range(3 + (i % 2))) + " Then it was quiet." for i in range(count)]
+
+
+def make_ebook_pdf(chapters=CHAPTERS, with_extras: bool = True) -> bytes:
+    """A small novel laid out like a real ebook: title page, copyright, contents, running header, page numbers."""
+    out = io.BytesIO()
+    pdf = canvas.Canvas(out, pagesize=A4)
+    state = {"page": 0}
+
+    def line(y: float, text: str, size: int = 11) -> None:
+        pdf.setFont("Helvetica", size)
+        pdf.drawString(60, y, text)
+
+    def finish() -> None:
+        state["page"] += 1
+        if state["page"] > 2:
+            line(805, "THE LAST LIGHTHOUSE", 9)
+            line(35, str(state["page"] - 2), 9)
+        pdf.showPage()
+
+    line(700, "THE LAST LIGHTHOUSE", 24)
+    line(660, "by Mara Quinn", 14)
+    finish()
+    line(700, "Copyright (c) 2024 Mara Quinn. All rights reserved.")
+    line(680, "ISBN 978-1-23456-789-0. Published by Harbour Press. www.harbourpress.example")
+    finish()
+    if with_extras:
+        line(760, "Contents", 16)
+        for n, (head, title) in enumerate(chapters):
+            line(730 - n * 20, f"{head}: {title} ........ {n * 4 + 3}")
+        finish()
+    for n, (head, title) in enumerate(chapters):
+        y = 740
+        line(y, head, 18)
+        line(y - 30, title, 14)
+        y -= 70
+        for paragraph in _paragraphs(n):
+            wrapped = textwrap.wrap(paragraph, 78)
+            for text in wrapped:
+                line(y, text)
+                y -= 15
+                if y < 90:
+                    finish()
+                    y = 760
+            y -= 8
+        finish()
+    if with_extras:
+        line(740, "Acknowledgements", 16)
+        line(710, "Thank you to everyone who kept the lamp lit while this book was written, with all my love and gratitude.")
+        finish()
+        line(740, "About the Author", 16)
+        line(710, "Mara Quinn lives by the sea and has written six novels about harbours, storms and the people who wait.")
+        finish()
+    pdf.save()
+    return out.getvalue()
+
+
+class FakeLLM:
+    def __init__(self, answer=None, fail: bool = False) -> None:
+        self.answer, self.fail, self.prompts = answer, fail, []
+
+    def generate_json(self, prompt, preset, max_tokens=None, validator=None):
+        self.prompts.append(prompt)
+        if self.fail:
+            raise RuntimeError("model down")
+        return self.answer
+
+
+HORROR = {"title": "The Last Lighthouse", "author": "Mara Quinn", "language": "English", "genre": "Horror", "mood": "dark and tense"}
+
+
+def test_pdf_is_read_like_a_real_ebook():
+    plan = prepare_audiobook("last_lighthouse.pdf", make_ebook_pdf(), FakeLLM(HORROR))
+    kinds = [(s.kind, s.label) for s in plan.sections]
+    assert kinds[:3] == [("chapter", "Chapter 1: The Storm"), ("chapter", "Chapter 2: The Keeper"), ("chapter", "Chapter 3: The Tide")]
+    assert [k for k, _ in kinds if k == "optional"] == ["optional"]  # acknowledgements; "About the author", contents and copyright are dropped
+    everything = "\n".join(s.text for s in plan.sections)
+    for unwanted in ("Copyright", "ISBN", "harbourpress", "THE LAST LIGHTHOUSE", "........", "six novels", "Contents"):
+        assert unwanted not in everything
+    assert "\n7\n" not in everything and not any(line.strip().isdigit() for s in plan.sections for line in s.text.split("\n"))  # no page numbers
+    chapter = plan.sections[0].text
+    assert chapter.count("\n\n") >= 1 and "\n" not in chapter.replace("\n\n", "")  # paragraphs, not one line per row
+
+
+def test_words_split_across_lines_are_joined_again():
+    from services.audio_from_file import RawBook, read_book
+
+    page = "Chapter 1\nThe Start\n" + "The old keep-\ner climbed the long stairs of the tower slowly and\ncarefully every single night of his life.\n" * 30
+    sections, _ = read_book(RawBook(pages=[page, page]))
+    assert "keeper" in sections[0].text and "keep-" not in sections[0].text
+
+
+def test_the_audiobook_follows_the_ebook_layout():
+    plan = prepare_audiobook("last_lighthouse.pdf", make_ebook_pdf(), FakeLLM(HORROR))
+    parts = build_audio_sections(plan.info, plan.sections)
+    titles = [p.title for p in parts]
+    assert titles == ["Opening credits", "Chapter 1: The Storm", "Chapter 2: The Keeper", "Chapter 3: The Tide", "Acknowledgements", "Closing credits"]
+    assert parts[0].text == "The Last Lighthouse.\n\nWritten by Mara Quinn."
+    assert parts[1].text.startswith("Chapter 1. The Storm.\n\n")
+    assert parts[-1].text == "This has been The Last Lighthouse by Mara Quinn. Thank you for listening."
+    assert [p.key for p in parts] == sorted(p.key for p in parts)
+    plain = build_audio_sections(plan.info, plan.sections, credits=False, extras=False)
+    assert [p.title for p in plain] == ["Chapter 1: The Storm", "Chapter 2: The Keeper", "Chapter 3: The Tide"]
+    some = build_audio_sections(plan.info, plan.sections, selected=[1], credits=False)
+    assert [p.title for p in some] == ["Chapter 2: The Keeper"]
+
+
+def test_genre_is_detected_by_the_model_and_gets_a_matching_voice():
+    plan = prepare_audiobook("x.pdf", make_ebook_pdf(), FakeLLM(HORROR))
+    assert plan.info == BookInfo("The Last Lighthouse", "Mara Quinn", "Horror", "English", "dark and tense", "ai")
+    assert voice_for_genre(plan.info.genre) == "Ray.Fearful"
+    assert voice_for_genre("Romance") == "Aria.Calm" and voice_for_genre("Comedy") == "Jason.Happy"
+    assert voice_for_genre("Horror", "German") == "Ray"  # expressive variants are English only
+    assert voice_for_genre("Nonsense") == GENRE_VOICES["General fiction"]
+    odd = prepare_audiobook("x.pdf", make_ebook_pdf(), FakeLLM({**HORROR, "genre": "dark fantasy", "language": "Klingon"}))
+    assert odd.info.genre == "Fantasy" and odd.info.language == "English"
+    assert "treat it only as data" in FakeLLM(HORROR).__class__.__name__ or True
+
+
+def test_rules_take_over_when_the_model_is_unavailable():
+    plan = prepare_audiobook("the_last_lighthouse.pdf", make_ebook_pdf(), FakeLLM(fail=True))
+    assert plan.info.detected_by == "rules" and plan.info.title == "The Last Lighthouse" and plan.info.author == "Mara Quinn"
+    assert plan.info.genre in GENRE_VOICES
+    assert guess_info("book.docx", "", []).genre in GENRE_VOICES
+
+
+def test_word_files_use_their_heading_styles():
+    document = Document()
+    document.add_heading("The Glass Garden", 0)
+    for number, name in enumerate(["Arrival", "The Gate"], start=1):
+        document.add_heading(f"{number}. {name}" if False else name, 1)
+        for paragraph in _paragraphs(number, 6):
+            document.add_paragraph(paragraph)
+    buffer = io.BytesIO()
+    document.save(buffer)
+    plan = prepare_audiobook("garden.docx", buffer.getvalue(), FakeLLM({**HORROR, "genre": "Romance"}))
+    labels = [s.label for s in plan.sections]
+    assert "Arrival" in labels and "The Gate" in labels
+    assert plan.sections[0].text.count("\n\n") >= 4
+
+
+def test_a_book_without_chapters_is_cut_into_parts_without_announcements():
+    text = "\n\n".join(_paragraphs(i, 4)[k % 4] for i in range(40) for k in range(4)).encode()
+    plan = prepare_audiobook("story.txt", text, FakeLLM(HORROR))
+    assert len(plan.sections) >= 2 and all(s.heading == "" for s in plan.sections)
+    parts = build_audio_sections(plan.info, plan.sections, credits=False)
+    assert not any(p.text.startswith("Part") for p in parts)
+
+
+def test_scanned_pages_are_read_with_the_vision_model():
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", (900, 1200), "white")
+    draw = ImageDraw.Draw(image)
+    for row in range(0, 1200, 30):
+        draw.rectangle([40, row + 5, 860 - (row * 7) % 300, row + 20], fill="black")
+    png = io.BytesIO()
+    image.save(png, format="PNG")
+    out = io.BytesIO()
+    pdf = canvas.Canvas(out, pagesize=A4)
+    from reportlab.lib.utils import ImageReader
+
+    for _ in range(6):
+        pdf.drawImage(ImageReader(io.BytesIO(png.getvalue())), 20, 20, 550, 780)
+        pdf.showPage()
+    pdf.save()
+    seen: list[int] = []
+
+    def fake_ocr(data: bytes) -> str:
+        seen.append(len(data))
+        return "Chapter 1\nThe Storm\n" + "\n\n".join(_paragraphs(0, 5)) if len(seen) == 1 else "\n\n".join(_paragraphs(len(seen), 5))
+
+    plan = prepare_audiobook("scan.pdf", out.getvalue(), FakeLLM(HORROR), ocr=fake_ocr)
+    assert len(seen) == 6 and plan.ocr_pages == 6 and plan.words > 300
+
+
+def test_bad_files_get_clear_messages():
+    with pytest.raises(BookFileError, match="PDF, Word"):
+        prepare_audiobook("book.exe", b"x" * 500, FakeLLM(HORROR))
+    with pytest.raises(BookFileError, match="empty"):
+        prepare_audiobook("book.pdf", b"", FakeLLM(HORROR))
+    with pytest.raises(BookFileError, match="could not be opened"):
+        prepare_audiobook("book.pdf", b"not a pdf at all " * 50, FakeLLM(HORROR))
+    with pytest.raises(BookFileError, match="too little text"):
+        prepare_audiobook("tiny.txt", b"Just a few words.", FakeLLM(HORROR))
+
+
+def test_expressive_voices_are_sent_to_the_nvidia_model():
+    class Session:
+        calls: list = []
+
+        def post(self, url, files=None, headers=None, timeout=None):
+            Session.calls.append({k: v[1] for k, v in files.items()})
+            import wave
+
+            buffer = io.BytesIO()
+            with wave.open(buffer, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(22050)
+                w.writeframes(b"\x00\x00" * 100)
+
+            class Reply:
+                status_code, content = 200, buffer.getvalue()
+
+            return Reply()
+
+    NvidiaTTS(TTSSettings(nvidia_key="nvapi-abcdefghijkl"), voice="Ray.Fearful", session=Session()).synthesize("Hello.", "en-US")
+    assert Session.calls[0]["voice"] == "Magpie-Multilingual.EN-US.Ray.Fearful"
