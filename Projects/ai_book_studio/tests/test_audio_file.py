@@ -242,3 +242,97 @@ def test_expressive_voices_are_sent_to_the_nvidia_model():
 
     NvidiaTTS(TTSSettings(nvidia_key="nvapi-abcdefghijkl"), voice="Ray.Fearful", session=Session()).synthesize("Hello.", "en-US")
     assert Session.calls[0]["voice"] == "Magpie-Multilingual.EN-US.Ray.Fearful"
+
+# ---------------------------------------------------------------- a busy speech service must not stop a long chapter
+def _wav_reply(frames: int = 100):
+    import wave
+
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(22050)
+        w.writeframes(b"\x00\x00" * frames)
+
+    class Reply:
+        status_code, content = 200, buffer.getvalue()
+
+    return Reply()
+
+
+class _Busy:
+    status_code, content, text = 503, b"", "busy"
+
+    def json(self):
+        return {"error": {"message": "Service unavailable"}}
+
+
+class _Flaky:
+    """Answers 'busy' until told otherwise; ``fail`` decides per request."""
+
+    def __init__(self, fail) -> None:
+        self.fail, self.calls = fail, []
+
+    def post(self, url, files=None, headers=None, timeout=None):
+        text = files["text"][1]
+        self.calls.append(text)
+        return _Busy() if self.fail(len(self.calls), text) else _wav_reply()
+
+
+@pytest.fixture()
+def no_waiting(monkeypatch):
+    import services.audio_book as ab
+
+    monkeypatch.setattr(ab.time, "sleep", lambda seconds: None)
+
+
+def test_a_busy_service_is_retried_until_it_answers(no_waiting):
+    session = _Flaky(lambda n, text: n <= 2)
+    pcm = NvidiaTTS(TTSSettings(nvidia_key="nvapi-abcdefghijkl"), session=session).synthesize("A short sentence.", "en-US")
+    assert len(pcm) == 200 and len(session.calls) == 3
+
+
+def test_a_piece_that_keeps_failing_is_split_and_joined(no_waiting):
+    long_text = "The tide rose slowly against the old black rocks below the tower. " * 6
+    session = _Flaky(lambda n, text: len(text) > 200)  # only the long text is refused; halves are accepted
+    pcm = NvidiaTTS(TTSSettings(nvidia_key="nvapi-abcdefghijkl"), session=session).synthesize(long_text, "en-US")
+    assert len(pcm) >= 400 and any(len(t) <= 200 for t in session.calls)
+
+
+def test_a_service_that_never_recovers_gives_a_clear_error_after_many_tries(no_waiting):
+    from services.audio_book import TransientAudioError
+
+    session = _Flaky(lambda n, text: True)
+    with pytest.raises(TransientAudioError, match="HTTP 503"):
+        NvidiaTTS(TTSSettings(nvidia_key="nvapi-abcdefghijkl"), session=session).synthesize("A short sentence.", "en-US")
+    assert len(session.calls) >= 8
+
+
+def test_a_stopped_chapter_continues_where_it_left_off(tmp_path):
+    from services.audio_book import AudioSection, AudiobookBuilder, TransientAudioError
+
+    text = "\n\n".join(f"Paragraph number {i} is here, and it has enough words to count as a piece of narration." for i in range(8))
+    sections = [AudioSection("000_chapter_1", "Chapter 1", text)]
+
+    class Engine:
+        sample_rate = 22050
+        max_chars = 120
+
+        def __init__(self, fail_after: int | None) -> None:
+            self.fail_after, self.spoken = fail_after, []
+
+        def synthesize(self, chunk: str, language_code: str) -> bytes:
+            if self.fail_after is not None and len(self.spoken) >= self.fail_after:
+                raise TransientAudioError()
+            self.spoken.append(chunk)
+            return b"\x00\x00" * 100
+
+    first = Engine(fail_after=3)
+    builder = AudiobookBuilder(None, tmp_path, first, "en-US", sections, voice="Aria", workers=1)  # type: ignore[arg-type]
+    with pytest.raises(TransientAudioError):
+        builder.build(lambda f, m: None, lambda: False)
+    assert len(list((tmp_path / "parts").glob("*.pcm"))) == 3  # the three finished pieces were kept
+    second = Engine(fail_after=None)
+    summary = AudiobookBuilder(None, tmp_path, second, "en-US", sections, voice="Aria", workers=1).build(lambda f, m: None, lambda: False)  # type: ignore[arg-type]
+    assert len(summary.files) == 1 and not (set(first.spoken) & set(second.spoken))  # nothing was spoken twice
+    assert not list((tmp_path / "parts").glob("*.pcm"))  # cleaned up after the chapter finished

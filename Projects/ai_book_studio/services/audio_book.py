@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import logging
+import random
 import re
 import threading
 import time
@@ -421,7 +422,46 @@ class NvidiaTTS:
             voices = NARRATOR_VOICES_EN  # expressive variants such as Aria.Calm or Ray.Fearful
         name = self.voice if self.voice in voices else voices[0]
         voice = f"Magpie-Multilingual.{language_code.upper()}.{name}"
-        return call_with_retries(lambda: self._split_if_large(text, language_code, voice), retryable=(TransientAudioError,))
+        return self._robust(text, language_code, voice, 0)
+
+    # Waits (seconds) between attempts for one piece of text. A long chapter sends hundreds of requests, and the hosted service now and then
+    # answers "busy" or times out; waiting and trying again almost always works, so one hiccup never stops a whole audiobook.
+    _BACKOFF = (2, 4, 8, 15, 30, 45, 60)
+
+    def _wait_if_cooling(self) -> None:
+        with self._lock:
+            wait = getattr(self, "_pause_until", 0.0) - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+
+    def _cool_down(self, seconds: float) -> None:
+        with self._lock:  # every worker pauses, so a busy service is not hammered with more requests
+            self._pause_until = max(getattr(self, "_pause_until", 0.0), time.monotonic() + seconds)
+
+    def _robust(self, text: str, language_code: str, voice: str, depth: int) -> bytes:
+        """Speak one piece: retry with growing waits; after a few failures cut the piece in halves, speak each and join them."""
+        last: TransientAudioError | None = None
+        for attempt in range(len(self._BACKOFF) + 1):
+            self._wait_if_cooling()
+            try:
+                return self._split_if_large(text, language_code, voice)
+            except TransientAudioError as exc:
+                last = exc
+                if attempt >= 2 and depth < 3 and len(text) >= 120:
+                    half = len(text) // 2
+                    cut = text.rfind(" ", 0, half + 30)
+                    cut = cut if cut > 20 else half
+                    parts = [part.strip() for part in (text[:cut], text[cut:]) if part.strip()]
+                    try:
+                        return b"".join(self._robust(part, language_code, voice, depth + 1) for part in parts)
+                    except TransientAudioError as inner:
+                        last = inner
+                if attempt >= len(self._BACKOFF):
+                    break
+                delay = self._BACKOFF[attempt] * (0.75 + random.random() * 0.5)
+                LOGGER.info("NVIDIA speech is busy; waiting %.0f s before trying again (attempt %d)", delay, attempt + 1)
+                self._cool_down(delay)
+        raise last or TransientAudioError()
 
     def _split_if_large(self, text: str, language_code: str, voice: str) -> bytes:
         try:
@@ -448,7 +488,7 @@ class NvidiaTTS:
             response = self._session.post(self.settings.nvidia_url, files=fields, headers=headers, timeout=(10, 180))
         except requests.RequestException as exc:
             LOGGER.warning("NVIDIA speech request failed: %s", type(exc).__name__)
-            raise TransientAudioError() from exc
+            raise TransientAudioError(f"The speech service did not answer in time ({type(exc).__name__}).") from exc
         if response.status_code != 200:
             raise self._translate(response)
         data = response.content
@@ -456,7 +496,12 @@ class NvidiaTTS:
             raise AudioError("The generated audio is too large.")
         if not data:
             raise TransientAudioError("The speech service returned no audio.")
-        return self._pcm(data)
+        try:
+            return self._pcm(data)
+        except AudioError as exc:
+            if "sample rate" in str(exc):
+                raise
+            raise TransientAudioError("The speech service sent back damaged audio.") from exc
 
     def _detail(self, response) -> str:
         try:
@@ -480,8 +525,8 @@ class NvidiaTTS:
             return _TooLarge()
         if status in (401, 403):
             return AudioError(f"NVIDIA rejected the API key for text-to-speech. Check NVIDIA_API_KEY.{suffix}")
-        if status in (429, 500, 502, 503, 504):
-            return TransientAudioError()
+        if status in (408, 409, 425, 429, 500, 502, 503, 504):
+            return TransientAudioError(f"The speech service is busy or temporarily unavailable (HTTP {status}).")
         if status in (400, 422):
             return AudioError(f"The speech service rejected the text.{suffix}")
         return AudioError(f"The speech service failed (HTTP {status}).{suffix}")
@@ -649,20 +694,49 @@ class AudiobookBuilder:
             def on_chunk(count: int, base: int = done, title: str = section.title) -> None:
                 progress(min((base + count) / total, 0.99), f"Narrating {title} ({count} of {len(chunks)} parts)")
 
-            pcm = self._narrate(chunks, should_stop, on_chunk)
+            pcm = self._narrate(chunks, should_stop, on_chunk, section.key)
             seconds = self._write_wav(path, pcm, int(getattr(self.engine, "sample_rate", TTS_SAMPLE_RATE)))
             done += len(chunks)
             manifest[section.key] = {"title": section.title, "sha": digest, "seconds": seconds}
             _manifest_path(self.folder).write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
             files.append(AudioFile(section.key, section.title, path, seconds))
+            self._drop_parts(section.key)
         progress(1.0, "Your audiobook is ready.")
         return AudioSummary(files)
 
-    def _narrate(self, chunks: list[str], should_stop: Callable[[], bool], on_chunk: Callable[[int], None]) -> list[bytes]:
+    def _part_path(self, key: str, index: int, chunk: str) -> Path:
+        digest = hashlib.sha256(json.dumps([self.voice, self.language_code, chunk], ensure_ascii=False).encode("utf-8")).hexdigest()[:10]
+        return self.folder / "parts" / f"{key}_{index:04d}_{digest}.pcm"
+
+    def _drop_parts(self, key: str) -> None:
+        for leftover in (self.folder / "parts").glob(f"{key}_*.pcm"):
+            leftover.unlink(missing_ok=True)
+
+    def _speak(self, key: str, index: int, chunk: str) -> bytes:
+        """One piece of text as audio. Every finished piece is saved, so a stopped or failed run carries on in the middle of a chapter."""
+        if not key:
+            return self.engine.synthesize(chunk, self.language_code)
+        saved = self._part_path(key, index, chunk)
+        try:
+            if saved.stat().st_size > 0:
+                return saved.read_bytes()
+        except OSError:
+            pass
+        pcm = self.engine.synthesize(chunk, self.language_code)
+        try:
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            temp = saved.with_suffix(".tmp")
+            temp.write_bytes(pcm)
+            temp.replace(saved)
+        except OSError:
+            pass  # saving is only a speed-up
+        return pcm
+
+    def _narrate(self, chunks: list[str], should_stop: Callable[[], bool], on_chunk: Callable[[int], None], key: str = "") -> list[bytes]:
         """Speak all pieces of one section, several at a time, keeping them in reading order."""
         results: list[bytes] = []
         with ThreadPoolExecutor(max_workers=min(self.workers, max(len(chunks), 1)), thread_name_prefix="tts") as pool:
-            futures = [pool.submit(self.engine.synthesize, chunk, self.language_code) for chunk in chunks]
+            futures = [pool.submit(self._speak, key, number, chunk) for number, chunk in enumerate(chunks)]
             try:
                 for index, future in enumerate(futures, start=1):
                     results.append(future.result())
