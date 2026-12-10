@@ -39,14 +39,14 @@ Open `.env` and fill in your keys. Only `NVIDIA_API_KEY` is required.
 | --- | --- | --- |
 | `NVIDIA_API_KEY` | Chat, routing, image reading, speech-to-text | Yes |
 | `TAVILY_API_KEY` | Live web search | No |
-| `GROQ_API_KEY` | Spoken replies, speech-to-text fallback | No |
+| `GROQ_API_KEY` | Speech-to-text fallback (spoken replies use `NVIDIA_API_KEY`) | No |
 | `AI_HORDE_API_KEY` | Image creation in chat | No |
 | `LLM_BASE_URL` | Model endpoint (default `https://integrate.api.nvidia.com/v1`) | No |
 | `LLM_MODEL` | Chat model (default `nvidia/nemotron-3.5-bolt-e4b`) | No |
 | `LLM_TEMPERATURE` | 0 to 1 (default `0.6`) | No |
 | `LLM_MAX_TOKENS` | 64 to 4000 (default `1200`) | No |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_REDIRECT_URI` | GitHub sign-in | No |
-| `VOICE_STT_MODEL`, `GROQ_STT_MODEL`, `GROQ_TTS_MODEL`, `GROQ_TTS_VOICE` | Voice model overrides | No |
+| `VOICE_STT_MODEL`, `GROQ_STT_MODEL`, `NVIDIA_TTS_VOICE` | Voice model overrides | No |
 
 You can use any OpenAI-compatible provider by changing `LLM_BASE_URL`, `LLM_MODEL` and the key (`LLM_API_KEY`).
 
@@ -116,7 +116,7 @@ Writes use file locks and atomic replacement, so a crash does not corrupt data.
 | --- | --- |
 | "API key" or authentication errors | Check `NVIDIA_API_KEY` in `.env` or `secrets.toml`. Restart the app after editing. |
 | No web results | Add `TAVILY_API_KEY`. Without it the assistant says it cannot search. |
-| Microphone or spoken replies do not work | Add `GROQ_API_KEY` and allow microphone access in the browser. |
+| Microphone or spoken replies do not work | Check `NVIDIA_API_KEY` (spoken replies) and allow microphone access in the browser. |
 | "I can't create pictures yet" | Add `AI_HORDE_API_KEY`. |
 | Google or GitHub button fails | Re-check redirect URIs and that `cookie_secret` is set. |
 | Locked out after failed logins | Wait 15 minutes, or use **Forgot password**. |

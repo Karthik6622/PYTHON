@@ -84,7 +84,8 @@ src/ui.py  --- accounts, chat, settings, profile views
 | --- | --- | --- |
 | NVIDIA API (`NVIDIA_API_KEY`) | Chat replies, routing, image reading, speech-to-text | **Yes** |
 | Tavily (`TAVILY_API_KEY`) | Live web search | Optional (the assistant says so if it is missing) |
-| Groq (`GROQ_API_KEY`) | Spoken replies and speech-to-text fallback | Optional (voice) |
+| NVIDIA Magpie TTS (same `NVIDIA_API_KEY`) | Spoken replies | Included |
+| Groq (`GROQ_API_KEY`) | Speech-to-text fallback | Optional (voice) |
 | AI Horde (`AI_HORDE_API_KEY`) | Image creation | Optional |
 | Google / GitHub OAuth | "Sign in with" buttons | Optional |
 | Open-Meteo | Weather | Free, no key |

@@ -16,6 +16,7 @@ from services.audio_book import (
     AudioError,
     AudioJob,
     FalTTS,
+    NvidiaTTS,
     PollinationsTTS,
     audio_dir,
     build_sections,
@@ -217,6 +218,54 @@ def test_tts_provider_selection_and_languages():
     assert language_code_for("German", "pollinations") == "german" and language_code_for("German") is None
     assert voices_for("german", "pollinations")[0] == "alloy"
 
+
+class _FakeNvidiaSession:
+    def __init__(self, *responses: _FakePost) -> None:
+        self.responses = list(responses)
+        self.calls: list[dict] = []
+
+    def post(self, url, files=None, headers=None, timeout=None):
+        self.calls.append({"url": url, "fields": {k: v[1] for k, v in files.items()}, "headers": headers})
+        return self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
+
+
+def test_nvidia_tts_sends_the_documented_form_and_returns_pcm():
+    key = "nvapi-abcdefghijkl"
+    session = _FakeNvidiaSession(_FakePost(content=_wav(rate=22050, seconds=0.5)))
+    engine = NvidiaTTS(TTSSettings(nvidia_key=key), voice="Mia", session=session)
+    pcm = engine.synthesize("Hello there.", "en-US")
+    assert len(pcm) == 22050 // 2 * 2 and engine.sample_rate == 22050
+    call = session.calls[0]
+    assert call["url"].endswith("/v1/audio/synthesize") and call["headers"]["Authorization"] == f"Bearer {key}"
+    assert call["fields"] == {"text": "Hello there.", "language": "en-US", "voice": "Magpie-Multilingual.EN-US.Mia", "encoding": "LINEAR_PCM", "sample_rate_hz": "22050"}
+    other = _FakeNvidiaSession(_FakePost(content=_wav()))
+    NvidiaTTS(TTSSettings(nvidia_key=key), voice="af_heart", session=other).synthesize("Hola.", "es-US")
+    assert other.calls[0]["fields"]["voice"] == "Magpie-Multilingual.ES-US.Aria"  # an unknown voice falls back to the first one
+
+
+def test_nvidia_tts_splits_passages_that_are_too_large_and_hides_the_key():
+    key = "nvapi-abcdefghijkl"
+    too_big = _FakePost(400, body={"detail": "Stream removed (Received message larger than max (5087286 vs. 4194304))"})
+    session = _FakeNvidiaSession(too_big, _FakePost(content=_wav()), _FakePost(content=_wav()))
+    pcm = NvidiaTTS(TTSSettings(nvidia_key=key), session=session).synthesize("word " * 60, "en-US")
+    assert len(session.calls) == 3 and len(pcm) > 0
+    for status, expected in ((401, "rejected the API key"), (400, "rejected the text")):
+        denied = _FakeNvidiaSession(_FakePost(status, body={"error": {"message": f"nope {key}"}}))
+        with pytest.raises(AudioError) as info:
+            NvidiaTTS(TTSSettings(nvidia_key=key), session=denied).synthesize("Hi.", "en-US")
+        assert expected in str(info.value) and key not in str(info.value)
+    with pytest.raises(AudioError):
+        NvidiaTTS(TTSSettings(nvidia_key=""))
+    with pytest.raises(AudioError):
+        NvidiaTTS(TTSSettings(nvidia_key=key), session=_FakeNvidiaSession(_FakePost())).synthesize("Hi.", "xx-XX")
+
+
+def test_nvidia_is_the_first_choice_engine_and_has_its_own_languages():
+    all_keys = TTSSettings(api_key="fal", pollinations_key="sk_abcdefghijkl", nvidia_key="nvapi-abcdefghijkl")
+    assert all_keys.active_provider == "nvidia" and isinstance(make_engine(all_keys), NvidiaTTS)
+    assert TTSSettings(pollinations_key="sk_abcdefghijkl", nvidia_key="n" * 10, provider="pollinations").active_provider == "pollinations"
+    assert language_code_for("German", "nvidia") == "de-DE" and language_code_for("Tamil", "nvidia") is None
+    assert voices_for("en-US", "nvidia")[0] == "Aria" and voices_for("xx", "nvidia") == []
 
 def test_parallel_chapters_complete(storage, book_input):
     project = _book(storage, book_input, workers=3)

@@ -26,7 +26,7 @@ from typing import Protocol
 
 import requests
 
-from config import POLLINATIONS_TTS_URL, TTS_SAMPLE_RATE, TTSSettings
+from config import NVIDIA_TTS_SAMPLE_RATE, POLLINATIONS_TTS_URL, TTS_SAMPLE_RATE, TTSSettings
 from models.book_models import BookProject
 from utils.retry_utils import AIBookError, call_with_retries, redact
 from utils.text_utils import chapter_label, label
@@ -49,6 +49,15 @@ VOICES = {
     "fr": ["ff_siwis"],
 }
 POLLINATIONS_VOICES = ["alloy", "echo", "fable", "onyx", "nova", "shimmer"]  # OpenAI tts-1 voices
+# NVIDIA Magpie multilingual TTS: book language -> API language tag, and the voices offered for it (voice id = Magpie-Multilingual.<LANG>.<Name>).
+NVIDIA_LANGUAGES = {"English": "en-US", "Spanish": "es-US", "French": "fr-FR", "German": "de-DE", "Hindi": "hi-IN", "Japanese": "ja-JP"}
+_NVIDIA_VOICES = ["Aria", "Mia", "Jason", "Leo", "Sofia", "Ray", "Diego", "Pascal", "Isabela", "Louise"]
+NVIDIA_VOICES = {
+    "en-US": _NVIDIA_VOICES, "es-US": _NVIDIA_VOICES, "fr-FR": _NVIDIA_VOICES, "de-DE": _NVIDIA_VOICES,
+    "hi-IN": ["Aria", "Jason", "Leo", "Sofia", "Diego", "Pascal", "Isabela", "Louise"],
+    "ja-JP": ["Louise", "Isabela", "Jason", "Ray", "Pascal", "HouZhen", "Siwei", "Long"],
+}
+NVIDIA_MAX_CHARS = 450  # the NVIDIA endpoint rejects replies over ~4 MB, so each request stays well under a minute of speech
 MAX_CHARS = 800  # characters per speech request (about a minute of speech)
 PAUSE_SECONDS = 0.25
 _WRITTEN_BY = {"English": "Written by", "Spanish": "Escrito por", "French": "Écrit par"}
@@ -73,6 +82,8 @@ def language_code_for(language: str, provider: str = "fal") -> str | None:
 
     Pollinations ``tts-1`` detects the language itself, so every book language can be narrated with it.
     """
+    if provider == "nvidia":
+        return NVIDIA_LANGUAGES.get(language)
     code = LANGUAGE_CODES.get(language)
     if code is None and provider == "pollinations":
         return re.sub(r"[^a-z]", "", language.lower())[:12] or "xx"
@@ -371,8 +382,107 @@ class PollinationsTTS:
         return AudioError(f"The speech service failed (HTTP {status}).{suffix}")
 
 
+class _TooLarge(AudioError):
+    """The reply for this passage would exceed the endpoint size limit; the passage is split and retried."""
+
+
+class NvidiaTTS:
+    """NVIDIA Magpie multilingual text-to-speech (``POST /v1/audio/synthesize``, multipart form).
+
+    The reply is a WAV file (mono, 16-bit, at the requested rate) whose PCM data is handed to the builder.
+    The API key is sent as a Bearer token and never logged or shown.
+    """
+
+    _MAX_BYTES = 60 * 1024 * 1024
+    _pcm = FalTTS._pcm  # same WAV check and sample-rate consistency as the other engines
+    max_chars = NVIDIA_MAX_CHARS
+
+    def __init__(self, settings: TTSSettings, voice: str = "", session: requests.Session | None = None) -> None:
+        if not settings.nvidia_key:
+            raise AudioError("The NVIDIA API key is missing. Add NVIDIA_API_KEY to .streamlit/secrets.toml or your environment.")
+        self.settings = settings
+        self.voice = voice or settings.voice
+        self.sample_rate = settings.nvidia_rate or NVIDIA_TTS_SAMPLE_RATE
+        self._session = session or requests.Session()
+        self._lock = threading.Lock()
+        self._rate_set = False
+
+    def synthesize(self, text: str, language_code: str) -> bytes:
+        voices = NVIDIA_VOICES.get(language_code)
+        if voices is None:
+            raise AudioError("This language is not available for audio.")
+        name = self.voice if self.voice in voices else voices[0]
+        voice = f"Magpie-Multilingual.{language_code.upper()}.{name}"
+        return call_with_retries(lambda: self._split_if_large(text, language_code, voice), retryable=(TransientAudioError,))
+
+    def _split_if_large(self, text: str, language_code: str, voice: str) -> bytes:
+        try:
+            return self._once(text, language_code, voice)
+        except _TooLarge:
+            if len(text) < 80:
+                raise AudioError("The speech service could not return this passage; it is too long for one request.") from None
+            half = len(text) // 2
+            cut = text.rfind(" ", 0, half + 20)
+            cut = cut if cut > 0 else half
+            return b"".join(self._split_if_large(part, language_code, voice) for part in (text[:cut].strip(), text[cut:].strip()) if part)
+
+    def _once(self, text: str, language_code: str, voice: str) -> bytes:
+        # multipart form fields, exactly like the documented curl -F calls
+        fields = {
+            "text": (None, text),
+            "language": (None, language_code),
+            "voice": (None, voice),
+            "encoding": (None, "LINEAR_PCM"),
+            "sample_rate_hz": (None, str(self.sample_rate)),
+        }
+        headers = {"Authorization": f"Bearer {self.settings.nvidia_key}"}
+        try:
+            response = self._session.post(self.settings.nvidia_url, files=fields, headers=headers, timeout=(10, 180))
+        except requests.RequestException as exc:
+            LOGGER.warning("NVIDIA speech request failed: %s", type(exc).__name__)
+            raise TransientAudioError() from exc
+        if response.status_code != 200:
+            raise self._translate(response)
+        data = response.content
+        if len(data) > self._MAX_BYTES:
+            raise AudioError("The generated audio is too large.")
+        if not data:
+            raise TransientAudioError("The speech service returned no audio.")
+        return self._pcm(data)
+
+    def _detail(self, response) -> str:
+        try:
+            body = response.json()
+            error = body.get("error", body.get("detail", body)) if isinstance(body, dict) else body
+            text = error.get("message", "") if isinstance(error, dict) else str(error)
+        except ValueError:
+            text = response.text or ""
+        text = redact(text)
+        key = self.settings.nvidia_key
+        if len(key) >= 6:
+            text = text.replace(key, "***")
+        return " ".join(text.split())[:200]
+
+    def _translate(self, response) -> AIBookError:
+        status = response.status_code
+        detail = self._detail(response)
+        LOGGER.warning("NVIDIA speech request failed (%s): %s", status, detail)
+        suffix = f" (NVIDIA says: {detail})" if detail else ""
+        if status == 400 and "larger than max" in detail:
+            return _TooLarge()
+        if status in (401, 403):
+            return AudioError(f"NVIDIA rejected the API key for text-to-speech. Check NVIDIA_API_KEY.{suffix}")
+        if status in (429, 500, 502, 503, 504):
+            return TransientAudioError()
+        if status in (400, 422):
+            return AudioError(f"The speech service rejected the text.{suffix}")
+        return AudioError(f"The speech service failed (HTTP {status}).{suffix}")
+
+
 def make_engine(settings: TTSSettings, voice: str = "") -> TTSEngine:
-    """The speech engine chosen by the settings (Pollinations first, fal as the alternative)."""
+    """The speech engine chosen by the settings (NVIDIA first, then Pollinations, with fal as the last alternative)."""
+    if settings.active_provider == "nvidia":
+        return NvidiaTTS(settings, voice=voice)
     if settings.active_provider == "pollinations":
         return PollinationsTTS(settings, voice=voice)
     return FalTTS(settings, voice=voice)
@@ -477,6 +587,8 @@ def merge_audio(folder: Path, pause_seconds: float = 1.0) -> AudioFile | None:
 
 def voices_for(language_code: str, provider: str = "fal") -> list[str]:
     """Voices offered for a language code (empty when the language is not supported)."""
+    if provider == "nvidia":
+        return list(NVIDIA_VOICES.get(language_code, []))
     if provider == "pollinations":
         return list(POLLINATIONS_VOICES) if language_code else []
     return list(VOICES.get(language_code, []))
@@ -505,7 +617,8 @@ class AudiobookBuilder:
 
     def build(self, progress: Callable[[float, str], None], should_stop: Callable[[], bool]) -> AudioSummary:
         self.folder.mkdir(parents=True, exist_ok=True)
-        plan = [(section, split_for_speech(section.text)) for section in self.sections]
+        limit = int(getattr(self.engine, "max_chars", MAX_CHARS))
+        plan = [(section, split_for_speech(section.text, limit)) for section in self.sections]
         total = max(sum(len(chunks) for _, chunks in plan), 1)
         manifest = _read_manifest(self.folder)
         done = 0

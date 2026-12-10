@@ -1,4 +1,4 @@
-"""Voice chat: speech to text (NVIDIA Nemotron omni, Groq Whisper fallback) and text to speech (Groq).
+"""Voice chat: speech to text (NVIDIA Nemotron omni, Groq Whisper fallback) and text to speech (NVIDIA Magpie).
 
 Flow: microphone audio -> transcript -> the normal Nemotron chat pipeline -> reply text -> spoken audio.
 """
@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import io
 import re
+import time
 import unicodedata
 import wave
 from concurrent.futures import ThreadPoolExecutor
@@ -20,8 +21,9 @@ from .model_client import ModelConfigurationError, _configured, get_model_settin
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_STT_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
 DEFAULT_WHISPER_MODEL = "whisper-large-v3"
-DEFAULT_TTS_MODEL = "canopylabs/orpheus-v1-english"
-TTS_CHUNK_CHARS = 190  # Groq text-to-speech accepts at most 200 characters per request.
+NVIDIA_TTS_URL = "https://877104f7-e885-42b9-8de8-f6e4c6303969.invocation.api.nvcf.nvidia.com/v1/audio/synthesize"
+TTS_SAMPLE_RATE = 22050  # the NVIDIA endpoint rejects 24 kHz
+TTS_CHUNK_CHARS = 450  # keeps every reply well under the endpoint's ~4 MB response limit
 TTS_MAX_CHARS = 760
 MAX_AUDIO_BYTES = 12 * 1024 * 1024
 
@@ -188,47 +190,83 @@ def merge_wav(parts: list[bytes]) -> bytes:
     return out.getvalue()
 
 
+def _nvidia_key() -> str:
+    key = _configured("NVIDIA_API_KEY") or _configured("LLM_API_KEY")
+    if not key or key.casefold().startswith(("your-", "your_", "nvapi-your")):
+        raise VoiceError("Add NVIDIA_API_KEY to your .env file or .streamlit/secrets.toml to enable spoken replies.")
+    return key
+
+
+# NVIDIA Magpie English voices (voice id = Magpie-Multilingual.EN-US.<Name>); the first one is the fallback.
+_LANGUAGE = "en-US"
+_VOICES = ("Aria", "Mia", "Jason", "Leo", "Sofia", "Ray", "Diego", "Pascal", "Isabela", "Louise")
+_NON_LATIN = re.compile(r"[\u0370-\u1fff\u2e80-\ud7af]")  # Greek, Cyrillic, Indic, Arabic, CJK... the voice speaks English only
+
+
+def speech_language(text: str) -> str:
+    """Spoken replies are English only. Raises VoiceError when a reply is mostly written in another script."""
+    letters = [c for c in text if c.isalpha()]
+    if letters and sum(1 for c in letters if _NON_LATIN.match(c)) > len(letters) / 2:
+        raise VoiceError("Spoken replies are English only. The reply is shown as text.")
+    return _LANGUAGE
+
 def voice_for(preferences: dict[str, Any] | None) -> str:
-    """Pick a Groq voice: a male voice for a boyfriend, a female voice otherwise (override with GROQ_TTS_VOICE)."""
-    configured = _configured("GROQ_TTS_VOICE")
+    """Pick an NVIDIA voice: a male voice for a boyfriend, a female voice otherwise (override with NVIDIA_TTS_VOICE)."""
+    configured = _configured("NVIDIA_TTS_VOICE")
     if configured:
         return configured
     preferences = preferences or {}
     if preferences.get("mode") == "Romantic" and preferences.get("partner") == "Boyfriend":
-        return "troy"
-    return "hannah"
+        return "Jason"
+    return "Aria"
 
 
-def _speech_chunk(key: str, model: str, voice: str, chunk: str) -> bytes:
-    response = httpx.post(
-        f"{GROQ_BASE_URL}/audio/speech",
-        headers={"Authorization": f"Bearer {key}"},
-        json={"model": model, "input": chunk, "voice": voice, "response_format": "wav"},
-        timeout=60,
-    )
+def _speech_chunk(key: str, language: str, voice: str, chunk: str) -> bytes:
+    # multipart form fields, exactly like the documented curl -F calls; the first try may hit a short-lived server error
+    fields = {
+        "text": (None, chunk),
+        "language": (None, language),
+        "voice": (None, f"Magpie-Multilingual.{language.upper()}.{voice}"),
+        "encoding": (None, "LINEAR_PCM"),
+        "sample_rate_hz": (None, str(TTS_SAMPLE_RATE)),
+    }
+    url = _configured("NVIDIA_TTS_URL", NVIDIA_TTS_URL) or NVIDIA_TTS_URL
+    response = None
+    for attempt in range(3):
+        response = httpx.post(url, headers={"Authorization": f"Bearer {key}"}, files=fields, timeout=60)
+        if response.status_code < 500 and response.status_code != 429:
+            break
+        time.sleep(0.6 * (attempt + 1))
+    assert response is not None
     if response.status_code >= 400:
         detail = ""
         try:
-            detail = str(response.json().get("error", {}).get("message", ""))
+            body = response.json()
+            error = body.get("error", body.get("detail", "")) if isinstance(body, dict) else ""
+            detail = str(error.get("message", "") if isinstance(error, dict) else error).replace(key, "***")[:120]
         except Exception:
             pass
+        if response.status_code in (401, 403):
+            raise VoiceError("NVIDIA rejected the API key for spoken replies. Check NVIDIA_API_KEY.")
         raise VoiceError(f"Spoken replies are unavailable right now ({detail or response.status_code}).")
     return response.content
 
 
-def synthesize_speech(text: str, voice: str = "hannah") -> bytes:
-    """Turn reply text into WAV audio with Groq text-to-speech. Raises VoiceError if it cannot.
+def synthesize_speech(text: str, voice: str = "Aria") -> bytes:
+    """Turn reply text into WAV audio with the NVIDIA Magpie text-to-speech model. Raises VoiceError if it cannot.
 
     Chunks are requested in parallel and joined in order, so long replies finish sooner.
     """
-    chunks = split_for_speech(speakable_text(text))
+    speakable = speakable_text(text)
+    chunks = split_for_speech(speakable)
     if not chunks:
         raise VoiceError("There was nothing to read aloud.")
-    key = _groq_key()
-    model = _configured("GROQ_TTS_MODEL", DEFAULT_TTS_MODEL)
+    key = _nvidia_key()
+    language = speech_language(speakable)
+    voice = voice if voice in _VOICES else _VOICES[0]
     try:
         with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as pool:
-            parts = list(pool.map(lambda chunk: _speech_chunk(key, model, voice, chunk), chunks))
+            parts = list(pool.map(lambda chunk: _speech_chunk(key, language, voice, chunk), chunks))
         return merge_wav(parts)
     except httpx.HTTPError as exc:
         raise VoiceError("Spoken replies are unavailable right now. Please try again.") from exc

@@ -91,11 +91,61 @@ def test_clean_transcript_handles_thinking_and_silence():
 
 def test_voice_for_partner(monkeypatch):
     monkeypatch.setattr(voice, "_configured", lambda name, default="": "")
-    assert voice.voice_for({"mode": "Romantic", "partner": "Boyfriend"}) == "troy"
-    assert voice.voice_for({"mode": "Normal"}) == "hannah"
+    assert voice.voice_for({"mode": "Romantic", "partner": "Boyfriend"}) == "Jason"
+    assert voice.voice_for({"mode": "Normal"}) == "Aria"
 
 
-def test_synthesize_requires_groq_key(monkeypatch):
+def test_synthesize_requires_nvidia_key(monkeypatch):
     monkeypatch.setattr(voice, "_configured", lambda name, default="": "")
-    with pytest.raises(voice.VoiceError, match="GROQ_API_KEY"):
+    with pytest.raises(voice.VoiceError, match="NVIDIA_API_KEY"):
         voice.synthesize_speech("Hello there.")
+
+
+def test_speech_language_follows_the_script():
+    assert voice.speech_language("Hello, how was your day?") == "en-US"
+    assert voice.speech_language("Hi 😊 thanks!") == "en-US"
+    with pytest.raises(voice.VoiceError, match="English only"):
+        voice.speech_language("नमस्ते, आप कैसे हैं?")
+
+
+class _Reply:
+    def __init__(self, status: int = 200, content: bytes = b"", body: dict | None = None) -> None:
+        self.status_code, self.content, self._body = status, content, body
+
+    def json(self):
+        if self._body is None:
+            raise ValueError("no json")
+        return self._body
+
+
+def test_synthesize_posts_the_documented_form_and_joins_chunks(monkeypatch):
+    calls: list[dict] = []
+
+    def fake_post(url, headers=None, files=None, timeout=None):
+        calls.append({"url": url, "headers": headers, "fields": {k: v[1] for k, v in files.items()}})
+        return _Reply(content=_wav(100))
+
+    monkeypatch.setattr(voice, "_configured", lambda name, default="": "nvapi-abcdefghijkl" if name == "NVIDIA_API_KEY" else default)
+    monkeypatch.setattr(voice.httpx, "post", fake_post)
+    text = "This is a sentence for the voice. " * 20
+    audio = voice.synthesize_speech(text, "Jason")
+    assert len(calls) >= 2  # long replies are spoken in several requests
+    first = calls[0]
+    assert first["url"].endswith("/v1/audio/synthesize") and first["headers"]["Authorization"] == "Bearer nvapi-abcdefghijkl"
+    assert first["fields"]["language"] == "en-US" and first["fields"]["voice"] == "Magpie-Multilingual.EN-US.Jason"
+    assert first["fields"]["encoding"] == "LINEAR_PCM" and first["fields"]["sample_rate_hz"] == "22050"
+    with wave.open(io.BytesIO(audio), "rb") as reader:
+        assert reader.getnframes() == 100 * len(calls)
+
+
+def test_synthesize_retries_server_errors_and_hides_the_key(monkeypatch):
+    key = "nvapi-abcdefghijkl"
+    replies = [_Reply(500, body={"error": {"message": "Internal server error."}}), _Reply(content=_wav(40))]
+    monkeypatch.setattr(voice, "_configured", lambda name, default="": key if name == "NVIDIA_API_KEY" else default)
+    monkeypatch.setattr(voice.time, "sleep", lambda s: None)
+    monkeypatch.setattr(voice.httpx, "post", lambda *a, **k: replies.pop(0))
+    assert voice.synthesize_speech("Hello there.")
+    monkeypatch.setattr(voice.httpx, "post", lambda *a, **k: _Reply(401, body={"error": {"message": f"bad {key}"}}))
+    with pytest.raises(voice.VoiceError) as info:
+        voice.synthesize_speech("Hello there.")
+    assert "rejected the API key" in str(info.value) and key not in str(info.value)

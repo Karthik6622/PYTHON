@@ -30,7 +30,7 @@ Set `NVIDIA_API_KEY` and `TAVILY_API_KEY` in `.env` or `.streamlit/secrets.toml`
 
 For pictures in chat ("generate an image of ..."), set `AI_HORDE_API_KEY` (the same AI Horde FLUX.1 schnell setup AI Book Studio uses). It is a free shared queue, so a picture can take from a few seconds to a few minutes.
 
-For voice chat also set `GROQ_API_KEY`. Speech is transcribed by NVIDIA `nemotron-3-nano-omni-30b-a3b-reasoning` (using the same `NVIDIA_API_KEY`), with Groq `whisper-large-v3` as a fallback. The Nemotron chat model writes the reply, and Groq text-to-speech reads it aloud.
+Spoken replies use the NVIDIA Magpie text-to-speech model with the same `NVIDIA_API_KEY`. For the speech-to-text fallback also set `GROQ_API_KEY`. Speech is transcribed by NVIDIA `nemotron-3-nano-omni-30b-a3b-reasoning` (using the same `NVIDIA_API_KEY`), with Groq `whisper-large-v3` as a fallback. The Nemotron chat model writes the reply, and Groq text-to-speech reads it aloud.
 
 ### How questions are routed
 

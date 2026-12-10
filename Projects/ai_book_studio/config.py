@@ -419,6 +419,9 @@ def get_chapter_workers() -> int:
 TTS_SAMPLE_RATE = 24000  # both engines speak at 24 kHz; the real rate is read from each reply
 POLLINATIONS_TTS_URL = "https://gen.pollinations.ai/v1/audio/speech"
 DEFAULT_POLLINATIONS_TTS_MODEL = "openai/tts-1"
+# NVIDIA Magpie multilingual text-to-speech (the main audiobook voice). It rejects 24 kHz, so 22.05 kHz is used.
+NVIDIA_TTS_URL = "https://877104f7-e885-42b9-8de8-f6e4c6303969.invocation.api.nvcf.nvidia.com/v1/audio/synthesize"
+NVIDIA_TTS_SAMPLE_RATE = 22050
 
 
 @dataclass(frozen=True)
@@ -435,11 +438,16 @@ class TTSSettings:
     pollinations_key: str = ""
     pollinations_model: str = DEFAULT_POLLINATIONS_TTS_MODEL
     provider: str = "auto"
+    nvidia_key: str = ""
+    nvidia_url: str = NVIDIA_TTS_URL
+    nvidia_rate: int = NVIDIA_TTS_SAMPLE_RATE
 
     @property
     def active_provider(self) -> str:
-        """``pollinations``, ``fal`` or an empty string when no usable key is set."""
-        wanted = self.provider if self.provider in ("pollinations", "fal") else "auto"
+        """``nvidia``, ``pollinations``, ``fal`` or an empty string when no usable key is set."""
+        wanted = self.provider if self.provider in ("nvidia", "pollinations", "fal") else "auto"
+        if wanted in ("auto", "nvidia") and self.nvidia_key:
+            return "nvidia"
         if wanted in ("auto", "pollinations") and self.pollinations_key:
             return "pollinations"
         if wanted in ("auto", "fal") and self.api_key:
@@ -452,7 +460,7 @@ class TTSSettings:
 
     @property
     def provider_label(self) -> str:
-        return {"pollinations": "Pollinations (tts-1)", "fal": "fal.ai Kokoro"}.get(self.active_provider, "not set")
+        return {"nvidia": "NVIDIA Magpie TTS", "pollinations": "Pollinations (tts-1)", "fal": "fal.ai Kokoro"}.get(self.active_provider, "not set")
 
 
 def get_tts_settings() -> TTSSettings:
@@ -469,4 +477,7 @@ def get_tts_settings() -> TTSSettings:
         pollinations_key=get_secret("POLLINATIONS_API_KEY"),
         pollinations_model=get_setting("POLLINATIONS_TTS_MODEL", DEFAULT_POLLINATIONS_TTS_MODEL) or DEFAULT_POLLINATIONS_TTS_MODEL,
         provider=provider,
+        nvidia_key=get_secret("NVIDIA_API_KEY"),
+        nvidia_url=get_setting("NVIDIA_TTS_URL", NVIDIA_TTS_URL) or NVIDIA_TTS_URL,
+        nvidia_rate=44100 if get_setting("NVIDIA_TTS_SAMPLE_RATE", "22050").strip() == "44100" else NVIDIA_TTS_SAMPLE_RATE,
     )

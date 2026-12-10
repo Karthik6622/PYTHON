@@ -656,7 +656,7 @@ def _mode_selector(user_id: str) -> str:
 
 
 def _voice_message(user_id: str, conversation: dict[str, Any], audio: Any, speak: bool) -> None:
-    """Mic in the message bar: speech -> text (Nemotron omni / Whisper) -> normal chat reply -> spoken reply (Groq)."""
+    """Mic in the message bar: speech -> text (Nemotron omni / Whisper) -> normal chat reply -> spoken reply (NVIDIA Magpie)."""
     try:
         with st.spinner("Listening…"):
             text = transcribe_audio(audio.getvalue())

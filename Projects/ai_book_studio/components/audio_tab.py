@@ -132,7 +132,7 @@ def render() -> None:
     settings = get_tts_settings()
     code = language_code_for(plan.language, settings.active_provider)
     st.subheader("Audiobook")
-    engine_note = "OpenAI tts-1 on Pollinations" if settings.active_provider != "fal" else "Kokoro on fal.ai"
+    engine_note = {"nvidia": "NVIDIA Magpie text-to-speech", "fal": "Kokoro on fal.ai"}.get(settings.active_provider, "OpenAI tts-1 on Pollinations")
     st.markdown(
         f'<p class="section-note">Narrates your book with {engine_note} using your API key. '
         "It is separate from the PDF and DOCX export, so you can create it whenever you like.</p>",
@@ -146,14 +146,15 @@ def render() -> None:
         st.fragment(run_every=2 if job.running else None)(_live_body)(job)
 
     if code is None:
-        st.warning(f"The audiobook voices speak English, Spanish and French. {plan.language} audio is not available.")
+        spoken = "English, Spanish, French, German, Hindi and Japanese" if settings.active_provider == "nvidia" else "English, Spanish and French"
+        st.warning(f"The audiobook voices speak {spoken}. {plan.language} audio is not available.")
         _library(project)
         return
     if not settings.configured:
         st.markdown(pill("Speech not configured", "warn"), unsafe_allow_html=True)
         st.info(
-            "Add your Pollinations key to `.streamlit/secrets.toml` as `POLLINATIONS_API_KEY` (or set it as an environment variable), then reload. "
-            "The key needs access to the audio model `openai/tts-1`, and the account needs Pollen."
+            "Add your NVIDIA key to `.streamlit/secrets.toml` as `NVIDIA_API_KEY` (or set it as an environment variable), then reload. "
+            "The same key is used for the NVIDIA text-to-speech model. (Alternatives: `POLLINATIONS_API_KEY` or `FAL_KEY`.)"
         )
         _library(project)
         return
@@ -171,7 +172,8 @@ def render() -> None:
     include_back = c2.checkbox("Read the conclusion", value=True, key="au_back", disabled=running)
     sections = build_sections(project, include_front, include_back)
     words = sum(count_words(section.text) for section in sections)
-    parts = sum(len(split_for_speech(section.text)) for section in sections)
+    limit = 450 if settings.active_provider == "nvidia" else 800
+    parts = sum(len(split_for_speech(section.text, limit)) for section in sections)
     m1, m2, m3 = st.columns(3)
     m1.metric("Sections", len(sections))
     m2.metric("Words", f"{words:,}")
