@@ -10,7 +10,7 @@ font = "sans serif"
 toolbarMode = "minimal"
 
 [server]
-maxUploadSize = 10
+maxUploadSize = 50
 
 [browser]
 gatherUsageStats = false

@@ -310,7 +310,7 @@ def _render_upload() -> None:
         st.markdown(pill("Speech not configured", "warn"), unsafe_allow_html=True)
         st.info("Add your NVIDIA key to `.streamlit/secrets.toml` as `NVIDIA_API_KEY` (or set it as an environment variable), then reload. It reads the book and speaks it.")
         return
-    uploaded = st.file_uploader("Your ebook", type=list(ACCEPTED_TYPES), key="af_file", help="PDF, Word (.docx) or text. Up to 60 MB.")
+    uploaded = st.file_uploader("Your ebook", type=list(ACCEPTED_TYPES), key="af_file", help="PDF, Word (.docx) or text. Up to 50 MB.")
     if uploaded is None:
         st.caption("Scanned books are fine too: pages that are only pictures are read with Nemotron vision.")
         return

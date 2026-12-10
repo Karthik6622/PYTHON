@@ -25,7 +25,7 @@ from utils.text_utils import count_words, strip_reasoning
 
 LOGGER = logging.getLogger("ai_book_studio.audio_file")
 
-MAX_FILE_BYTES = 60 * 1024 * 1024
+MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_PAGES = 1500
 MAX_OCR_PAGES = 250
 MAX_WORDS = 300_000
