@@ -101,7 +101,13 @@ full outline, plus the summaries of earlier chapters that have already finished.
 
 **Audiobook from an uploaded ebook.** In the Audio tab choose "An ebook I upload" and add a PDF, Word or text file (up to 50 MB), so you do not have to write the book here. The file is read with the Nemotron document reader: text is read locally and scanned pages are read with Nemotron Nano Omni vision (`NVIDIA_VISION_MODEL`). Running headers, page numbers, the copyright page, the printed contents list and "About the author" are left out; the chapters are found and announced ("Chapter 3. The Storm."), and opening and closing credits (title and author) are added like a published audiobook. Nemotron detects the title, author, language and genre, and a narrator voice is chosen to match (for example Romance → Aria Calm, Horror → Ray Fearful, Comedy → Jason Happy, Business → Leo Neutral). You can change any of it, hear the voice on your own first paragraph, choose which sections to narrate, and download each chapter, the full audiobook (WAV) and a chapter list with start times. Files are kept under `data/audiobooks/` (not in git).
 
-**Audiobook settings.** Optional: `NVIDIA_TTS_SAMPLE_RATE` (`22050` or `44100`) and `TTS_WORKERS` (parallel requests, 1-6). Pollinations needs `POLLINATIONS_API_KEY`; fal needs `FAL_KEY`. Each section is saved as a WAV file under the audio folder and finished sections are reused.
+**Speed.** One worker pool narrates the pieces of all chapters in reading order, so it never idles between chapters, and the number of parallel requests lowers itself when the service answers 429/busy and rises again afterwards (`NVIDIA_TTS_WORKERS`, default 8, 1-12). The NVIDIA service tops out at roughly 20 times real time (about 3 minutes of work per hour of audio at best); finished pieces are saved so a stopped run continues mid-chapter.
+
+**Downloads.** Each chapter and the full audiobook can be downloaded as MP3 (small, the format audiobook stores expect; made with `lameenc`) or WAV. Files are prepared only when you click, so the page stays fast and the download link cannot expire.
+
+**Listening sample (under 6 minutes).** The Audio tab makes a sample for the store page: title and author, a short spoken hook written by Nemotron from the book's own text (editable), the real opening of the first chapter ending with a fade-out, and a closing line. It is planned at about 4 minutes 40 seconds and checked on the real audio, which is trimmed if it would pass 5:30.
+
+**Audiobook settings.** Optional: `NVIDIA_TTS_SAMPLE_RATE` (`22050` or `44100`) and `TTS_WORKERS` (parallel requests for the other engines, 1-6). Pollinations needs `POLLINATIONS_API_KEY`; fal needs `FAL_KEY`. Each section is saved as a WAV file under the audio folder and finished sections are reused.
 
 ## 8. Nemotron settings
 

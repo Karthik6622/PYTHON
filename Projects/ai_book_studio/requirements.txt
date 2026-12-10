@@ -13,3 +13,4 @@ uharfbuzz>=0.40
 pytest>=8.0
 fal-client>=0.5
 pypdf>=5.0
+lameenc>=1.7

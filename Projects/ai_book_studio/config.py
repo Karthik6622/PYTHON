@@ -441,6 +441,7 @@ class TTSSettings:
     nvidia_key: str = ""
     nvidia_url: str = NVIDIA_TTS_URL
     nvidia_rate: int = NVIDIA_TTS_SAMPLE_RATE
+    nvidia_workers: int = 8  # parallel requests to the NVIDIA voice (it lowers itself when the service says "busy")
 
     @property
     def active_provider(self) -> str:
@@ -455,12 +456,24 @@ class TTSSettings:
         return ""
 
     @property
+    def effective_workers(self) -> int:
+        """Requests sent at the same time by the active engine."""
+        return self.nvidia_workers if self.active_provider == "nvidia" else self.workers
+
+    @property
     def configured(self) -> bool:
         return bool(self.active_provider)
 
     @property
     def provider_label(self) -> str:
         return {"nvidia": "NVIDIA Magpie TTS", "pollinations": "Pollinations (tts-1)", "fal": "fal.ai Kokoro"}.get(self.active_provider, "not set")
+
+
+def _int_setting(name: str, default: int, low: int, high: int) -> int:
+    try:
+        return max(low, min(int(get_setting(name, str(default))), high))
+    except ValueError:
+        return default
 
 
 def get_tts_settings() -> TTSSettings:
@@ -479,5 +492,6 @@ def get_tts_settings() -> TTSSettings:
         provider=provider,
         nvidia_key=get_secret("NVIDIA_API_KEY"),
         nvidia_url=get_setting("NVIDIA_TTS_URL", NVIDIA_TTS_URL) or NVIDIA_TTS_URL,
+        nvidia_workers=_int_setting("NVIDIA_TTS_WORKERS", 8, 1, 12),
         nvidia_rate=44100 if get_setting("NVIDIA_TTS_SAMPLE_RATE", "22050").strip() == "44100" else NVIDIA_TTS_SAMPLE_RATE,
     )

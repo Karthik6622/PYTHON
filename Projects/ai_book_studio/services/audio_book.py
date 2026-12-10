@@ -410,9 +410,39 @@ class NvidiaTTS:
         self.settings = settings
         self.voice = voice or settings.voice
         self.sample_rate = settings.nvidia_rate or NVIDIA_TTS_SAMPLE_RATE
-        self._session = session or requests.Session()
+        if session is None:
+            session = requests.Session()
+            adapter = requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=32)  # the default pool of 10 drops connections under parallel load
+            session.mount("https://", adapter)
+        self._session = session
         self._lock = threading.Lock()
         self._rate_set = False
+        # Adaptive parallelism: start with as many requests at once as allowed, back off when the service pushes back (429/5xx),
+        # and speed up again after a run of successes. The service is the bottleneck, so this keeps it busy without being refused.
+        self._cap = max(1, int(getattr(settings, "nvidia_workers", 8)))
+        self._limit = self._cap
+        self._active = 0
+        self._streak = 0
+        self._gate = threading.Condition()
+
+    def _enter(self) -> None:
+        with self._gate:
+            while self._active >= self._limit:
+                self._gate.wait(timeout=1.0)
+            self._active += 1
+
+    def _leave(self, ok: bool | None) -> None:
+        with self._gate:
+            self._active -= 1
+            if ok is False:
+                self._limit = max(2 if self._cap >= 2 else 1, int(self._limit * 0.7))
+                self._streak = 0
+            elif ok:
+                self._streak += 1
+                if self._streak >= 12 and self._limit < self._cap:
+                    self._limit += 1
+                    self._streak = 0
+            self._gate.notify_all()
 
     def synthesize(self, text: str, language_code: str) -> bytes:
         voices = NVIDIA_VOICES.get(language_code)
@@ -484,11 +514,14 @@ class NvidiaTTS:
             "sample_rate_hz": (None, str(self.sample_rate)),
         }
         headers = {"Authorization": f"Bearer {self.settings.nvidia_key}"}
+        self._enter()
         try:
             response = self._session.post(self.settings.nvidia_url, files=fields, headers=headers, timeout=(10, 180))
         except requests.RequestException as exc:
+            self._leave(False)
             LOGGER.warning("NVIDIA speech request failed: %s", type(exc).__name__)
             raise TransientAudioError(f"The speech service did not answer in time ({type(exc).__name__}).") from exc
+        self._leave(True if response.status_code == 200 else False if response.status_code in (408, 409, 425, 429, 500, 502, 503, 504) else None)
         if response.status_code != 200:
             raise self._translate(response)
         data = response.content
@@ -669,41 +702,68 @@ class AudiobookBuilder:
         self.workers = max(1, workers)
 
     def build(self, progress: Callable[[float, str], None], should_stop: Callable[[], bool]) -> AudioSummary:
+        """Narrate every section. One pool works through the pieces of ALL sections in reading order, so it is never idle at the end of a chapter."""
         self.folder.mkdir(parents=True, exist_ok=True)
         limit = int(getattr(self.engine, "max_chars", MAX_CHARS))
         plan = [(section, split_for_speech(section.text, limit)) for section in self.sections]
         total = max(sum(len(chunks) for _, chunks in plan), 1)
         manifest = _read_manifest(self.folder)
-        done = 0
-        files: list[AudioFile] = []
+        entries = []
         for section, chunks in plan:
-            if should_stop():
-                raise AudioStopped()
-            digest = hashlib.sha256(
-                json.dumps([self.voice, self.language_code, chunks], ensure_ascii=False).encode("utf-8")
-            ).hexdigest()
+            digest = hashlib.sha256(json.dumps([self.voice, self.language_code, chunks], ensure_ascii=False).encode("utf-8")).hexdigest()
             path = self.folder / f"{section.key}.wav"
             entry = manifest.get(section.key)
-            if isinstance(entry, dict) and entry.get("sha") == digest and path.exists() and path.stat().st_size > 0:
-                done += len(chunks)
-                progress(min(done / total, 0.99), f"{section.title}: already narrated")
-                files.append(AudioFile(section.key, section.title, path, float(entry.get("seconds", 0.0))))
-                continue
-            progress(min(done / total, 0.99), f"Narrating {section.title}")
+            cached = isinstance(entry, dict) and entry.get("sha") == digest and path.exists() and path.stat().st_size > 0
+            entries.append((section, chunks, digest, path, entry if cached else None))
+        tasks = iter([(section.key, number, chunk) for section, chunks, _, _, cached in entries if cached is None for number, chunk in enumerate(chunks)])
+        window = max(self.workers * 3, 4)  # pieces in flight or waiting, so memory stays small however long the book is
+        pending: deque = deque()
+        done = 0
+        files: list[AudioFile] = []
+        with ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix="tts") as pool:
 
-            def on_chunk(count: int, base: int = done, title: str = section.title) -> None:
-                progress(min((base + count) / total, 0.99), f"Narrating {title} ({count} of {len(chunks)} parts)")
+            def fill() -> None:
+                while len(pending) < window:
+                    nxt = next(tasks, None)
+                    if nxt is None:
+                        return
+                    pending.append(pool.submit(self._speak, *nxt))
 
-            pcm = self._narrate(chunks, should_stop, on_chunk, section.key)
-            seconds = self._write_wav(path, pcm, int(getattr(self.engine, "sample_rate", TTS_SAMPLE_RATE)))
-            done += len(chunks)
-            manifest[section.key] = {"title": section.title, "sha": digest, "seconds": seconds}
-            _manifest_path(self.folder).write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-            files.append(AudioFile(section.key, section.title, path, seconds))
-            self._drop_parts(section.key)
+            try:
+                fill()
+                for section, chunks, digest, path, cached in entries:
+                    if should_stop():
+                        raise AudioStopped()
+                    if cached is not None:
+                        done += len(chunks)
+                        progress(min(done / total, 0.99), f"{section.title}: already narrated")
+                        files.append(AudioFile(section.key, section.title, path, float(cached.get("seconds", 0.0))))
+                        continue
+                    progress(min(done / total, 0.99), f"Narrating {section.title}")
+                    parts: list[bytes] = []
+                    for count in range(1, len(chunks) + 1):
+                        parts.append(pending.popleft().result())
+                        fill()
+                        done += 1
+                        progress(min(done / total, 0.99), f"Narrating {section.title} ({count} of {len(chunks)} parts)")
+                        if should_stop():
+                            raise AudioStopped()
+                    seconds = self._write_wav(path, parts, int(getattr(self.engine, "sample_rate", TTS_SAMPLE_RATE)))
+                    path.with_suffix(".mp3").unlink(missing_ok=True)  # an older MP3 of this section would be out of date
+                    manifest[section.key] = {"title": section.title, "sha": digest, "seconds": seconds}
+                    _manifest_path(self.folder).write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+                    files.append(AudioFile(section.key, section.title, path, seconds))
+                    self._drop_parts(section.key)
+                    try:
+                        wav_to_mp3(path)  # ready for a quick download; failing here never stops the book
+                    except Exception as exc:  # noqa: BLE001
+                        LOGGER.warning("MP3 for %s could not be made: %s", section.key, type(exc).__name__)
+            except BaseException:
+                for waiting in pending:
+                    waiting.cancel()
+                raise
         progress(1.0, "Your audiobook is ready.")
         return AudioSummary(files)
-
     def _part_path(self, key: str, index: int, chunk: str) -> Path:
         digest = hashlib.sha256(json.dumps([self.voice, self.language_code, chunk], ensure_ascii=False).encode("utf-8")).hexdigest()[:10]
         return self.folder / "parts" / f"{key}_{index:04d}_{digest}.pcm"
@@ -731,23 +791,6 @@ class AudiobookBuilder:
         except OSError:
             pass  # saving is only a speed-up
         return pcm
-
-    def _narrate(self, chunks: list[str], should_stop: Callable[[], bool], on_chunk: Callable[[int], None], key: str = "") -> list[bytes]:
-        """Speak all pieces of one section, several at a time, keeping them in reading order."""
-        results: list[bytes] = []
-        with ThreadPoolExecutor(max_workers=min(self.workers, max(len(chunks), 1)), thread_name_prefix="tts") as pool:
-            futures = [pool.submit(self._speak, key, number, chunk) for number, chunk in enumerate(chunks)]
-            try:
-                for index, future in enumerate(futures, start=1):
-                    results.append(future.result())
-                    on_chunk(index)
-                    if should_stop():
-                        raise AudioStopped()
-            except BaseException:
-                for pending in futures:
-                    pending.cancel()
-                raise
-        return results
 
     @staticmethod
     def _write_wav(path: Path, parts: list[bytes], rate: int) -> float:
@@ -837,3 +880,101 @@ class AudioJob:
             LOGGER.error("Audiobook crashed: %s: %s", type(exc).__name__, redact(exc), exc_info=True)
         finally:
             self.finished_at = time.time()
+
+
+# --------------------------------------------------------------------------------------
+# MP3 (about ten times smaller than WAV: quick to play and download, and the format audiobook stores expect)
+# --------------------------------------------------------------------------------------
+MP3_KBPS = 64  # plenty for a single narrator's voice
+
+
+def mp3_available() -> bool:
+    try:
+        import lameenc  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def encode_mp3(pcm: bytes, rate: int, target: Path, kbps: int = MP3_KBPS) -> Path | None:
+    """Write 16-bit mono PCM as an MP3 file. ``None`` when the encoder (``lameenc``) is not installed."""
+    try:
+        import lameenc
+    except ImportError:
+        return None
+    encoder = lameenc.Encoder()
+    encoder.set_bit_rate(kbps)
+    encoder.set_in_sample_rate(rate)
+    encoder.set_channels(1)
+    encoder.set_quality(5)
+    temp = target.with_name(target.stem + ".tmp.mp3")
+    temp.write_bytes(bytes(encoder.encode(pcm)) + bytes(encoder.flush()))
+    temp.replace(target)
+    return target
+
+
+def _encode_wavs(paths: list[Path], target: Path, pause_seconds: float = 0.0, kbps: int = MP3_KBPS) -> Path | None:
+    try:
+        import lameenc
+    except ImportError:
+        return None
+    if not paths:
+        return None
+    with wave.open(str(paths[0]), "rb") as first:
+        rate = first.getframerate()
+    encoder = lameenc.Encoder()
+    encoder.set_bit_rate(kbps)
+    encoder.set_in_sample_rate(rate)
+    encoder.set_channels(1)
+    encoder.set_quality(5)
+    temp = target.with_name(target.stem + ".tmp.mp3")
+    silence = b"\x00\x00" * int(rate * pause_seconds)
+    with temp.open("wb") as out:
+        for index, path in enumerate(paths):
+            with wave.open(str(path), "rb") as part:
+                if part.getnchannels() != 1 or part.getsampwidth() != 2 or part.getframerate() != rate:
+                    raise AudioError("The audio sections do not share one format, so they cannot be joined.")
+                if index and silence:
+                    out.write(bytes(encoder.encode(silence)))
+                while True:
+                    frames = part.readframes(65536)
+                    if not frames:
+                        break
+                    out.write(bytes(encoder.encode(frames)))
+        out.write(bytes(encoder.flush()))
+    temp.replace(target)
+    return target
+
+
+def wav_to_mp3(wav_path: Path) -> Path | None:
+    """MP3 next to a WAV file (made once, then reused while the WAV is unchanged)."""
+    target = wav_path.with_suffix(".mp3")
+    if target.exists() and target.stat().st_size > 0 and target.stat().st_mtime >= wav_path.stat().st_mtime:
+        return target
+    return _encode_wavs([wav_path], target)
+
+
+def merge_mp3(folder: Path, pause_seconds: float = 1.0) -> Path | None:
+    """All narrated sections in reading order as one MP3. It joins the sections' own MP3 files (made once each), so it is quick even for a long book."""
+    files = existing_audio(folder)
+    if not files or not mp3_available():
+        return None
+    target = folder / "full_audiobook.mp3"
+    newest = max(item.path.stat().st_mtime for item in files)
+    if target.exists() and target.stat().st_size > 0 and target.stat().st_mtime >= newest:
+        return target
+    parts = [wav_to_mp3(item.path) for item in files]
+    if any(part is None for part in parts):
+        return None
+    with wave.open(str(files[0].path), "rb") as first:
+        rate = first.getframerate()
+    gap = encode_mp3(b"\x00\x00" * int(rate * pause_seconds), rate, folder / "pause.mp3") if pause_seconds > 0 else None
+    pause = gap.read_bytes() if gap else b""
+    temp = target.with_name(target.stem + ".tmp.mp3")
+    with temp.open("wb") as out:
+        for index, part in enumerate(parts):
+            if index:
+                out.write(pause)
+            out.write(part.read_bytes())  # type: ignore[union-attr]
+    temp.replace(target)
+    return target

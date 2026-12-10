@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 import wave
 from pathlib import Path
 
@@ -27,8 +28,21 @@ from services.audio_book import (
     language_code_for,
     make_engine,
     merge_audio,
+    merge_mp3,
+    mp3_available,
     split_for_speech,
     voices_for,
+    wav_to_mp3,
+)
+from services.audio_sample import (
+    SAMPLE_MAX_SECONDS,
+    build_script,
+    default_source,
+    excerpt_from,
+    render_sample,
+    sample_candidates,
+    saved_sample,
+    write_teaser,
 )
 from services.audio_from_file import (
     ACCEPTED_TYPES,
@@ -85,7 +99,7 @@ def _start(project: BookProject, include_front: bool, include_back: bool, voice:
         code,
         sections,
         voice=voice,
-        workers=settings.workers,
+        workers=settings.effective_workers,
     )
     job = AudioJob(builder)
     job.start()
@@ -134,39 +148,135 @@ def _library(project: BookProject) -> None:
     _library_for(_folder(project), _file_stem(project))
 
 
+def _safe_name(text: str) -> str:
+    return re.sub(r'[\\/:*?"<>|\r\n]+', "", text).strip()[:80] or "audio"
+
+
+# Downloads are prepared only when the button is clicked. Joining a whole book (hundreds of MB as WAV) on every page render made the page
+# slow and let the browser's download link expire before it was used.
+def _wav_bytes_of(path: Path) -> bytes:
+    return path.read_bytes()
+
+
+def _mp3_bytes_of(path: Path) -> bytes:
+    made = wav_to_mp3(path)
+    return (made or path).read_bytes()
+
+
+def _full_wav_bytes(folder: Path) -> bytes:
+    full = merge_audio(folder)
+    return full.path.read_bytes() if full else b""
+
+
+def _full_mp3_bytes(folder: Path) -> bytes:
+    made = merge_mp3(folder)
+    return made.read_bytes() if made else b""
+
+
 def _library_for(folder: Path, stem: str, markers: bool = False) -> None:
     files = existing_audio(folder)
     if not files:
         return
     st.markdown("##### Listen and download")
     total = sum(item.seconds for item in files)
-    st.caption(f"{len(files)} sections, about {_clock(total)} in total. Download the whole audiobook as one file, or a single section.")
-    full = None
-    with guarded("Joining the audio sections"):
-        full = merge_audio(folder)
-    if full is not None:
-        size_mb = full.path.stat().st_size / 1_048_576
-        st.download_button(
-            f"⬇️ Download full audiobook (WAV, {_clock(full.seconds)}, {size_mb:.0f} MB)",
-            full.path.read_bytes(),
-            file_name=f"{stem}_audiobook.wav",
-            mime="audio/wav",
-            type="primary",
-            key="ab_dl_full",
-            width="stretch",
+    st.caption(f"{len(files)} sections, about {_clock(total)} in total. MP3 files are small and quick; WAV files are large studio-quality copies.")
+    mp3 = mp3_available()
+    name = _safe_name(stem)
+    columns = st.columns(2 if mp3 else 1)
+    if mp3:
+        columns[0].download_button(
+            f"⬇️ Full audiobook (MP3, {_clock(total)})", data=lambda: _full_mp3_bytes(folder), file_name=f"{name}_audiobook.mp3", mime="audio/mpeg",
+            type="primary", on_click="ignore", key="ab_dl_full_mp3", width="stretch",
         )
+    columns[-1].download_button(
+        "⬇️ Full audiobook (WAV, large)", data=lambda: _full_wav_bytes(folder), file_name=f"{name}_audiobook.wav", mime="audio/wav",
+        type="secondary" if mp3 else "primary", on_click="ignore", key="ab_dl_full", width="stretch",
+    )
+    st.caption("The full file is joined at the moment you click, so on a long book the download starts after a short wait.")
     if markers:
-        st.download_button("⬇️ Download chapter list with times (TXT)", chapter_markers(files), file_name=f"{stem}_chapters.txt", mime="text/plain", key="ab_dl_markers")
+        st.download_button("⬇️ Chapter list with start times (TXT)", chapter_markers(files), file_name=f"{name}_chapters.txt", mime="text/plain", on_click="ignore", key="ab_dl_markers")
     st.dataframe(
         [{"Section": item.title, "Length": _clock(item.seconds), "Size (MB)": round(item.path.stat().st_size / 1_048_576, 1)} for item in files],
         hide_index=True,
         width="stretch",
     )
     chosen = st.selectbox("Play a section", files, format_func=lambda item: item.title, key="ab_play")
-    data = chosen.path.read_bytes()
-    st.audio(data, format="audio/wav")
-    st.download_button("⬇️ Download this section (WAV)", data, file_name=f"{chosen.key}.wav", mime="audio/wav", key=f"ab_dl_{chosen.key}")
+    with guarded("Preparing the player"):
+        st.audio(_mp3_bytes_of(chosen.path) if mp3 else _wav_bytes_of(chosen.path), format="audio/mpeg" if mp3 else "audio/wav")
+    index = files.index(chosen) + 1
+    label = _safe_name(f"{index:02d} - {chosen.title}")
+    c1, c2 = st.columns(2) if mp3 else (st.container(), st.container())
+    if mp3:
+        c1.download_button("⬇️ This section (MP3)", data=lambda p=chosen.path: _mp3_bytes_of(p), file_name=f"{label}.mp3", mime="audio/mpeg",
+                           on_click="ignore", key=f"ab_dl_{chosen.key}_mp3", width="stretch")
+    c2.download_button("⬇️ This section (WAV)", data=lambda p=chosen.path: _wav_bytes_of(p), file_name=f"{label}.wav", mime="audio/wav",
+                       on_click="ignore", key=f"ab_dl_{chosen.key}", width="stretch")
 
+
+def _sample_card(
+    key: str, folder: Path, title: str, author: str, genre: str, style: str, language: str, code: str,
+    sections: list, engine_factory, settings,
+) -> None:
+    """The listening sample shoppers hear before buying: title and author, a short hook, the real opening of the book, a closing line."""
+    st.markdown("##### 🎧 Listening sample (under 6 minutes)")
+    st.caption(
+        "Most people decide to buy after hearing a sample. It plays the title and author, a short spoken hook, the real opening of your book "
+        f"and a closing line, and it is always under {SAMPLE_MAX_SECONDS // 60} minutes {SAMPLE_MAX_SECONDS % 60:02d} seconds."
+    )
+    options = sample_candidates(sections)
+    if not options:
+        st.info("Create the audiobook sections first; the sample is made from the opening of your book.")
+        return
+    default = default_source(sections)
+    source = st.selectbox("The sample starts at", options, index=options.index(default) if default in options else 0,
+                          format_func=lambda i: sections[i].title, key=f"{key}_src")
+    use_hook = st.checkbox("Open with a short spoken hook (written by AI from your book)", value=True, key=f"{key}_use")
+    hook_key = f"{key}_hook"
+    st.session_state.setdefault(hook_key, "")
+    pending_hook = st.session_state.pop(f"{hook_key}_pending", None)  # a hook written during the last run, applied before the box is drawn
+    if pending_hook:
+        st.session_state[hook_key] = pending_hook
+
+    def write_hook() -> str:
+        excerpt = excerpt_from(sections[source].text, 450)
+        return write_teaser(NvidiaClient(), title, author, genre, language, style, excerpt)
+
+    if use_hook:
+        if st.button("✨ Write the hook with AI", key=f"{key}_write"):
+            with guarded("Writing the hook"), st.spinner("Writing the hook…"):
+                hook = write_hook()
+                if hook:
+                    st.session_state[hook_key] = hook
+                else:
+                    st.warning("The AI could not write a hook this time. You can type your own, or make the sample without one.")
+        st.text_area("Hook (read aloud after the title; edit it freely)", key=hook_key, height=100, max_chars=400)
+    if st.button("🎧 Create sample", type="primary", key=f"{key}_make", width="stretch"):
+        done = False
+        with guarded("Creating the sample"):
+            bar = st.progress(0.0, text="Starting…")
+            hook = st.session_state.get(hook_key, "").strip() if use_hook else ""
+            if use_hook and not hook:
+                bar.progress(0.02, text="Writing the hook…")
+                hook = write_hook()
+                st.session_state[f"{hook_key}_pending"] = hook
+            script = build_script(title, author, language, sections, source, hook)
+            render_sample(engine_factory(), code, script, folder, workers=settings.effective_workers,
+                          progress=lambda fraction, message: bar.progress(min(max(fraction, 0.0), 1.0), text=message))
+            done = True
+        if done:
+            st.rerun()
+    saved = saved_sample(folder)
+    if saved is not None:
+        st.success(f"Sample ready: {_clock(saved.seconds)} (under 6 minutes).")
+        use_mp3 = saved.mp3_path is not None
+        st.audio((saved.mp3_path or saved.wav_path).read_bytes(), format="audio/mpeg" if use_mp3 else "audio/wav")
+        d1, d2 = st.columns(2) if use_mp3 else (st.container(), st.container())
+        stem = _safe_name(title)
+        if use_mp3:
+            d1.download_button("⬇️ Sample (MP3)", data=lambda: saved.mp3_path.read_bytes(), file_name=f"{stem}_sample.mp3", mime="audio/mpeg",
+                               on_click="ignore", key=f"{key}_dl_mp3", width="stretch")
+        d2.download_button("⬇️ Sample (WAV)", data=lambda: saved.wav_path.read_bytes(), file_name=f"{stem}_sample.wav", mime="audio/wav",
+                           on_click="ignore", key=f"{key}_dl_wav", width="stretch")
 
 def render() -> None:
     project = current_project()
@@ -240,7 +350,7 @@ def _render_written_book(project: BookProject | None) -> None:
     m1.metric("Sections", len(sections))
     m2.metric("Words", f"{words:,}")
     m3.metric("Audio length", f"~{_clock(words / _WORDS_PER_MINUTE * 60)}")
-    st.caption(f"The text is spoken in {parts:,} short parts ({settings.workers} at a time). Long books take a while; progress is saved after every section.")
+    st.caption(f"The text is spoken in {parts:,} short parts ({settings.effective_workers} at a time). Long books take a while; progress is saved after every section.")
 
     have_audio = bool(existing_audio(_folder(project)))
     label = "🎧 Continue / update audiobook" if have_audio else "🎧 Create audiobook"
@@ -251,6 +361,12 @@ def _render_written_book(project: BookProject | None) -> None:
         if started:
             st.rerun()
 
+    if sections:
+        bi = project.book_input
+        _sample_card(
+            "abs", audio_dir(get_storage().project_dir(project.project_id)) / "sample", plan.title, plan.author, bi.effective_book_type,
+            bi.tone or "natural", plan.language, code, sections, lambda: make_engine(settings, voice=voice), settings,
+        )
     _library(project)
 
 
@@ -386,7 +502,7 @@ def _render_upload() -> None:
     m1.metric("Sections", len(sections))
     m2.metric("Words", f"{words:,}")
     m3.metric("Audio length", f"~{_clock(words / WORDS_PER_MINUTE * 60)}")
-    st.caption(f"The text is spoken in {parts:,} short parts ({settings.workers} at a time). A whole book takes a while; progress is saved after every section.")
+    st.caption(f"The text is spoken in {parts:,} short parts ({settings.effective_workers} at a time). A whole book takes a while; progress is saved after every section.")
 
     have_audio = bool(existing_audio(folder / "audio"))
     label = "🎧 Continue / update audiobook" if have_audio else "🎧 Create audiobook"
@@ -394,7 +510,7 @@ def _render_upload() -> None:
         with guarded("Starting the audiobook"):
             plan.info = chosen
             _save_plan(folder, plan)
-            builder = AudiobookBuilder(None, folder / "audio", NvidiaTTS(settings, voice=voice), code, sections, voice=voice, workers=settings.workers)  # type: ignore[arg-type]
+            builder = AudiobookBuilder(None, folder / "audio", NvidiaTTS(settings, voice=voice), code, sections, voice=voice, workers=settings.effective_workers)  # type: ignore[arg-type]
             new_job = AudioJob(builder)
             new_job.start()
             _audio_registry()[registry_key] = new_job
@@ -405,5 +521,10 @@ def _render_upload() -> None:
         (folder / "plan.json").unlink(missing_ok=True)
         st.rerun()
 
+    if sections:
+        _sample_card(
+            f"afs_{sha}", folder / "sample", title.strip(), author.strip(), genre, GENRE_STYLE.get(genre, "natural"), language, code, sections,
+            lambda: NvidiaTTS(settings, voice=voice), settings,
+        )
     stem = "".join(ch if ch.isalnum() else "_" for ch in (title or "book")).strip("_")[:60] or "book"
     _library_for(folder / "audio", stem, markers=True)
