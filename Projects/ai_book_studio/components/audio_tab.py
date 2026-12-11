@@ -424,6 +424,26 @@ def _sample_text(plan: AudioBookPlan) -> str:
     return speakable_text(plan.sections[0].text)[:300] if plan.sections else "Hello, this is how your audiobook will sound."
 
 
+def _saved_audiobooks() -> list[tuple[str, str, AudioBookPlan]]:
+    """This user's audiobooks on disk, newest first: (id, label, plan). The label says how far each one has got."""
+    root = ROOT_DIR / "data" / "audiobooks" / owner_id()
+    found = []
+    if root.is_dir():
+        for folder in root.iterdir():
+            plan = _load_plan(folder) if folder.is_dir() else None
+            if plan is not None:
+                found.append((folder.stat().st_mtime, folder.name, plan, folder))
+    found.sort(key=lambda item: item[0], reverse=True)
+    out = []
+    for _time, sha, plan, folder in found:
+        done = len(existing_audio(folder / "audio"))
+        total = len([s for s in plan.sections if s.words])
+        job = _audio_registry().get(f"file:{owner_id()}:{sha}")
+        state = "narrating now" if job is not None and job.running else (f"{done} of {total + 2} parts narrated" if done else "not narrated yet")
+        out.append((sha, f"{plan.info.title or plan.name}  ·  {state}", plan))
+    return out
+
+
 def _render_upload() -> None:
     settings = get_tts_settings()
     st.markdown(
@@ -435,13 +455,37 @@ def _render_upload() -> None:
         st.markdown(pill("Speech not configured", "warn"), unsafe_allow_html=True)
         st.info("Add your NVIDIA key to `.streamlit/secrets.toml` as `NVIDIA_API_KEY` (or set it as an environment variable), then reload. It reads the book and speaks it.")
         return
-    uploaded = st.file_uploader("Your ebook", type=list(ACCEPTED_TYPES), key="af_file", help="PDF, Word (.docx) or text. Up to 50 MB.")
-    if uploaded is None:
-        st.caption("Scanned books are fine too: pages that are only pictures are read with Nemotron vision.")
+    if cloud.is_restoring(owner_id()):
+        st.info("Your saved work is being restored from the cloud copy. This page updates by itself when it is done.")
         return
-    data = uploaded.getvalue()
-    sha = hashlib.sha256(data).hexdigest()[:16]
-    folder = _upload_folder(sha)
+    saved = _saved_audiobooks()
+    uploaded = st.file_uploader(
+        "Add an ebook" if saved else "Your ebook", type=list(ACCEPTED_TYPES), key="af_file", help="PDF, Word (.docx) or text. Up to 50 MB.",
+    )
+    data = uploaded.getvalue() if uploaded is not None else b""
+    sha = hashlib.sha256(data).hexdigest()[:16] if uploaded is not None else ""
+    if uploaded is None or any(item[0] == sha for item in saved):
+        # Saved audiobooks stay here whatever happens to the browser page (a closed tab, a sleeping laptop, a reconnect): no need to upload again.
+        if not saved:
+            st.caption("Scanned books are fine too: pages that are only pictures are read with Nemotron vision.")
+            return
+        running_now = next((key.rsplit(":", 1)[1] for key, job in _audio_registry().items() if key.startswith(f"file:{owner_id()}:") and job.running), "")
+        ids = [item[0] for item in saved]
+        if sha in ids and st.session_state.get("af_last_upload") != sha:  # a file was just added: show it (but let the user switch afterwards)
+            st.session_state["af_saved"] = sha
+            st.session_state["af_last_upload"] = sha
+        elif running_now in ids and "af_saved" not in st.session_state:
+            st.session_state["af_saved"] = running_now
+        sha = st.selectbox(
+            "Your audiobooks", ids, key="af_saved", format_func=lambda i: next(label for key, label, _plan in saved if key == i),
+            help="Everything you have started is saved here, with its finished chapters.",
+        )
+        plan_loaded = next(item[2] for item in saved if item[0] == sha)
+        folder = _upload_folder(sha)
+        name = plan_loaded.name
+    else:
+        folder = _upload_folder(sha)
+        name = uploaded.name
     registry_key = f"file:{owner_id()}:{sha}"
     job = _audio_registry().get(registry_key)
     if job is not None and not job.running and not job.handled:
@@ -449,13 +493,9 @@ def _render_upload() -> None:
     if job is not None and (job.running or not job.handled):
         st.fragment(run_every=2 if job.running else None)(_live_body)(job)
     running = bool(job and job.running)
-
-    if cloud.is_restoring(owner_id()):
-        st.info("Your saved work is being restored from the cloud copy. This page updates by itself when it is done.")
-        return
     plan = _load_plan(folder)
     if plan is None:
-        st.caption(f"{uploaded.name} · {len(data) / 1_048_576:.1f} MB")
+        st.caption(f"{name} · {len(data) / 1_048_576:.1f} MB")
         if st.button("📚 Read my book", type="primary", width="stretch", key="af_read"):
             bar = st.progress(0.0, text="Starting…")
 
@@ -464,7 +504,7 @@ def _render_upload() -> None:
 
             ok = False
             with guarded("Reading the book"):
-                new_plan = prepare_audiobook(uploaded.name, data, NvidiaClient(), progress)
+                new_plan = prepare_audiobook(name, data, NvidiaClient(), progress)
                 _save_plan(folder, new_plan)
                 ok = True
             if ok:

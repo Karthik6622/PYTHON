@@ -8,15 +8,13 @@ import streamlit as st
 
 import config
 from components.state import get_storage
-from services.cloud_store import GitHubStore, get_cloud_settings
+from services.cloud_store import CloudSettings, GitHubStore, get_cloud_settings
 from services.cloud_sync import CloudSync, SyncManager
 
 
 @st.cache_resource
-def manager() -> SyncManager:
-    settings = get_cloud_settings()
-    if not settings.enabled:
-        return SyncManager(None)
+def _build(token: str, repo: str, branch: str, base: str) -> SyncManager:
+    settings = CloudSettings(token=token, repo=repo, branch=branch, base=base)
     storage = get_storage()
     sync = CloudSync(
         GitHubStore(settings),
@@ -29,6 +27,16 @@ def manager() -> SyncManager:
     )
     return SyncManager(sync)
 
+
+_OFF = SyncManager(None)
+
+
+def manager() -> SyncManager:
+    """Read the settings on every run, so adding the token later switches the backup on without a stale "off" being remembered."""
+    settings = get_cloud_settings()
+    if not settings.enabled:
+        return _OFF
+    return _build(settings.token, settings.repo, settings.branch, settings.base)
 
 def startup() -> None:
     """Before sign-in: a server with an empty disk gets its accounts and login sessions back."""
