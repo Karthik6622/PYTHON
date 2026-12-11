@@ -13,6 +13,7 @@ st.set_page_config(page_title=APP_NAME, page_icon=APP_ICON, layout="wide", initi
 load_dotenv(ROOT_DIR / ".env")
 
 from components import audio_tab, chapters_tab, coloring_tab, create_tab, export_tab, images_tab, plan_tab, preview_tab  # noqa: E402
+from components import cloud  # noqa: E402
 from components.auth_session import current_user, require_login, sign_out  # noqa: E402
 from components.progress_panel import render_sidebar_status  # noqa: E402
 from components.identity import adopt_legacy_books, owner_id, remember_browser  # noqa: E402
@@ -79,6 +80,7 @@ def render_sidebar() -> None:
         )
         if st.button("Log out", key="sb_logout", width="stretch"):
             sign_out()
+        cloud.render_status(owner_id())
 
         st.divider()
         st.markdown("### Generation status")
@@ -113,10 +115,12 @@ def render_sidebar() -> None:
 
 def main() -> None:
     setup_logging()
+    cloud.startup()  # a server with an empty disk gets its accounts back before anyone signs in
     if not require_login():
         st.stop()
     init_state()
     remember_browser()
+    cloud.attach(owner_id())  # restore this user's saved work once, then keep it backed up
     adopt_legacy_books(get_storage())
     apply_styles()
     finalize_job()

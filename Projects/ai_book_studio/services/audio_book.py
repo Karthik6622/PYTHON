@@ -29,6 +29,7 @@ import requests
 
 from config import NVIDIA_TTS_SAMPLE_RATE, POLLINATIONS_TTS_URL, TTS_SAMPLE_RATE, TTSSettings
 from models.book_models import BookProject
+from services.keep_awake import keep_awake
 from utils.retry_utils import AIBookError, call_with_retries, redact
 from utils.text_utils import chapter_label, label
 
@@ -615,9 +616,12 @@ def existing_audio(folder: Path) -> list[AudioFile]:
     manifest = _read_manifest(folder)
     found = []
     for key, entry in sorted(manifest.items(), key=lambda item: item[0]):
-        path = folder / f"{key}.wav"
-        if isinstance(entry, dict) and path.exists() and path.stat().st_size > 0:
-            found.append(AudioFile(key, str(entry.get("title", key)), path, float(entry.get("seconds", 0.0))))
+        if not isinstance(entry, dict):
+            continue
+        for path in (folder / f"{key}.wav", folder / f"{key}.mp3"):  # the MP3 alone is what comes back from the cloud copy
+            if path.exists() and path.stat().st_size > 0:
+                found.append(AudioFile(key, str(entry.get("title", key)), path, float(entry.get("seconds", 0.0))))
+                break
     return found
 
 
@@ -627,8 +631,8 @@ FULL_AUDIO_NAME = "full_audiobook.wav"
 def merge_audio(folder: Path, pause_seconds: float = 1.0) -> AudioFile | None:
     """Join all narrated sections, in reading order, into one WAV file (rebuilt only when a section changed)."""
     files = existing_audio(folder)
-    if not files:
-        return None
+    if not files or any(item.path.suffix.lower() != ".wav" for item in files):
+        return None  # sections restored from the cloud copy exist as MP3 only; the full MP3 is still available
     target = folder / FULL_AUDIO_NAME
     newest = max(item.path.stat().st_mtime for item in files)
     if target.exists() and target.stat().st_size > 0 and target.stat().st_mtime >= newest:
@@ -713,8 +717,9 @@ class AudiobookBuilder:
             digest = hashlib.sha256(json.dumps([self.voice, self.language_code, chunks], ensure_ascii=False).encode("utf-8")).hexdigest()
             path = self.folder / f"{section.key}.wav"
             entry = manifest.get(section.key)
-            cached = isinstance(entry, dict) and entry.get("sha") == digest and path.exists() and path.stat().st_size > 0
-            entries.append((section, chunks, digest, path, entry if cached else None))
+            have = next((c for c in (path, path.with_suffix(".mp3")) if c.exists() and c.stat().st_size > 0), None)  # WAV, or MP3 restored from the cloud
+            cached = isinstance(entry, dict) and entry.get("sha") == digest and have is not None
+            entries.append((section, chunks, digest, have if cached else path, entry if cached else None))
         tasks = iter([(section.key, number, chunk) for section, chunks, _, _, cached in entries if cached is None for number, chunk in enumerate(chunks)])
         window = max(self.workers * 3, 4)  # pieces in flight or waiting, so memory stays small however long the book is
         pending: deque = deque()
@@ -750,7 +755,7 @@ class AudiobookBuilder:
                             raise AudioStopped()
                     seconds = self._write_wav(path, parts, int(getattr(self.engine, "sample_rate", TTS_SAMPLE_RATE)))
                     path.with_suffix(".mp3").unlink(missing_ok=True)  # an older MP3 of this section would be out of date
-                    manifest[section.key] = {"title": section.title, "sha": digest, "seconds": seconds}
+                    manifest[section.key] = {"title": section.title, "sha": digest, "seconds": seconds, "rate": int(getattr(self.engine, "sample_rate", TTS_SAMPLE_RATE))}
                     _manifest_path(self.folder).write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
                     files.append(AudioFile(section.key, section.title, path, seconds))
                     self._drop_parts(section.key)
@@ -868,7 +873,8 @@ class AudioJob:
 
     def _run(self) -> None:
         try:
-            self.summary = self.builder.build(self._on_progress, self._stop.is_set)
+            with keep_awake():  # a sleeping laptop would pause the narration
+                self.summary = self.builder.build(self._on_progress, self._stop.is_set)
         except AudioStopped:
             self.stopped = True
             self._on_progress(self.fraction, "Stopped. Finished sections are saved.")
@@ -947,7 +953,9 @@ def _encode_wavs(paths: list[Path], target: Path, pause_seconds: float = 0.0, kb
 
 
 def wav_to_mp3(wav_path: Path) -> Path | None:
-    """MP3 next to a WAV file (made once, then reused while the WAV is unchanged)."""
+    """MP3 next to a WAV file (made once, then reused while the WAV is unchanged). An MP3 path is returned as it is."""
+    if wav_path.suffix.lower() == ".mp3":
+        return wav_path
     target = wav_path.with_suffix(".mp3")
     if target.exists() and target.stat().st_size > 0 and target.stat().st_mtime >= wav_path.stat().st_mtime:
         return target
@@ -966,8 +974,10 @@ def merge_mp3(folder: Path, pause_seconds: float = 1.0) -> Path | None:
     parts = [wav_to_mp3(item.path) for item in files]
     if any(part is None for part in parts):
         return None
-    with wave.open(str(files[0].path), "rb") as first:
-        rate = first.getframerate()
+    rate = int(_read_manifest(folder).get(files[0].key, {}).get("rate", 0)) or NVIDIA_TTS_SAMPLE_RATE
+    if files[0].path.suffix.lower() == ".wav":
+        with wave.open(str(files[0].path), "rb") as first:
+            rate = first.getframerate()
     gap = encode_mp3(b"\x00\x00" * int(rate * pause_seconds), rate, folder / "pause.mp3") if pause_seconds > 0 else None
     pause = gap.read_bytes() if gap else b""
     temp = target.with_name(target.stem + ".tmp.mp3")

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import streamlit as st
 
+from components import cloud
 from components.identity import owner_id
 from components.state import current_project, get_storage, guarded, job_running
 from components.styles import pill
@@ -181,17 +182,19 @@ def _library_for(folder: Path, stem: str, markers: bool = False) -> None:
     total = sum(item.seconds for item in files)
     st.caption(f"{len(files)} sections, about {_clock(total)} in total. MP3 files are small and quick; WAV files are large studio-quality copies.")
     mp3 = mp3_available()
+    all_wav = all(item.path.suffix.lower() == ".wav" for item in files)  # sections restored from the cloud copy exist as MP3 only
     name = _safe_name(stem)
-    columns = st.columns(2 if mp3 else 1)
+    columns = st.columns(2 if (mp3 and all_wav) else 1)
     if mp3:
         columns[0].download_button(
             f"⬇️ Full audiobook (MP3, {_clock(total)})", data=lambda: _full_mp3_bytes(folder), file_name=f"{name}_audiobook.mp3", mime="audio/mpeg",
             type="primary", on_click="ignore", key="ab_dl_full_mp3", width="stretch",
         )
-    columns[-1].download_button(
-        "⬇️ Full audiobook (WAV, large)", data=lambda: _full_wav_bytes(folder), file_name=f"{name}_audiobook.wav", mime="audio/wav",
-        type="secondary" if mp3 else "primary", on_click="ignore", key="ab_dl_full", width="stretch",
-    )
+    if all_wav:
+        columns[-1].download_button(
+            "⬇️ Full audiobook (WAV, large)", data=lambda: _full_wav_bytes(folder), file_name=f"{name}_audiobook.wav", mime="audio/wav",
+            type="secondary" if mp3 else "primary", on_click="ignore", key="ab_dl_full", width="stretch",
+        )
     st.caption("The full file is joined at the moment you click, so on a long book the download starts after a short wait.")
     if markers:
         st.download_button("⬇️ Chapter list with start times (TXT)", chapter_markers(files), file_name=f"{name}_chapters.txt", mime="text/plain", on_click="ignore", key="ab_dl_markers")
@@ -205,12 +208,14 @@ def _library_for(folder: Path, stem: str, markers: bool = False) -> None:
         st.audio(_mp3_bytes_of(chosen.path) if mp3 else _wav_bytes_of(chosen.path), format="audio/mpeg" if mp3 else "audio/wav")
     index = files.index(chosen) + 1
     label = _safe_name(f"{index:02d} - {chosen.title}")
-    c1, c2 = st.columns(2) if mp3 else (st.container(), st.container())
+    is_wav = chosen.path.suffix.lower() == ".wav"
+    c1, c2 = st.columns(2) if (mp3 and is_wav) else (st.container(), st.container())
     if mp3:
         c1.download_button("⬇️ This section (MP3)", data=lambda p=chosen.path: _mp3_bytes_of(p), file_name=f"{label}.mp3", mime="audio/mpeg",
                            on_click="ignore", key=f"ab_dl_{chosen.key}_mp3", width="stretch")
-    c2.download_button("⬇️ This section (WAV)", data=lambda p=chosen.path: _wav_bytes_of(p), file_name=f"{label}.wav", mime="audio/wav",
-                       on_click="ignore", key=f"ab_dl_{chosen.key}", width="stretch")
+    if is_wav:
+        c2.download_button("⬇️ This section (WAV)", data=lambda p=chosen.path: _wav_bytes_of(p), file_name=f"{label}.wav", mime="audio/wav",
+                           on_click="ignore", key=f"ab_dl_{chosen.key}", width="stretch")
 
 
 def _sample_card(
@@ -270,13 +275,14 @@ def _sample_card(
         st.success(f"Sample ready: {_clock(saved.seconds)} (under 6 minutes).")
         use_mp3 = saved.mp3_path is not None
         st.audio((saved.mp3_path or saved.wav_path).read_bytes(), format="audio/mpeg" if use_mp3 else "audio/wav")
-        d1, d2 = st.columns(2) if use_mp3 else (st.container(), st.container())
+        d1, d2 = st.columns(2) if (use_mp3 and saved.wav_path) else (st.container(), st.container())
         stem = _safe_name(title)
         if use_mp3:
             d1.download_button("⬇️ Sample (MP3)", data=lambda: saved.mp3_path.read_bytes(), file_name=f"{stem}_sample.mp3", mime="audio/mpeg",
                                on_click="ignore", key=f"{key}_dl_mp3", width="stretch")
-        d2.download_button("⬇️ Sample (WAV)", data=lambda: saved.wav_path.read_bytes(), file_name=f"{stem}_sample.wav", mime="audio/wav",
-                           on_click="ignore", key=f"{key}_dl_wav", width="stretch")
+        if saved.wav_path:
+            d2.download_button("⬇️ Sample (WAV)", data=lambda: saved.wav_path.read_bytes(), file_name=f"{stem}_sample.wav", mime="audio/wav",
+                               on_click="ignore", key=f"{key}_dl_wav", width="stretch")
 
 def render() -> None:
     project = current_project()
@@ -332,6 +338,9 @@ def _render_written_book(project: BookProject | None) -> None:
         return
 
     running = bool(job and job.running)
+    if cloud.is_restoring(owner_id()):
+        st.info("Your saved audio is being restored from the cloud copy. Create or continue the audiobook when that has finished, so nothing is narrated twice.")
+        running = True
     if job_running(project):
         st.info("The book is still being generated. Create the audiobook when it has finished.")
         running = True
@@ -441,6 +450,9 @@ def _render_upload() -> None:
         st.fragment(run_every=2 if job.running else None)(_live_body)(job)
     running = bool(job and job.running)
 
+    if cloud.is_restoring(owner_id()):
+        st.info("Your saved work is being restored from the cloud copy. This page updates by itself when it is done.")
+        return
     plan = _load_plan(folder)
     if plan is None:
         st.caption(f"{uploaded.name} · {len(data) / 1_048_576:.1f} MB")

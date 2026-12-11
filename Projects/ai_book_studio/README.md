@@ -109,6 +109,22 @@ full outline, plus the summaries of earlier chapters that have already finished.
 
 **Audiobook settings.** Optional: `NVIDIA_TTS_SAMPLE_RATE` (`22050` or `44100`) and `TTS_WORKERS` (parallel requests for the other engines, 1-6). Pollinations needs `POLLINATIONS_API_KEY`; fal needs `FAL_KEY`. Each section is saved as a WAV file under the audio folder and finished sections are reused.
 
+## Cloud backup (accounts, books and audio survive restarts)
+
+On hosts with a temporary disk (or a laptop that sleeps) everything saved locally can disappear. Set these in `.streamlit/secrets.toml` (git-ignored) and the app keeps a private copy in a GitHub repository:
+
+```toml
+CLOUD_STORE_TOKEN = "github_pat_..."        # fine-grained token for ONE private repository, "Contents: Read and write"
+CLOUD_STORE_REPO  = "your-user/your-private-repo"
+# CLOUD_STORE_DIR = "ai_book_studio"         # folder inside the repository (default)
+```
+
+- **What is saved, per user** (`users/<user id>/...`): written books (plan, chapters, images, front matter, audio), uploaded-ebook reading plans, chapter MP3s, manifests and samples. Accounts and login sessions are saved in `system/users.db`.
+- **How:** local disk stays the working copy (nothing gets slower). A background thread uploads new or changed files every ~30 seconds, only what changed. WAV files, scratch pieces and exports are not uploaded (MP3 is the durable audio, about 5x smaller; exports can be made again).
+- **Restore:** a fresh server brings the accounts back before sign-in, and each user's files when they sign in (the sidebar shows progress). Files already on the disk are never overwritten. "Continue" then skips every chapter that is already narrated, even if only its MP3 came back.
+- **Safe by design:** an empty server can never wipe the cloud copy (the app only deletes cloud files when a user deletes a project), cloud paths are validated, and the token is never logged or committed.
+- **Limits:** files over 40 MB stay local only; GitHub is not built for very large media, so for many users or very long books use a storage bucket instead.
+- **Staying awake:** while an audiobook is being narrated on Windows the app asks the computer not to sleep (the screen may still turn off).
 ## 8. Nemotron settings
 
 Streaming is always on. Only the answer text is kept; reasoning text is discarded. Thinking is off by default for speed and cost:

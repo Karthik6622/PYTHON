@@ -426,6 +426,9 @@ def delete_project(project_id: str) -> None:
     except (AIBookError, OSError) as exc:
         flash(f"The project could not be deleted: {redact(exc)}", "error")
         return
+    from components import cloud  # a deleted project must not come back from the cloud copy
+
+    cloud.forget_project(owner_id(), project_id)
     st.session_state["sb_confirm_delete"] = False
     new_book()
     flash("The saved project was deleted.", "success")

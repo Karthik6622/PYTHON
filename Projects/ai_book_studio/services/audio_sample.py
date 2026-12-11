@@ -62,7 +62,7 @@ class SampleScript:
 
 @dataclass
 class SampleResult:
-    wav_path: Path
+    wav_path: Path | None  # None when only the MP3 exists (restored from the cloud copy)
     mp3_path: Path | None
     seconds: float
 
@@ -246,12 +246,13 @@ def render_sample(
 
 
 def saved_sample(folder: Path) -> SampleResult | None:
-    wav = folder / "sample.wav"
+    wav, mp3 = folder / "sample.wav", folder / "sample.mp3"
     try:
         seconds = float(json.loads((folder / "sample.json").read_text(encoding="utf-8"))["seconds"])
     except (OSError, ValueError, KeyError):
         return None
-    if not wav.exists() or wav.stat().st_size == 0:
+    has_wav = wav.exists() and wav.stat().st_size > 0
+    has_mp3 = mp3.exists() and mp3.stat().st_size > 0
+    if not has_wav and not has_mp3:
         return None
-    mp3 = folder / "sample.mp3"
-    return SampleResult(wav, mp3 if mp3.exists() else None, seconds)
+    return SampleResult(wav if has_wav else None, mp3 if has_mp3 else None, seconds)
