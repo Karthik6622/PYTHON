@@ -139,7 +139,7 @@ def test_mp3_files_are_small_and_joined_in_order(tmp_path):
 
     (tmp_path / "manifest.json").write_text(json.dumps({"000_a": {"title": "A", "seconds": 3.0}, "001_b": {"title": "B", "seconds": 3.0}}))
     one = wav_to_mp3(tmp_path / "000_a.wav")
-    assert one and 0 < one.stat().st_size < (tmp_path / "000_a.wav").stat().st_size / 5
+    assert one and 0 < one.stat().st_size < (tmp_path / "000_a.wav").stat().st_size / 2
     both = merge_mp3(tmp_path)
     assert both and both.stat().st_size > one.stat().st_size
     head = encode_mp3(pcm, RATE, tmp_path / "x.mp3").read_bytes()

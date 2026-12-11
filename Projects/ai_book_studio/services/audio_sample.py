@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from config import TTS_SAMPLE_RATE
-from services.audio_book import MAX_CHARS, PAUSE_SECONDS, AudioSection, encode_mp3, split_for_speech
+from services.audio_book import MAX_CHARS, PAUSE_SECONDS, AudioSection, encode_mp3, mp3_meets_spec, split_for_speech, wav_to_mp3
 from services.audio_from_file import _CREDITS
 from utils.retry_utils import redact
 from utils.text_utils import count_words
@@ -253,6 +253,9 @@ def saved_sample(folder: Path) -> SampleResult | None:
         return None
     has_wav = wav.exists() and wav.stat().st_size > 0
     has_mp3 = mp3.exists() and mp3.stat().st_size > 0
+    if has_wav and has_mp3 and not mp3_meets_spec(mp3):  # an older sample (22 kHz / 64 kbps) that stores reject
+        mp3.unlink(missing_ok=True)
+        has_mp3 = wav_to_mp3(wav) is not None
     if not has_wav and not has_mp3:
         return None
     return SampleResult(wav if has_wav else None, mp3 if has_mp3 else None, seconds)

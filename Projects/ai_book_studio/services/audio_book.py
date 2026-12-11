@@ -891,7 +891,8 @@ class AudioJob:
 # --------------------------------------------------------------------------------------
 # MP3 (about ten times smaller than WAV: quick to play and download, and the format audiobook stores expect)
 # --------------------------------------------------------------------------------------
-MP3_KBPS = 64  # plenty for a single narrator's voice
+MP3_KBPS = 128  # audiobook stores (Spotify, Audible, ...) require at least 128 kbps
+MP3_RATE = 44100  # ... and at least 44.1 kHz, whatever rate the speech service answers with (the encoder resamples)
 
 
 def mp3_available() -> bool:
@@ -911,6 +912,7 @@ def encode_mp3(pcm: bytes, rate: int, target: Path, kbps: int = MP3_KBPS) -> Pat
     encoder = lameenc.Encoder()
     encoder.set_bit_rate(kbps)
     encoder.set_in_sample_rate(rate)
+    encoder.set_out_sample_rate(MP3_RATE)
     encoder.set_channels(1)
     encoder.set_quality(5)
     temp = target.with_name(target.stem + ".tmp.mp3")
@@ -931,6 +933,7 @@ def _encode_wavs(paths: list[Path], target: Path, pause_seconds: float = 0.0, kb
     encoder = lameenc.Encoder()
     encoder.set_bit_rate(kbps)
     encoder.set_in_sample_rate(rate)
+    encoder.set_out_sample_rate(MP3_RATE)
     encoder.set_channels(1)
     encoder.set_quality(5)
     temp = target.with_name(target.stem + ".tmp.mp3")
@@ -952,12 +955,55 @@ def _encode_wavs(paths: list[Path], target: Path, pause_seconds: float = 0.0, kb
     return target
 
 
+MP3_BITRATES = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0)  # MPEG-1 layer 3
+MP3_RATES = (44100, 48000, 32000, 0)
+MP3_BITRATES_V2 = (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0)  # MPEG-2 / 2.5 layer 3
+
+
+def mp3_format(path: Path) -> tuple[int, int] | None:
+    """(sample rate Hz, bit rate kbps) of the first MP3 frame, or ``None`` when it cannot be read."""
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(1 << 16)
+    except OSError:
+        return None
+    start = 0
+    if head[:3] == b"ID3" and len(head) >= 10:
+        start = 10 + ((head[6] & 0x7F) << 21 | (head[7] & 0x7F) << 14 | (head[8] & 0x7F) << 7 | (head[9] & 0x7F))
+        try:
+            with path.open("rb") as handle:
+                handle.seek(start)
+                head, start = handle.read(1 << 16), 0
+        except OSError:
+            return None
+    for i in range(len(head) - 4):
+        if head[i] != 0xFF or (head[i + 1] & 0xE0) != 0xE0 or (head[i + 1] >> 1) & 3 != 1:  # frame sync, layer 3
+            continue
+        version = (head[i + 1] >> 3) & 3  # 3 = MPEG-1, 2 = MPEG-2, 0 = MPEG-2.5
+        if version == 1:
+            continue
+        index, rate_index = head[i + 2] >> 4, (head[i + 2] >> 2) & 3
+        if index in (0, 15) or rate_index == 3:
+            continue
+        if version == 3:
+            return MP3_RATES[rate_index], MP3_BITRATES[index]
+        halves = (22050, 24000, 16000)[rate_index] // (1 if version == 2 else 2)
+        return halves, MP3_BITRATES_V2[index]
+    return None
+
+
+def mp3_meets_spec(path: Path) -> bool:
+    """True when the MP3 is at least 44.1 kHz and 128 kbps (the minimum Spotify and other audiobook stores accept)."""
+    found = mp3_format(path)
+    return bool(found and found[0] >= MP3_RATE and found[1] >= MP3_KBPS)
+
+
 def wav_to_mp3(wav_path: Path) -> Path | None:
     """MP3 next to a WAV file (made once, then reused while the WAV is unchanged). An MP3 path is returned as it is."""
     if wav_path.suffix.lower() == ".mp3":
         return wav_path
     target = wav_path.with_suffix(".mp3")
-    if target.exists() and target.stat().st_size > 0 and target.stat().st_mtime >= wav_path.stat().st_mtime:
+    if target.exists() and target.stat().st_size > 0 and target.stat().st_mtime >= wav_path.stat().st_mtime and mp3_meets_spec(target):
         return target
     return _encode_wavs([wav_path], target)
 
@@ -969,10 +1015,12 @@ def merge_mp3(folder: Path, pause_seconds: float = 1.0) -> Path | None:
         return None
     target = folder / "full_audiobook.mp3"
     newest = max(item.path.stat().st_mtime for item in files)
-    if target.exists() and target.stat().st_size > 0 and target.stat().st_mtime >= newest:
+    if target.exists() and target.stat().st_size > 0 and target.stat().st_mtime >= newest and mp3_meets_spec(target):
         return target
     parts = [wav_to_mp3(item.path) for item in files]
     if any(part is None for part in parts):
+        return None
+    if not all(mp3_meets_spec(part) for part in parts):  # MP3-only sections from an older build: run tools/fix_mp3_for_spotify.py
         return None
     rate = int(_read_manifest(folder).get(files[0].key, {}).get("rate", 0)) or NVIDIA_TTS_SAMPLE_RATE
     if files[0].path.suffix.lower() == ".wav":
