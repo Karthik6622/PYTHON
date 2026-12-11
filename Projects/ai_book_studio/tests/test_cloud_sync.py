@@ -286,3 +286,14 @@ def test_a_restored_audiobook_is_continued_not_redone(tmp_path):
     summary = AudiobookBuilder(None, folder, engine, "en-US", sections, voice="Aria", workers=2).build(lambda f, m: None, lambda: False)  # type: ignore[arg-type]
     assert engine.calls == 0 and [f.title for f in summary.files] == ["Chapter 0", "Chapter 1", "Chapter 2"]
     assert merge_mp3(folder).stat().st_size > 0
+
+
+def test_deleting_an_audiobook_removes_only_that_book_from_the_cloud_copy(tmp_path):
+    remote = FakeGitHub()
+    sync, projects, data = _make(tmp_path, "a", remote)
+    _fill(projects, data)
+    sync.push_owner(OWNER)
+    assert any("/audiobooks/abcd1234abcd1234/" in name for name in remote.files)
+    assert sync.forget_audiobook(OWNER, "abcd1234abcd1234") > 0
+    assert not any("/audiobooks/" in name for name in remote.files)
+    assert any(f"/projects/{PID}/" in name for name in remote.files)

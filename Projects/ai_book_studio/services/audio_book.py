@@ -871,10 +871,35 @@ class AudioJob:
                 self.log.append(f"{time.strftime('%H:%M:%S')}  {message}")
             self.message = message
 
+    # A busy speech service (HTTP 429/5xx) is temporary. Rather than stopping the book, wait and carry on from the saved pieces,
+    # exactly what pressing Continue does, for as long as it keeps recovering.
+    AUTO_RESUMES = 40
+    RESUME_WAIT = 45.0
+
+    def _build_with_resume(self) -> AudioSummary:
+        failures = 0
+        while True:
+            before = self.fraction
+            try:
+                return self.builder.build(self._on_progress, self._stop.is_set)
+            except TransientAudioError as exc:
+                if self.fraction > before:
+                    failures = 0  # progress was made since the last stop, so this is a fresh hiccup
+                failures += 1
+                if failures > self.AUTO_RESUMES:
+                    raise
+                wait = min(self.RESUME_WAIT * min(failures, 4), 180.0)
+                LOGGER.info("Speech service busy (%s); resuming automatically in %.0f s (try %d)", redact(exc), wait, failures)
+                self._on_progress(self.fraction, f"The speech service is busy. Waiting {int(wait)} s, then carrying on by itself...")
+                deadline = time.monotonic() + wait
+                while time.monotonic() < deadline:
+                    if self._stop.wait(timeout=1.0):
+                        raise AudioStopped() from exc
+
     def _run(self) -> None:
         try:
             with keep_awake():  # a sleeping laptop would pause the narration
-                self.summary = self.builder.build(self._on_progress, self._stop.is_set)
+                self.summary = self._build_with_resume()
         except AudioStopped:
             self.stopped = True
             self._on_progress(self.fraction, "Stopped. Finished sections are saved.")

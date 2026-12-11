@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+import shutil
+import time
 import wave
 from pathlib import Path
 
@@ -444,6 +446,48 @@ def _saved_audiobooks() -> list[tuple[str, str, AudioBookPlan]]:
     return out
 
 
+def _remove_folder(folder: Path) -> bool:
+    """Delete a folder for good. True when no file is left (OneDrive can hold an empty folder for a moment after its files are gone)."""
+    for attempt in range(6):
+        shutil.rmtree(folder, ignore_errors=True)
+        if not folder.exists():
+            return True
+        time.sleep(0.5 * (attempt + 1))
+    return not any(path.is_file() for path in folder.rglob("*"))
+
+
+def _close_delete() -> None:
+    st.session_state.pop("af_confirm_delete", None)
+
+
+@st.dialog("Delete this audiobook?", on_dismiss=_close_delete)
+def _confirm_delete(sha: str, title: str) -> None:
+    st.warning(
+        f"“{title}” will be deleted permanently: its reading plan, every narrated chapter, the sample and its cloud backup. This cannot be undone."
+    )
+    cancel, confirm = st.columns(2)
+    if cancel.button("Cancel", width="stretch", key="af_del_no"):
+        _close_delete()
+        st.rerun()
+    if not confirm.button("Yes, delete permanently", type="primary", width="stretch", key="af_del_yes"):
+        return
+    owner = owner_id()
+    job = _audio_registry().get(f"file:{owner}:{sha}")
+    if job is not None and job.running:
+        st.error("This audiobook is still being narrated. Wait for it to finish or stop it first.")
+        return
+    folder = _upload_folder(sha)
+    if not _remove_folder(folder):
+        st.error("Some files could not be deleted (they may be open in another program). Close them and try again.")
+        return
+    _audio_registry().pop(f"file:{owner}:{sha}", None)
+    cloud.forget_audiobook(owner, sha)
+    for key in [k for k in st.session_state if sha in str(k) or k in ("af_saved", "af_last_upload", "af_confirm_delete")]:
+        del st.session_state[key]
+    st.session_state["af_upload_n"] = st.session_state.get("af_upload_n", 0) + 1  # a fresh, empty uploader
+    st.rerun()
+
+
 def _render_upload() -> None:
     settings = get_tts_settings()
     st.markdown(
@@ -459,9 +503,13 @@ def _render_upload() -> None:
         st.info("Your saved work is being restored from the cloud copy. This page updates by itself when it is done.")
         return
     saved = _saved_audiobooks()
-    uploaded = st.file_uploader(
-        "Add an ebook" if saved else "Your ebook", type=list(ACCEPTED_TYPES), key="af_file", help="PDF, Word (.docx) or text. Up to 50 MB.",
-    )
+    uploaded = None
+    if saved:
+        st.caption("One audiobook at a time: to start a new one, delete the current book below first.")
+    else:
+        uploaded = st.file_uploader(
+            "Your ebook", type=list(ACCEPTED_TYPES), key=f"af_file_{st.session_state.get('af_upload_n', 0)}", help="PDF, Word (.docx) or text. Up to 50 MB.",
+        )
     data = uploaded.getvalue() if uploaded is not None else b""
     sha = hashlib.sha256(data).hexdigest()[:16] if uploaded is not None else ""
     if uploaded is None or any(item[0] == sha for item in saved):
@@ -483,6 +531,11 @@ def _render_upload() -> None:
         plan_loaded = next(item[2] for item in saved if item[0] == sha)
         folder = _upload_folder(sha)
         name = plan_loaded.name
+        if st.button("🗑 Delete this book", key=f"af_delete_{sha}", disabled=any(j.running for k, j in _audio_registry().items() if k == f"file:{owner_id()}:{sha}"),
+                     help="Remove the book and all its audio for good, then start a new one."):
+            st.session_state["af_confirm_delete"] = sha
+        if st.session_state.get("af_confirm_delete") == sha:
+            _confirm_delete(sha, plan_loaded.info.title or plan_loaded.name)
     else:
         folder = _upload_folder(sha)
         name = uploaded.name

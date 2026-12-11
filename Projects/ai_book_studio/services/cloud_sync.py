@@ -260,9 +260,15 @@ class CloudSync:
 
     # ------------------------------------------------------------------ deleting a project the user deleted
     def forget_project(self, owner: str, project_id: str) -> int:
-        if not _OWNER.match(owner) or not _PROJECT.match(project_id):
+        return self._forget(owner, "projects", project_id)
+
+    def forget_audiobook(self, owner: str, book_id: str) -> int:
+        return self._forget(owner, "audiobooks", book_id)
+
+    def _forget(self, owner: str, kind: str, item_id: str) -> int:
+        if not _OWNER.match(owner) or not _PROJECT.match(item_id):
             return 0
-        prefix = f"{self.user_prefix(owner)}/projects/{project_id}"
+        prefix = f"{self.user_prefix(owner)}/{kind}/{item_id}"
         removed = 0
         for path, (sha, _size) in self.store.listing(prefix).items():
             self.store.remove(path, sha, message=f"Delete {path.rsplit('/', 1)[-1]}")
@@ -386,14 +392,20 @@ class SyncManager:
             delay = min(delay * 2, 300) if failed else self.interval  # back off while the cloud is unreachable
 
     def forget_project(self, owner: str, project_id: str) -> None:
+        self._forget("projects", owner, project_id)
+
+    def forget_audiobook(self, owner: str, book_id: str) -> None:
+        self._forget("audiobooks", owner, book_id)
+
+    def _forget(self, kind: str, owner: str, item_id: str) -> None:
         if self.sync is None:
             return
         sync = self.sync
 
         def work() -> None:
             try:
-                sync.forget_project(owner, project_id)
+                sync._forget(owner, kind, item_id)
             except (CloudError, OSError) as exc:
-                LOGGER.warning("Could not remove a deleted project from the cloud copy: %s", exc)
+                LOGGER.warning("Could not remove a deleted item from the cloud copy: %s", exc)
 
         threading.Thread(target=work, name="cloud-forget", daemon=True).start()

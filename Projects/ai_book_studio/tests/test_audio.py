@@ -335,3 +335,25 @@ def test_audio_job_completes_and_stops(storage, book_input, tmp_path):
     while stopped.running and time.time() < deadline:
         time.sleep(0.05)
     assert stopped.stopped and stopped.summary is None
+
+
+def test_job_resumes_by_itself_when_the_speech_service_is_busy():
+    from services.audio_book import AudioSummary, TransientAudioError
+
+    class Flaky:
+        calls = 0
+
+        def build(self, progress, should_stop):
+            Flaky.calls += 1
+            progress(0.1 * Flaky.calls, "working")
+            if Flaky.calls < 3:
+                raise TransientAudioError("The speech service is busy or temporarily unavailable (HTTP 429).")
+            return AudioSummary([])
+
+    class FastJob(AudioJob):
+        RESUME_WAIT = 0.01
+
+    job = FastJob(Flaky())
+    job.start()
+    job._thread.join(10)
+    assert Flaky.calls == 3 and job.error is None and job.summary is not None

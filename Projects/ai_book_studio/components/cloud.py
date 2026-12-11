@@ -55,6 +55,10 @@ def forget_project(owner: str, project_id: str) -> None:
     manager().forget_project(owner, project_id)
 
 
+def forget_audiobook(owner: str, book_id: str) -> None:
+    manager().forget_audiobook(owner, book_id)
+
+
 def kick() -> None:
     manager().kick()
 
