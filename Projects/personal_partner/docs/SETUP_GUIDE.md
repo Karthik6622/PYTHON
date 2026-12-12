@@ -6,7 +6,7 @@ This guide takes you from a fresh download to a running app. Allow about 10 minu
 
 - Python **3.11 or newer** (tested on 3.14)
 - An **NVIDIA API key** (required) from <https://build.nvidia.com>
-- Optional keys: Tavily (web search), Groq (voice), AI Horde (images), Google/GitHub OAuth (social login)
+- Optional keys: Tavily (web search), Groq (voice), GitHub (chat backup), Google/GitHub OAuth (social login)
 - Windows, macOS or Linux, and a modern browser
 
 ## 2. Install
@@ -40,7 +40,8 @@ Open `.env` and fill in your keys. Only `NVIDIA_API_KEY` is required.
 | `NVIDIA_API_KEY` | Chat, routing, image reading, speech-to-text | Yes |
 | `TAVILY_API_KEY` | Live web search | No |
 | `GROQ_API_KEY` | Speech-to-text fallback (spoken replies use `NVIDIA_API_KEY`) | No |
-| `AI_HORDE_API_KEY` | Image creation in chat | No |
+| `CLOUD_STORE_TOKEN`, `CLOUD_STORE_REPO` | Chat backup to a private GitHub repository | Recommended |
+| `ADMIN_EMAILS` | Emails that see the Admin page | No |
 | `LLM_BASE_URL` | Model endpoint (default `https://integrate.api.nvidia.com/v1`) | No |
 | `LLM_MODEL` | Chat model (default `nvidia/nemotron-3.5-bolt-e4b`) | No |
 | `LLM_TEMPERATURE` | 0 to 1 (default `0.6`) | No |
@@ -80,7 +81,7 @@ Both providers must return a verified email. A social login is linked to an exis
 | Chat | Type a message, attach files with **+**, or tap the microphone. Turn on **Speak replies** to hear answers. |
 | Chat mode | Choose Normal, Romantic, Friend or English Teacher above the chat. Each mode has its own history. |
 | New chat / recent chats | Use the sidebar. **Manage current chat** renames or deletes a chat. |
-| Pictures | Ask "generate an image of ..." (needs `AI_HORDE_API_KEY`). Pictures may take seconds to minutes. |
+| Pictures | Not offered: the assistant says so kindly and keeps chatting. |
 | Settings | Reply tone and length, topics, default mode, romantic partner style, city (used for weather). |
 | My Profile | View account details and export a conversation as Markdown. |
 | Delete account | Settings > Privacy and account data. Removes the account and all chats permanently. |
@@ -117,7 +118,7 @@ Writes use file locks and atomic replacement, so a crash does not corrupt data.
 | "API key" or authentication errors | Check `NVIDIA_API_KEY` in `.env` or `secrets.toml`. Restart the app after editing. |
 | No web results | Add `TAVILY_API_KEY`. Without it the assistant says it cannot search. |
 | Microphone or spoken replies do not work | Check `NVIDIA_API_KEY` (spoken replies) and allow microphone access in the browser. |
-| "I can't create pictures yet" | Add `AI_HORDE_API_KEY`. |
+| Spoken reply says the voice is busy | Wait a moment and tap **Speak again**; the reply text is always shown. |
 | Google or GitHub button fails | Re-check redirect URIs and that `cookie_secret` is set. |
 | Locked out after failed logins | Wait 15 minutes, or use **Forgot password**. |
 | "Could not prepare its local data folder" | Make sure the `data/` folder is writable. |

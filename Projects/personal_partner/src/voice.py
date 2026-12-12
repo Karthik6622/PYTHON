@@ -6,11 +6,15 @@ Flow: microphone audio -> transcript -> the normal Nemotron chat pipeline -> rep
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
+import random
 import re
+import threading
 import time
 import unicodedata
 import wave
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -221,8 +225,31 @@ def voice_for(preferences: dict[str, Any] | None) -> str:
     return "Aria"
 
 
+# The hosted voice service answers 429 ("busy") when several requests arrive together or the shared quota is used up.
+# So: at most two requests at once, one shared cool-down after a refusal, patient retries, and a small cache of finished replies.
+_SLOTS = threading.BoundedSemaphore(2)
+_COOL = {"until": 0.0}
+_COOL_LOCK = threading.Lock()
+_BACKOFF = (1.5, 3, 5, 8, 12, 16, 20)
+_CACHE: "OrderedDict[str, bytes]" = OrderedDict()
+_CACHE_LOCK = threading.Lock()
+_CACHE_SIZE = 24
+
+
+def _wait_if_cooling() -> None:
+    with _COOL_LOCK:
+        wait = _COOL["until"] - time.monotonic()
+    if wait > 0:
+        time.sleep(min(wait, 30))
+
+
+def _cool(seconds: float) -> None:
+    with _COOL_LOCK:
+        _COOL["until"] = max(_COOL["until"], time.monotonic() + seconds)
+
+
 def _speech_chunk(key: str, language: str, voice: str, chunk: str) -> bytes:
-    # multipart form fields, exactly like the documented curl -F calls; the first try may hit a short-lived server error
+    # multipart form fields, exactly like the documented curl -F calls
     fields = {
         "text": (None, chunk),
         "language": (None, language),
@@ -232,30 +259,47 @@ def _speech_chunk(key: str, language: str, voice: str, chunk: str) -> bytes:
     }
     url = _configured("NVIDIA_TTS_URL", NVIDIA_TTS_URL) or NVIDIA_TTS_URL
     response = None
-    for attempt in range(3):
-        response = httpx.post(url, headers={"Authorization": f"Bearer {key}"}, files=fields, timeout=60)
-        if response.status_code < 500 and response.status_code != 429:
-            break
-        time.sleep(0.6 * (attempt + 1))
-    assert response is not None
-    if response.status_code >= 400:
-        detail = ""
+    for attempt in range(len(_BACKOFF) + 1):
+        _wait_if_cooling()
         try:
-            body = response.json()
-            error = body.get("error", body.get("detail", "")) if isinstance(body, dict) else ""
-            detail = str(error.get("message", "") if isinstance(error, dict) else error).replace(key, "***")[:120]
-        except Exception:
-            pass
-        if response.status_code in (401, 403):
-            raise VoiceError("NVIDIA rejected the API key for spoken replies. Check NVIDIA_API_KEY.")
-        raise VoiceError(f"Spoken replies are unavailable right now ({detail or response.status_code}).")
-    return response.content
+            with _SLOTS:
+                response = httpx.post(url, headers={"Authorization": f"Bearer {key}"}, files=fields, timeout=60)
+        except httpx.HTTPError:
+            response = None
+        if response is not None and response.status_code < 400:
+            return response.content
+        if response is not None and response.status_code not in (408, 409, 425, 429, 500, 502, 503, 504):
+            break
+        if attempt >= len(_BACKOFF):
+            break
+        retry_after = 0.0
+        if response is not None:
+            try:
+                retry_after = float(getattr(response, "headers", {}).get("retry-after", 0) or 0)
+            except ValueError:
+                retry_after = 0.0
+        delay = max(_BACKOFF[attempt], min(retry_after, 30)) * (0.8 + random.random() * 0.4)
+        _cool(delay)
+    if response is None:
+        raise VoiceError("The voice service did not answer. The reply is shown as text.")
+    detail = ""
+    try:
+        body = response.json()
+        error = body.get("error", body.get("detail", "")) if isinstance(body, dict) else ""
+        detail = str(error.get("message", "") if isinstance(error, dict) else error).replace(key, "***")[:120]
+    except Exception:
+        pass
+    if response.status_code in (401, 403):
+        raise VoiceError("NVIDIA rejected the API key for spoken replies. Check NVIDIA_API_KEY.")
+    if response.status_code in (408, 409, 425, 429, 500, 502, 503, 504):
+        raise VoiceError("The voice is very busy right now. The reply is shown as text; tap “Speak again” in a moment.")
+    raise VoiceError(f"Spoken replies are unavailable right now ({detail or response.status_code}).")
 
 
 def synthesize_speech(text: str, voice: str = "Aria") -> bytes:
     """Turn reply text into WAV audio with the NVIDIA Magpie text-to-speech model. Raises VoiceError if it cannot.
 
-    Chunks are requested in parallel and joined in order, so long replies finish sooner.
+    Chunks are requested two at a time and joined in order; finished replies are cached.
     """
     speakable = speakable_text(text)
     chunks = split_for_speech(speakable)
@@ -264,11 +308,21 @@ def synthesize_speech(text: str, voice: str = "Aria") -> bytes:
     key = _nvidia_key()
     language = speech_language(speakable)
     voice = voice if voice in _VOICES else _VOICES[0]
+    cache_key = hashlib.sha1(f"{voice}|{speakable}".encode("utf-8")).hexdigest()
+    with _CACHE_LOCK:
+        if cache_key in _CACHE:
+            _CACHE.move_to_end(cache_key)
+            return _CACHE[cache_key]
     try:
-        with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as pool:
+        with ThreadPoolExecutor(max_workers=min(2, len(chunks))) as pool:
             parts = list(pool.map(lambda chunk: _speech_chunk(key, language, voice, chunk), chunks))
-        return merge_wav(parts)
+        audio = merge_wav(parts)
     except httpx.HTTPError as exc:
         raise VoiceError("Spoken replies are unavailable right now. Please try again.") from exc
     except wave.Error as exc:
         raise VoiceError("The voice service returned audio that could not be played.") from exc
+    with _CACHE_LOCK:
+        _CACHE[cache_key] = audio
+        while len(_CACHE) > _CACHE_SIZE:
+            _CACHE.popitem(last=False)
+    return audio

@@ -17,6 +17,7 @@ from typing import Any
 
 from filelock import FileLock
 
+from . import cloud_sync
 from .validation import normalize_email, normalize_username, safe_conversation_title
 
 
@@ -80,6 +81,11 @@ def _backup_malformed(path: Path) -> None:
 
 
 def _atomic_write(path: Path, payload: Any) -> None:
+    _write_atomic(path, payload)
+    cloud_sync.kick()
+
+
+def _write_atomic(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temp_name: str | None = None
     try:
@@ -123,6 +129,7 @@ def _read_json(path: Path, default: dict[str, Any]) -> dict[str, Any]:
 def initialize_storage() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     CONVERSATIONS_DIR.mkdir(parents=True, exist_ok=True)
+    cloud_sync.boot(DATA_DIR)  # brings saved accounts and chats back on a fresh server
     with FileLock(f"{USERS_FILE}.lock"):
         if not USERS_FILE.exists():
             _atomic_write(USERS_FILE, {"users": []})
@@ -475,3 +482,69 @@ def delete_all_user_data(user_id: str) -> bool:
             path.unlink()
     shutil.rmtree(DATA_DIR / "generated" / str(user_id), ignore_errors=True)
     return True
+
+# ---------------------------------------------------------------- administration
+def admin_list_users() -> list[dict[str, Any]]:
+    """Every account (without password data) with how many chats and messages it has."""
+    with FileLock(f"{USERS_FILE}.lock"):
+        users = _read_users_locked()
+    rows = []
+    for user in users:
+        user_id = str(user.get("user_id", ""))
+        try:
+            chats = load_conversations(user_id)
+        except ValueError:
+            chats = []
+        rows.append({
+            **_public_user(user),
+            "chats": len(chats),
+            "messages": sum(len(chat.get("messages", [])) for chat in chats),
+        })
+    return rows
+
+
+def admin_update_user(user_id: str, changes: dict[str, Any], new_password_hash: str = "") -> str | None:
+    """Edit an account. Returns an error message, or None when it worked."""
+    with FileLock(f"{USERS_FILE}.lock"):
+        users = _read_users_locked()
+        target = next((user for user in users if str(user.get("user_id", "")) == str(user_id)), None)
+        if target is None:
+            return "That account no longer exists."
+        if "email" in changes:
+            email = normalize_email(str(changes["email"]))
+            if any(item is not target and normalize_email(str(item.get("email", ""))) == email for item in users):
+                return "Another account already uses that email address."
+            target["email"] = email
+        if "username" in changes:
+            username = normalize_username(str(changes["username"]))
+            if any(item is not target and normalize_username(str(item.get("username", ""))) == username for item in users):
+                return "Another account already uses that username."
+            target["username"] = username
+        if "display_name" in changes:
+            target["display_name"] = str(changes["display_name"]).strip()
+        if "active" in changes:
+            target["active"] = bool(changes["active"])
+        if "preferences" in changes:
+            allowed = {"tone", "response_length", "topics", "city", "mode", "partner"}
+            target["preferences"] = {key: value for key, value in dict(changes["preferences"]).items() if key in allowed}
+        if new_password_hash:
+            target["password_hash"] = new_password_hash
+            target.pop("failed_logins", None)
+            target.pop("locked_until", None)
+            target["password_changed_at"] = _now()
+        _atomic_write(USERS_FILE, {"users": users})
+    return None
+
+
+def admin_delete_message(user_id: str, conversation_id: str, message_id: str) -> bool:
+    path = _conversation_path(user_id)
+    with FileLock(f"{path}.lock"):
+        _path, conversations = _read_conversations_locked(user_id)
+        for conversation in conversations:
+            if conversation.get("conversation_id") == conversation_id:
+                before = len(conversation.get("messages", []))
+                conversation["messages"] = [m for m in conversation.get("messages", []) if m.get("message_id") != message_id]
+                if len(conversation["messages"]) != before:
+                    _atomic_write(path, {"conversations": conversations})
+                    return True
+    return False

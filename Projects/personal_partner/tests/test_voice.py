@@ -147,5 +147,5 @@ def test_synthesize_retries_server_errors_and_hides_the_key(monkeypatch):
     assert voice.synthesize_speech("Hello there.")
     monkeypatch.setattr(voice.httpx, "post", lambda *a, **k: _Reply(401, body={"error": {"message": f"bad {key}"}}))
     with pytest.raises(voice.VoiceError) as info:
-        voice.synthesize_speech("Hello there.")
+        voice.synthesize_speech("Hello again.")  # different text: identical replies are now served from the cache
     assert "rejected the API key" in str(info.value) and key not in str(info.value)

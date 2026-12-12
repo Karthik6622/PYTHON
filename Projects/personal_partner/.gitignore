@@ -13,3 +13,5 @@ data/conversations/*.json
 data/conversations/*.lock
 data/**/*.corrupt-*.bak
 data/**/*.tmp
+data/cloud_state.json
+data/generated/

@@ -23,7 +23,8 @@
 | Smart routing | The model decides on its own whether a message needs a live web search and writes the search query itself. |
 | Voice chat | Speak with the microphone (speech-to-text) and optionally hear replies read aloud. |
 | File understanding | Attach up to 3 files (10 MB each): PDF, DOCX, text and images. Documents are read locally; images are read by a vision model. |
-| Image creation | Ask "generate an image of ..." and get a picture (AI Horde, FLUX.1 schnell). |
+| Chat backup | Accounts and chats are kept in a private GitHub repository until the user deletes them. |
+| Admin | The admin email sees and edits every account and chat. |
 | Personalisation | Reply tone, reply length, favourite topics, city, and romantic-mode partner style. |
 | Responsive design | Dark, futuristic theme that works on desktop, tablet and phone. |
 | Privacy controls | Users can delete their account and every saved conversation from Settings. |
@@ -86,7 +87,7 @@ src/ui.py  --- accounts, chat, settings, profile views
 | Tavily (`TAVILY_API_KEY`) | Live web search | Optional (the assistant says so if it is missing) |
 | NVIDIA Magpie TTS (same `NVIDIA_API_KEY`) | Spoken replies | Included |
 | Groq (`GROQ_API_KEY`) | Speech-to-text fallback | Optional (voice) |
-| AI Horde (`AI_HORDE_API_KEY`) | Image creation | Optional |
+| GitHub (`CLOUD_STORE_TOKEN`, `CLOUD_STORE_REPO`) | Chat backup | Recommended |
 | Google / GitHub OAuth | "Sign in with" buttons | Optional |
 | Open-Meteo | Weather | Free, no key |
 

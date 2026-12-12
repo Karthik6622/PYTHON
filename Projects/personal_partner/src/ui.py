@@ -40,7 +40,9 @@ from .voice import VoiceError, synthesize_speech, transcribe_audio, voice_for
 from .styles import APP_CSS, BRAND_HTML, auth_header_html
 from .attachments import ACCEPTED_TYPES, DEFAULT_QUESTION, MAX_FILE_MB, MAX_FILES, process_uploads
 from .futuristic import FUTURISTIC_CSS
-from .image_gen import ImageGenerationError, generate_image, image_generation_configured, wants_image
+from .modern import MODERN_CSS, TYPING_HTML, VOICE_LOADING_HTML
+from . import admin, cloud_sync
+from .image_gen import NO_IMAGE_REPLY, wants_image
 from .welcome_design import (
     WELCOME_CSS,
     WELCOME_FONT_CSS,
@@ -131,6 +133,7 @@ _HIDE_HOST_CHROME = """<script>
 def apply_styles() -> None:
     st.markdown(APP_CSS, unsafe_allow_html=True)
     st.markdown(FUTURISTIC_CSS, unsafe_allow_html=True)
+    st.markdown(MODERN_CSS, unsafe_allow_html=True)
     # st.components.v1.html is deprecated; st.iframe replaces it on newer Streamlit releases.
     if hasattr(st, "iframe"):
         st.iframe(_HIDE_HOST_CHROME, height=1)
@@ -217,6 +220,7 @@ def render_welcome() -> None:
     _show_social_error()
     st.markdown(WELCOME_FONT_CSS + WELCOME_CSS, unsafe_allow_html=True)
     st.markdown(FUTURISTIC_CSS, unsafe_allow_html=True)
+    st.markdown(MODERN_CSS, unsafe_allow_html=True)
     with st.container(key="ks_welcome"):
         with st.container(key="ks_nav"):
             st.markdown(nav_brand_html(), unsafe_allow_html=True)
@@ -444,7 +448,8 @@ def _conversation_sidebar(user_id: str, conversations: list[dict[str, Any]]) -> 
                     st.session_state.pop("pending_message_id", None)
                     st.rerun()
         st.divider()
-        view = st.radio("Account", ["Chat", "My Profile", "Settings"], key="authenticated_view", label_visibility="collapsed")
+        pages = ["Chat", "My Profile", "Settings"] + (["Admin"] if admin.is_admin(str(st.session_state.get("email", ""))) else [])
+        view = st.radio("Account", pages, key="authenticated_view", label_visibility="collapsed")
         if st.session_state.get("view") != view:
             st.session_state.view = view
             st.rerun()
@@ -487,33 +492,15 @@ def _show_conversation(conversation: dict[str, Any], mode: str = "Normal") -> No
                     st.caption("This picture is no longer available.")
 
 
-def _reply_with_image(user_id: str, conversation_id: str, prompt: str, mode_tag: dict[str, str], avatar: str) -> None:
-    """Create a picture with AI Horde and save it as the assistant's reply."""
-    reply: dict[str, Any] = {"message_id": uuid.uuid4().hex, "role": "assistant", "created_at": _now(), **mode_tag}
-    if not image_generation_configured():
-        reply["content"] = (
-            "I can't create pictures yet because no image service is set up. Add AI_HORDE_API_KEY to this app "
-            "(the same key AI Book Studio uses), then ask again."
-        )
-    else:
-        try:
-            with st.chat_message("assistant", avatar=avatar):
-                with st.spinner("Creating your image…"):
-                    png = generate_image(prompt)
-            reply["image"] = storage.save_generated_image(user_id, png)
-            reply["content"] = "Here's the image I made for you."
-        except ImageGenerationError as exc:
-            st.session_state.last_model_error = str(exc)
-            st.rerun()
-        except Exception:
-            LOGGER.exception("Image creation failed")
-            st.session_state.last_model_error = "I couldn't create that image just now. Please try again."
-            st.rerun()
+def _decline_image(user_id: str, conversation_id: str, mode_tag: dict[str, str], avatar: str) -> None:
+    """Pictures are not offered: answer kindly and keep the conversation going."""
+    reply = {"message_id": uuid.uuid4().hex, "role": "assistant", "content": NO_IMAGE_REPLY, "created_at": _now(), **mode_tag}
+    with st.chat_message("assistant", avatar=avatar):
+        st.markdown(NO_IMAGE_REPLY)
     storage.append_message(user_id, conversation_id, reply)
     for key in ("pending_message_id", "pending_conversation_id", "pending_speak"):
         st.session_state.pop(key, None)
     st.rerun()
-
 
 def _send_message(
     user_id: str, conversation: dict[str, Any], content: str, message_id: str | None = None, speak: bool = False,
@@ -553,28 +540,38 @@ def _send_message(
         st.error("This conversation is no longer available. Start a new chat.")
         return
     if wants_image(content):
-        _reply_with_image(user_id, conversation_id, content, mode_tag, _assistant_avatar(mode))
+        _decline_image(user_id, conversation_id, mode_tag, _assistant_avatar(mode))
     try:
         with st.chat_message("assistant", avatar=_assistant_avatar(mode)):
-            with st.status("Typing…" if mode in ("Romantic", "Friend") else "WithYou is typing…", expanded=False) as status:
-                response = st.write_stream(
-                    stream_reply(latest, st.session_state.get("user_preferences", {}), _browser_timezone())
-                )
-                if not isinstance(response, str) or not response.strip():
-                    raise RuntimeError("The assistant returned an empty response.")
-                status.update(label="Reply ready", state="complete", expanded=False)
+            dots = st.empty()
+            dots.markdown(TYPING_HTML.format(label="Typing…" if mode in ("Romantic", "Friend") else "WithYou is thinking…"), unsafe_allow_html=True)
+
+            def _tokens():
+                first = True
+                for piece in stream_reply(latest, st.session_state.get("user_preferences", {}), _browser_timezone()):
+                    if first:
+                        dots.empty()  # the animated dots give way to the first words
+                        first = False
+                    yield piece
+
+            response = st.write_stream(_tokens())
+            if not isinstance(response, str) or not response.strip():
+                raise RuntimeError("The assistant returned an empty response.")
         storage.append_message(
             user_id,
             conversation_id,
             {"message_id": uuid.uuid4().hex, "role": "assistant", "content": response.strip(), "created_at": _now(), **mode_tag},
         )
         if speak:
+            voice_name = voice_for(st.session_state.get("user_preferences", {}))
+            loader = st.empty()
+            loader.markdown(VOICE_LOADING_HTML, unsafe_allow_html=True)
             try:
-                with st.spinner("Getting the voice ready…"):
-                    audio = synthesize_speech(response, voice_for(st.session_state.get("user_preferences", {})))
+                audio = synthesize_speech(response, voice_name)
                 st.session_state.voice_reply = {"conversation_id": conversation_id, "audio": audio}
             except VoiceError as exc:
                 st.session_state.voice_notice = str(exc)
+                st.session_state.voice_retry = {"conversation_id": conversation_id, "text": response, "voice": voice_name}
             except Exception:
                 LOGGER.exception("Spoken reply failed")
                 st.session_state.voice_notice = "The reply is ready, but it could not be spoken. Please try again."
@@ -701,6 +698,17 @@ def render_chat(user_id: str) -> None:
     if notice:
         st.warning(notice)
     speak = st.toggle("🔊 Speak replies", key="speak_voice_replies")
+    retry = st.session_state.get("voice_retry")
+    if retry and retry.get("conversation_id") == active_id and st.button("🔊 Speak again", key="voice_retry_btn"):
+        placeholder = st.empty()
+        placeholder.markdown(VOICE_LOADING_HTML, unsafe_allow_html=True)
+        try:
+            st.session_state.voice_reply = {"conversation_id": active_id, "audio": synthesize_speech(retry["text"], retry["voice"])}
+            st.session_state.pop("voice_retry", None)
+            st.session_state.pop("voice_notice", None)
+        except VoiceError as exc:
+            st.session_state.voice_notice = str(exc)
+        st.rerun()
     voice_reply = st.session_state.pop("voice_reply", None)
     if voice_reply and voice_reply.get("conversation_id") == active_id:
         st.audio(voice_reply["audio"], format="audio/wav", autoplay=True)
@@ -750,7 +758,7 @@ def render_profile(user_id: str) -> None:
     st.write("")
     st.text_input("Display name", value=str(user.get("display_name", "")), disabled=True)
     st.text_input("Email", value=str(user.get("email", "")), disabled=True)
-    st.caption(f"{len(conversations)} conversation(s) saved to this app’s local data folder.")
+    st.caption(f"{len(conversations)} conversation(s) saved. " + cloud_sync.status_text())
     st.markdown('<div class="ks-note">The app stores account and conversation data locally on the server where it runs. Use it only on a device or deployment you trust.</div>', unsafe_allow_html=True)
     if conversations:
         active = next((item for item in conversations if item.get("conversation_id") == st.session_state.get("active_conversation_id")), conversations[0])
@@ -875,5 +883,9 @@ def render_app() -> None:
         conversations = storage.load_conversations(user_id)
         _conversation_sidebar(user_id, conversations)
         render_settings(user_id)
+    elif view == "Admin" and admin.is_admin(str(account.get("email", ""))):
+        conversations = storage.load_conversations(user_id)
+        _conversation_sidebar(user_id, conversations)
+        admin.render_admin(user_id, str(account.get("email", "")))
     else:
         render_chat(user_id)

@@ -28,7 +28,13 @@ Copy-Item .env.example .env
 
 Set `NVIDIA_API_KEY` and `TAVILY_API_KEY` in `.env` or `.streamlit/secrets.toml`.
 
-For pictures in chat ("generate an image of ..."), set `AI_HORDE_API_KEY` (the same AI Horde FLUX.1 schnell setup AI Book Studio uses). It is a free shared queue, so a picture can take from a few seconds to a few minutes.
+Pictures are not created in chat: a request for one gets a friendly reply and the conversation carries on.
+
+**Chat backup.** Set `CLOUD_STORE_TOKEN` and `CLOUD_STORE_REPO` (a private GitHub repository) and every account and chat is copied there about every 15 seconds, restored automatically on a fresh server, and kept until the user deletes it.
+
+**Admin.** Emails listed in `ADMIN_EMAILS` see an Admin page: every user, their chats and settings; edit accounts, reset passwords, deactivate users and delete messages, chats or whole accounts.
+
+**Demo video.** `python tools/make_demo_video.py out.mp4` builds a 1080p marketing video with a voice-over (needs `imageio-ffmpeg`).
 
 Spoken replies use the NVIDIA Magpie text-to-speech model with the same `NVIDIA_API_KEY`. For the speech-to-text fallback also set `GROQ_API_KEY`. Speech is transcribed by NVIDIA `nemotron-3-nano-omni-30b-a3b-reasoning` (using the same `NVIDIA_API_KEY`), with Groq `whisper-large-v3` as a fallback. The Nemotron chat model writes the reply, and Groq text-to-speech reads it aloud.
 
