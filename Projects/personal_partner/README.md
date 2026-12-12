@@ -34,9 +34,9 @@ Pictures are not created in chat: a request for one gets a friendly reply and th
 
 **Admin.** Emails listed in `ADMIN_EMAILS` see an Admin page: every user, their chats and settings; edit accounts, reset passwords, deactivate users and delete messages, chats or whole accounts.
 
-**Demo video.** `python tools/make_demo_video.py out.mp4` builds a 1080p marketing video with a voice-over (needs `imageio-ffmpeg`).
+**Demo video.** `python tools/record_demo.py out.mp4` records the real app in a browser and adds a voice-over and music (needs `playwright`, `imageio-ffmpeg`, `numpy`).
 
-Spoken replies use the NVIDIA Magpie text-to-speech model with the same `NVIDIA_API_KEY`. For the speech-to-text fallback also set `GROQ_API_KEY`. Speech is transcribed by NVIDIA `nemotron-3-nano-omni-30b-a3b-reasoning` (using the same `NVIDIA_API_KEY`), with Groq `whisper-large-v3` as a fallback. The Nemotron chat model writes the reply, and Groq text-to-speech reads it aloud.
+Spoken replies use the NVIDIA Magpie text-to-speech model with the same `NVIDIA_API_KEY`. For the speech-to-text fallback also set `GROQ_API_KEY`. Speech is transcribed by NVIDIA `nemotron-3-nano-omni-30b-a3b-reasoning` (using the same `NVIDIA_API_KEY`), with Groq `whisper-large-v3` as a fallback. The Nemotron chat model writes the reply, and the NVIDIA Magpie voice reads it aloud (turn on **Speak replies**).
 
 ### How questions are routed
 

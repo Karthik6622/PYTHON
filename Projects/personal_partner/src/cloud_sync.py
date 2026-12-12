@@ -17,6 +17,8 @@ import threading
 import time
 from pathlib import Path
 
+from filelock import FileLock, Timeout
+
 from .cloud_store import CloudError, CloudSettings, GitHubStore, get_cloud_settings, git_blob_sha
 
 LOGGER = logging.getLogger("personal_partner.cloud")
@@ -98,8 +100,9 @@ class CloudSync:
             local = self._local_files()
             for relative, path in local.items():
                 try:
-                    data = path.read_bytes()
-                except OSError:
+                    with FileLock(f"{path}.lock", timeout=10):  # the same lock the app holds while writing, so a save never meets an open file
+                        data = path.read_bytes()
+                except (OSError, Timeout):
                     continue
                 digest = git_blob_sha(data)
                 if self._state.get(relative) == digest:

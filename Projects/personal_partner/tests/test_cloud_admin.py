@@ -120,3 +120,18 @@ def test_a_busy_voice_service_is_retried_then_reported_kindly(monkeypatch):
     monkeypatch.setattr(voice.httpx, "post", lambda *a, **k: Response(429))
     with pytest.raises(voice.VoiceError, match="very busy"):
         voice._speech_chunk("k", "en-US", "Aria", "hello")
+
+def test_a_save_waits_for_a_briefly_busy_file_on_windows(tmp_path, monkeypatch):
+    real_replace, attempts = storage.os.replace, []
+
+    def busy_twice(source, target):
+        attempts.append(1)
+        if len(attempts) <= 2:
+            raise PermissionError("[WinError 5] Access is denied")
+        real_replace(source, target)
+
+    monkeypatch.setattr(storage.os, "replace", busy_twice)
+    monkeypatch.setattr(storage.time, "sleep", lambda s: None)
+    target = tmp_path / "users.json"
+    storage._write_atomic(target, {"users": []})
+    assert json.loads(target.read_text()) == {"users": []} and len(attempts) == 3

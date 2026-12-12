@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -100,13 +101,25 @@ def _write_atomic(path: Path, payload: Any) -> None:
             os.chmod(temp_name, 0o600)
         except OSError:
             pass
-        os.replace(temp_name, path)
+        _replace_with_retry(temp_name, path)
     finally:
         if temp_name and os.path.exists(temp_name):
             try:
                 os.unlink(temp_name)
             except OSError:
                 LOGGER.warning("Could not remove temporary data file")
+
+
+def _replace_with_retry(source: str, target: Path) -> None:
+    # On Windows a file cannot be replaced while another program (antivirus, cloud sync, the backup thread) has it open for a moment.
+    for attempt in range(8):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == 7:
+                raise
+            time.sleep(0.05 * (attempt + 1))
 
 
 def _read_json(path: Path, default: dict[str, Any]) -> dict[str, Any]:
