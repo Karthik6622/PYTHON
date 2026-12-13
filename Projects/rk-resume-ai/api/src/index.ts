@@ -1,7 +1,8 @@
 import { ApiError, DB, Env, User, nowIso, uid } from "./types";
-import { Backend, Store, githubBackend, memoryBackend, mutate, view } from "./store";
+import { Backend, Store, d1Backend, githubBackend, memoryBackend, mutate, view } from "./store";
 import * as acct from "./accounts";
 import * as voice from "./voice";
+import * as oauth from "./oauth";
 import { SearchOpts, findJob, jobDetail, searchJobs } from "./jobsearch";
 import { authenticate, isAdminEmail, isTestAccount } from "./auth";
 import * as credits from "./credits";
@@ -78,7 +79,28 @@ route("GET", "/health", async () => ({ status: "ok" }), true);
 
 // ------------------------------------------------------------------ accounts (our own sign-in: no outside login service and no email step)
 const sessionOut = (u: User, token: string, extra: Record<string, unknown> = {}) => ({ token, user: { id: u.id, email: u.email, name: u.name }, ...extra });
-route("POST", "/auth/signup", async (c) => {
+route("GET", "/auth/providers", async (c) => oauth.configured(c.env), true);
+route("GET", "/auth/oauth/:provider/start", async (c) => {
+  limit(`oauth:${c.ip}`, 30, 600_000);
+  const p = c.params.provider as oauth.Provider;
+  if (!oauth.PROVIDERS.includes(p) || !oauth.configured(c.env)[p]) return Response.redirect(`${c.url.origin}/login/#error=${encodeURIComponent("That sign-in option is not available right now.")}`, 302);
+  const { state, nonce } = await oauth.newState(c.env);
+  return new Response(null, { status: 302, headers: { ...SEC, Location: oauth.authorizeUrl(c.env, p, c.url.origin, state), "Set-Cookie": `rn_oauth=${nonce}; Path=/api/auth/oauth; Max-Age=600; HttpOnly; Secure; SameSite=Lax` } });
+}, true);
+route("GET", "/auth/oauth/:provider/callback", async (c) => {
+  const p = c.params.provider as oauth.Provider;
+  const fail = (m: string) => new Response(null, { status: 302, headers: { ...SEC, Location: `${c.url.origin}/login/#error=${encodeURIComponent(m)}`, "Set-Cookie": "rn_oauth=; Path=/api/auth/oauth; Max-Age=0; HttpOnly; Secure; SameSite=Lax" } });
+  try {
+    if (!oauth.PROVIDERS.includes(p) || !oauth.configured(c.env)[p]) return fail("That sign-in option is not available right now.");
+    const cookie = /(?:^|;\s*)rn_oauth=([^;]+)/.exec(c.req.headers.get("cookie") || "")?.[1] || "";
+    const code = c.url.searchParams.get("code") || "";
+    if (c.url.searchParams.get("error") || !code) return fail("Sign-in was cancelled. You can try again or use your email and password.");
+    if (!(await oauth.checkState(c.env, c.url.searchParams.get("state") || "", cookie))) return fail("That sign-in link expired. Please try again.");
+    const prof = await oauth.profileFromCode(c.env, p, code, c.url.origin);
+    const r = await acct.socialLogin(c.base, c.env, prof.email, prof.name);
+    return new Response(null, { status: 302, headers: { ...SEC, Location: `${c.url.origin}/login/#sso=${r.token}`, "Set-Cookie": "rn_oauth=; Path=/api/auth/oauth; Max-Age=0; HttpOnly; Secure; SameSite=Lax" } });
+  } catch (e) { return fail(e instanceof ApiError ? e.message : "We could not sign you in. Please try again."); }
+}, true);route("POST", "/auth/signup", async (c) => {
   limit(`signup:${c.ip}`, 10, 3_600_000);
   const b = await body(c, 5_000);
   const { user, recovery_code } = await acct.createAccount(c.base, c.env, { name: b.name, email: b.email, password: b.password });
@@ -856,7 +878,7 @@ route("GET", "/admin/overview", async (c) => {
   const [dir, stats] = await Promise.all([view(c.base.global, (db) => Object.values(db.directory), ["directory"]), view(c.base.global, (db) => db.stats, ["stats"])]);
   return { users: dir.length, paid_users: dir.filter((d) => d.tier > 0).length, new_this_week: dir.filter((d) => Date.now() - Date.parse(d.created_at) < 7 * 86400_000).length, paid_payments: stats.paid_payments || 0, revenue_inr: (stats.revenue_paise || 0) / 100 };
 });
-route("GET", "/admin/health", async (c) => { await requireAdmin(c); return { database: "ok", storage_backend: "private-github-repo", ai_configured: !!c.env.NVIDIA_API_KEY, payments_configured: pay.configured(c.env), auth_configured: !!c.env.AUTH_SECRET, environment: "production" }; });
+route("GET", "/admin/health", async (c) => { await requireAdmin(c); return { database: "ok", storage_backend: c.env.DB ? "cloudflare-d1" : "private-github-repo", ai_configured: !!c.env.NVIDIA_API_KEY, payments_configured: pay.configured(c.env), auth_configured: !!c.env.AUTH_SECRET, environment: "production" }; });
 route("GET", "/admin/audit", async (c) => {
   await requireAdmin(c);
   return view(c.base.global, (db) => db.audit.slice(-150).reverse(), ["billing"]);
@@ -1251,7 +1273,7 @@ export async function handle(req: Request, env: Env, backend?: Backend, wait?: (
     const origin = req.headers.get("origin");
     if (origin && env.ALLOWED_ORIGIN && origin !== env.ALLOWED_ORIGIN && origin !== url.origin) throw new ApiError(403, "forbidden_origin", "This origin is not allowed.");
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...SEC, "Access-Control-Allow-Origin": origin || url.origin, "Access-Control-Allow-Headers": "authorization, content-type", "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE" } });
-    backend ??= defaultBackend ??= env.DEV_MEMORY_DB === "1" ? memoryBackend() : githubBackend(env);
+    backend ??= defaultBackend ??= env.DEV_MEMORY_DB === "1" ? memoryBackend() : env.DB ? d1Backend(env.DB) : githubBackend(env);
     for (const r of routes) {
       if (r.method !== req.method) continue;
       const m = r.re.exec(url.pathname);

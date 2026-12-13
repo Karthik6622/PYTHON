@@ -53,7 +53,15 @@ export default function AuthScreen({ mode }: { mode: Mode }) {
   const pw = watch("password") || "";
   const strength = passwordStrength(pw);
 
-  useEffect(() => { if (isSignedIn()) window.location.replace("/dashboard/"); }, []); // the login is kept until you log out: go straight in
+  const [providers, setProviders] = useState<{ google?: boolean; github?: boolean }>({});
+  useEffect(() => {
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, "")); // the server sends Google / GitHub sign-in results back in the page address
+    const sso = hash.get("sso"), error = hash.get("error");
+    if (sso) { setToken(sso); window.location.replace("/dashboard/"); return; }
+    if (error) { setMsg({ ok: false, text: error }); history.replaceState(null, "", window.location.pathname); }
+    if (isSignedIn()) { window.location.replace("/dashboard/"); return; } // the login is kept until you log out: go straight in
+    if (mode !== "forgot") api("/auth/providers").then(setProviders).catch(() => {});
+  }, [mode]);
 
   async function onSubmit(v: any) {
     setBusy(true); setMsg(null);
@@ -94,6 +102,9 @@ export default function AuthScreen({ mode }: { mode: Mode }) {
             {msg && <p role="status" className={cn("rounded-xl border p-3 text-sm", msg.ok ? "border-[#c6ff3d]/40 bg-[#c6ff3d]/10 text-[#c6ff3d]" : "border-[#ff8c8c]/40 bg-[#ff8c8c]/10 text-[#ff8c8c]")}>{msg.text}</p>}
             <button className="btn btn-primary w-full" disabled={busy}>{busy ? "Please wait…" : title}</button>
           </form>
+          {mode !== "forgot" && (providers.google || providers.github) && <div className="mt-4 space-y-2"><p className="muted text-center text-xs">or</p>
+            {providers.google && <a className="btn w-full" href="/api/auth/oauth/google/start">Continue with Google</a>}
+            {providers.github && <a className="btn w-full" href="/api/auth/oauth/github/start">Continue with GitHub</a>}</div>}
           <p className="muted mt-5 text-sm">
             {mode === "login" && <>New here? <Link className="text-[#35e8ff]" href="/signup/">Sign up</Link> · <Link className="text-[#35e8ff]" href="/forgot-password/">Forgot password?</Link></>}
             {mode === "signup" && <>Already registered? <Link className="text-[#35e8ff]" href="/login/">Log in</Link></>}

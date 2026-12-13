@@ -10,7 +10,7 @@ $cfg = @{}
 Get-Content $envFile | ForEach-Object {
   if ($_ -match '^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*(#.*)?$' -and $Matches[2] -ne "") { $cfg[$Matches[1]] = $Matches[2].Trim() }
 }
-$required = "AUTH_SECRET", "ADMIN_PASSWORD", "NVIDIA_API_KEY", "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "GITHUB_DB_REPO", "GITHUB_DB_TOKEN", "ADMIN_EMAILS"
+$required = "AUTH_SECRET", "ADMIN_PASSWORD", "NVIDIA_API_KEY", "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "ADMIN_EMAILS"
 $missing = $required | Where-Object { -not $cfg.ContainsKey($_) }
 if ($missing) { throw "Missing values in .env: $($missing -join ', ')" }
 
@@ -23,7 +23,7 @@ try {
   npm run build
 
   $secrets = @{}
-  foreach ($k in $required + "AI_MODEL", "AI_MODEL_FAST", "AI_MODEL_PREMIUM", "AI_VISION_MODEL", "NVIDIA_BASE_URL", "NVIDIA_INTERVIEW_MODEL", "NVIDIA_CHAT_MODEL", "RAZORPAY_WEBHOOK_SECRET", "TEST_ACCOUNT_EMAIL", "TEST_ACCOUNT_PASSWORD", "GITHUB_DB_PATH", "GITHUB_DB_DIR", "ADZUNA_APP_ID", "ADZUNA_APP_KEY") { if ($cfg.ContainsKey($k)) { $secrets[$k] = $cfg[$k] } }
+  foreach ($k in $required + "AI_MODEL", "AI_MODEL_FAST", "AI_MODEL_PREMIUM", "AI_VISION_MODEL", "NVIDIA_BASE_URL", "NVIDIA_INTERVIEW_MODEL", "NVIDIA_CHAT_MODEL", "RAZORPAY_WEBHOOK_SECRET", "TEST_ACCOUNT_EMAIL", "TEST_ACCOUNT_PASSWORD", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "ADZUNA_APP_ID", "ADZUNA_APP_KEY") { if ($cfg.ContainsKey($k)) { $secrets[$k] = $cfg[$k] } }
   $tmp = Join-Path $env:TEMP "rk-secrets.json"
   $secrets | ConvertTo-Json | Set-Content $tmp -Encoding UTF8
   try { npx wrangler@4 pages secret bulk $tmp --project-name $Project } finally { Remove-Item $tmp -Force }

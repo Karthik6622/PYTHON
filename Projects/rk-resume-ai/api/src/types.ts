@@ -1,4 +1,13 @@
+/** The part of Cloudflare D1 (the built-in database) that we use. */
+export interface D1Like {
+  prepare(sql: string): { bind(...v: unknown[]): any; first<T = any>(): Promise<T | null>; all<T = any>(): Promise<{ results: T[] }>; run(): Promise<{ meta: { changes?: number } }> };
+  batch(stmts: any[]): Promise<any[]>;
+}
+
 export interface Env {
+  DB?: D1Like; // Cloudflare D1 database (binding "DB"): where accounts and data are stored, no outside key needed
+  GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; // "Continue with Google" (optional; the button appears when both are set)
+  GITHUB_CLIENT_ID?: string; GITHUB_CLIENT_SECRET?: string; // "Continue with GitHub" (optional)
   AUTH_SECRET: string; // signs login tokens (long random string); never leaves the server
   ADMIN_PASSWORD?: string; // first-login password for the ADMIN_EMAILS accounts (they cannot be registered on the sign-up page)
   TEST_ACCOUNT_PASSWORD?: string; // first-login password for the TEST_ACCOUNT_EMAIL account

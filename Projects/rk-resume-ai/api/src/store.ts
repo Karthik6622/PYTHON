@@ -1,4 +1,4 @@
-import { ApiError, DB, Env, emptyDB } from "./types";
+import { ApiError, D1Like, DB, Env, emptyDB } from "./types";
 
 /** The database is split into small JSON files ("parts"). Each user has their own folder (data/u/<user id>/...) and a few shared files live in
  *  data/g/ (the account directory, feedback, payment totals). So a write only ever touches one user's files and users never block each other. */
@@ -183,6 +183,60 @@ export class CachedStore implements Store {
   }
 }
 
+/** One scope of the database in Cloudflare D1 (the built-in database): no outside service and no API key.
+ *  A part is a JSON document stored as numbered chunks under a version; a write adds the next version's chunks, then flips the version
+ *  with a compare-and-swap, so two writers can never overwrite each other (the loser re-reads and retries, like with GitHub). */
+const CHUNK_CHARS = 400_000; // D1 rows are limited to 2 MB (UTF-8), so a part is split into pieces
+export class D1Store implements Store {
+  constructor(private db: D1Like, readonly scope: string) {}
+
+  async read(parts: Part[] = ALL_PARTS) {
+    const heads = await this.db.batch(parts.map((p) => this.db.prepare("SELECT ver, chunks FROM parts WHERE scope = ? AND part = ?").bind(this.scope, p)));
+    const info = heads.map((h: any) => h.results?.[0] as { ver: number; chunks: number } | undefined);
+    const wanted = parts.map((_, i) => i).filter((i) => info[i]);
+    const bodies = wanted.length ? await this.db.batch(wanted.map((i) => this.db.prepare("SELECT data FROM chunks WHERE scope = ? AND part = ? AND ver = ? ORDER BY idx").bind(this.scope, parts[i], info[i]!.ver))) : [];
+    const db = emptyDB();
+    const shas: Record<string, string> = {}, hashes: Record<string, string> = {};
+    parts.forEach((p, i) => {
+      const at = wanted.indexOf(i);
+      const text = at >= 0 ? (bodies[at].results as { data: string }[]).map((r) => r.data).join("") : "";
+      const data = text ? JSON.parse(text) : null;
+      for (const k of PARTS[p]) if (data && data[k] !== undefined) (db as any)[k] = data[k];
+      shas[p] = String(info[i]?.ver ?? 0);
+      hashes[p] = fnv(JSON.stringify(slice(db, p)));
+    });
+    return { db, token: JSON.stringify({ shas, hashes }) };
+  }
+
+  async write(db: DB, token: string, _message: string) {
+    const { shas, hashes } = JSON.parse(token) as { shas: Record<string, string>; hashes: Record<string, string> };
+    for (const p of Object.keys(shas) as Part[]) {
+      const text = JSON.stringify(slice(db, p));
+      if (fnv(text) === hashes[p]) continue; // unchanged part
+      const old = Number(shas[p]), next = old + 1;
+      const pieces: string[] = [];
+      for (let i = 0; i < text.length; i += CHUNK_CHARS) pieces.push(text.slice(i, i + CHUNK_CHARS));
+      await this.db.batch(pieces.map((d, i) => this.db.prepare("INSERT OR REPLACE INTO chunks (scope, part, ver, idx, data) VALUES (?, ?, ?, ?, ?)").bind(this.scope, p, next, i, d)));
+      const flip = old === 0
+        ? this.db.prepare("INSERT INTO parts (scope, part, ver, chunks) VALUES (?, ?, ?, ?) ON CONFLICT(scope, part) DO NOTHING").bind(this.scope, p, next, pieces.length)
+        : this.db.prepare("UPDATE parts SET ver = ?, chunks = ? WHERE scope = ? AND part = ? AND ver = ?").bind(next, pieces.length, this.scope, p, old);
+      const done = await flip.run();
+      if (!done.meta.changes) { // someone else wrote first: drop our unused pieces; the caller re-reads and retries
+        await this.db.prepare("DELETE FROM chunks WHERE scope = ? AND part = ? AND ver = ?").bind(this.scope, p, next).run();
+        return false;
+      }
+      shas[p] = String(next);
+      await this.db.prepare("DELETE FROM chunks WHERE scope = ? AND part = ? AND ver < ?").bind(this.scope, p, next).run(); // tidy up the old version
+    }
+    return true;
+  }
+
+  /** Delete this scope's data (used when an account is deleted). */
+  async erase(): Promise<void> {
+    await this.db.batch([this.db.prepare("DELETE FROM chunks WHERE scope = ?").bind(this.scope), this.db.prepare("DELETE FROM parts WHERE scope = ?").bind(this.scope)]);
+  }
+}
+export const d1Backend = (db: D1Like) => new Backend((scope) => new CachedStore(new D1Store(db, scope)));
 /** In-memory store for tests and local development. */
 export class MemoryStore implements Store {
   db: DB = emptyDB();

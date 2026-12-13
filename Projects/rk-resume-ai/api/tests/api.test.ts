@@ -904,3 +904,62 @@ describe("mock interview voice endpoints", () => {
     expect((await call("POST", "/api/voice/speak", { body: { text: "Hi" } })).status).toBe(401);
   });
 });
+
+describe("Continue with Google / GitHub", () => {
+  const withKeys = { ...env, GOOGLE_CLIENT_ID: "g-id", GOOGLE_CLIENT_SECRET: "g-secret", GITHUB_CLIENT_ID: "h-id", GITHUB_CLIENT_SECRET: "h-secret" };
+  const go = (path: string, headers: Record<string, string> = {}, e: Env = withKeys) => handle(new Request("https://app.test" + path, { headers }), e, backend);
+  it("shows only the providers that are set up", async () => {
+    expect(await (await go("/api/auth/providers", {}, env)).json()).toEqual({ google: false, github: false });
+    expect(await (await go("/api/auth/providers")).json()).toEqual({ google: true, github: true });
+    expect((await go("/api/auth/oauth/google/start", {}, env)).headers.get("location")).toContain("#error=");
+  });
+  it("signs a new person in with Google, finds the same account next time, and refuses a bad or reused state", async () => {
+    const start = await go("/api/auth/oauth/google/start");
+    expect(start.status).toBe(302);
+    const to = new URL(start.headers.get("location")!);
+    expect(to.host).toBe("accounts.google.com");
+    expect(to.searchParams.get("redirect_uri")).toBe("https://app.test/api/auth/oauth/google/callback");
+    const state = to.searchParams.get("state")!, nonce = /rn_oauth=([^;]+)/.exec(start.headers.get("set-cookie")!)![1];
+    vi.stubGlobal("fetch", vi.fn(async (input: any) => {
+      const u = String(input);
+      if (u.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "at" });
+      if (u.includes("openidconnect.googleapis.com")) return Response.json({ email: "Neha@Example.com", email_verified: true, name: "Neha Rao" });
+      return new Response("nope", { status: 500 });
+    }));
+    const ok = await go(`/api/auth/oauth/google/callback?code=abc&state=${encodeURIComponent(state)}`, { cookie: `rn_oauth=${nonce}` });
+    const loc = ok.headers.get("location")!;
+    expect(loc).toContain("/login/#sso=");
+    const token = loc.split("#sso=")[1];
+    expect((await call("GET", "/api/me", { as: token })).data).toMatchObject({ email: "neha@example.com", name: "Neha Rao", plan: "free" });
+    const again = await go(`/api/auth/oauth/google/callback?code=abc&state=${encodeURIComponent(state)}`, { cookie: `rn_oauth=${nonce}` });
+    expect(again.headers.get("location")).toContain("#sso="); // the same person gets the same account
+    expect(Object.values(store.db.directory).filter((d: any) => d.email === "neha@example.com")).toHaveLength(1);
+    expect((await go(`/api/auth/oauth/google/callback?code=abc&state=${encodeURIComponent(state)}`, { cookie: "rn_oauth=other" })).headers.get("location")).toContain("#error="); // wrong browser
+    expect((await go(`/api/auth/oauth/google/callback?code=abc&state=x.y.z`, { cookie: `rn_oauth=${nonce}` })).headers.get("location")).toContain("#error="); // forged state
+  });
+  it("uses only a verified GitHub email, and refuses unverified ones", async () => {
+    const start = await go("/api/auth/oauth/github/start");
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!, nonce = /rn_oauth=([^;]+)/.exec(start.headers.get("set-cookie")!)![1];
+    let verified = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: any) => {
+      const u = String(input);
+      if (u.includes("github.com/login/oauth/access_token")) return Response.json({ access_token: "at" });
+      if (u.endsWith("/user/emails")) return Response.json([{ email: "dev@example.com", primary: true, verified }]);
+      if (u.endsWith("/user")) return Response.json({ login: "dev1", name: "Dev One" });
+      return new Response("nope", { status: 500 });
+    }));
+    const cb = () => go(`/api/auth/oauth/github/callback?code=abc&state=${encodeURIComponent(state)}`, { cookie: `rn_oauth=${nonce}` });
+    expect((await cb()).headers.get("location")).toContain("#error=");
+    verified = true;
+    expect((await cb()).headers.get("location")).toContain("#sso=");
+  });
+  it("lets the admin sign in with a verified Google email without the admin password", async () => {
+    const start = await go("/api/auth/oauth/google/start");
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!, nonce = /rn_oauth=([^;]+)/.exec(start.headers.get("set-cookie")!)![1];
+    await mutate(backend.global, "x", (db) => { delete db.directory["u-boss"]; }, ["directory"]); await backend.eraseUser("u-boss");
+    vi.stubGlobal("fetch", vi.fn(async (input: any) => String(input).includes("token") ? Response.json({ access_token: "at" }) : Response.json({ email: people.boss.email, email_verified: true, name: "Boss" })));
+    const cb = await go(`/api/auth/oauth/google/callback?code=abc&state=${encodeURIComponent(state)}`, { cookie: `rn_oauth=${nonce}` });
+    const token = cb.headers.get("location")!.split("#sso=")[1];
+    expect((await call("GET", "/api/me", { as: token })).data.is_admin).toBe(true);
+  });
+});

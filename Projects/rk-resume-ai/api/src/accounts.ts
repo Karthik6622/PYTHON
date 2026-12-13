@@ -171,6 +171,24 @@ export async function setPassword(backend: Backend, env: Env, userId: string, ne
   return code;
 }
 
+/** Log in (or create the account) for a person whose email a provider such as Google or GitHub has already verified. */
+export async function socialLogin(backend: Backend, env: Env, emailIn: string, nameIn: string): Promise<{ user: User; token: string; created: boolean }> {
+  const email = normEmail(emailIn);
+  if (!validEmail(email)) throw new ApiError(400, "invalid_email", "That account has no usable email address.");
+  let entry = await view(backend.global, (db) => findByEmail(db.directory, email), ["directory"]);
+  let created = false;
+  if (!entry) {
+    const random = "Aa1" + b64url(crypto.getRandomValues(new Uint8Array(24)));
+    await createAccount(backend, env, { name: cleanName(nameIn) || email.split("@")[0], email, password: random }, true); // the provider verified the email, so even the admin email may sign in this way
+    entry = await view(backend.global, (db) => findByEmail(db.directory, email), ["directory"]);
+    created = true;
+  }
+  if (!entry) throw new ApiError(500, "server_error", "Something went wrong on our side. Please try again.");
+  const state = await view(backend.user(entry.id), (db) => ({ u: db.users[entry!.id], ver: db.creds[entry!.id]?.ver || 0 }), ["users"]);
+  if (!state.u) throw new ApiError(401, "unauthorized", "We could not find your account.");
+  return { user: state.u, token: await signToken(env, state.u, SESSION_DAYS, state.ver), created };
+}
+
 /** Sign every device out (all older login tokens stop working) without changing the password. */
 export async function logoutEverywhere(backend: Backend, userId: string): Promise<void> {
   await mutate(backend.user(userId), "logout everywhere", (db) => { const c = db.creds[userId]; if (c) { c.valid_after = Math.floor(Date.now() / 1000); c.ver = (c.ver || 0) + 1; } }, ["users"]);
