@@ -3,7 +3,7 @@
 There is no separate server. The website and the API are deployed together to Cloudflare Pages.
 
 ## 1. One-time accounts
-1. **Supabase** (login only): Project URL + *publishable* key. Auth → Providers → Email (confirm email ON); optionally Google. Auth → URL Configuration: Site URL = `https://rk-resume-ai.pages.dev`, add redirect URLs `/login/` and `/dashboard/`. The Supabase *secret* key is **not used** — do not put it anywhere.
+1. **Sign-in secrets:** `AUTH_SECRET` (a long random string) and `ADMIN_PASSWORD` (first login of the admin email). No outside login service or email set-up is needed.
 2. **NVIDIA**: API key from build.nvidia.com.
 3. **Razorpay**: Test-mode key id + secret (Dashboard → Settings → API Keys).
 4. **Database repo**: create a **PRIVATE** GitHub repo (e.g. `rk-resume-ai-data`). Create a fine-grained token limited to that one repo with **Contents: Read and write**.
@@ -26,10 +26,9 @@ All data is one `db.json` in the private repo; each change is a commit. The **Ad
 **Know the limits of this choice:** every write is a GitHub API call (about 1 s), concurrent writes are retried, and a single JSON file suits hundreds of users, not thousands. Resume text and emails live in that repo: keep it private, keep the token scoped, and don't add collaborators you don't trust. When you outgrow it, the storage layer (`api/src/store.ts`) is the only file to replace.
 
 ## 6. Troubleshooting
-- "Authentication is not configured": the build had no Supabase values — run `deploy.ps1` with `.env` filled.
 - `db_unavailable`: wrong `GITHUB_DB_REPO`/token, or token lacks Contents write.
 - `ai_unavailable`/`ai_failed`: check `NVIDIA_API_KEY` and model ids (Admin → Recent failures).
-- 401 after login: Supabase URL/publishable key mismatch between build and Supabase project.
+- "The database login was refused": the GitHub token in `GITHUB_DB_TOKEN` expired or lost access. Create a new fine-grained token (Contents: read and write on the data repo), put it in `.env` and run `deploy.ps1`.
 
 ## 7. Production checklist
 - [ ] Rotate any key that was ever pasted in chat/email

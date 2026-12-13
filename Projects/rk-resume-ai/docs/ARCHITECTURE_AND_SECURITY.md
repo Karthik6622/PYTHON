@@ -57,7 +57,7 @@ Besides the standard sections it supports Languages, experience location, educat
 Any signed-in user can send a suggestion, problem report, compliment or other message (with an optional page and star rating) from **Feedback & Support**, and sees only their own messages and their status. The messages are stored in their own database part (`data/feedback.json`) and only admin accounts (`ADMIN_EMAILS`) can list, update (status, private note) or delete them in **Customer Feedback**; every other account gets 403.
 
 ## Staying signed in and keeping work
-Supabase keeps the session in the browser until the user logs out or it expires. The landing page shows "Open my dashboard" when signed in, and the login and signup pages go straight to the dashboard. Inside the dashboard, work pages (ATS Resume Checker, Improver, Job Match Checker, Builder, Templates, Job Finder, Naukri, Interview Studio) stay open in the background, so switching pages or buying credits keeps their state; the last page, Builder draft and template, Improver resume and template are also remembered across visits. A page opened with new content (e.g. a template) starts fresh with it. Lists refresh quietly when related data changes (`rk:data` event).
+The login token is kept in the browser until the user logs out or it expires (30 days). The landing page shows "Open my dashboard" when signed in, and the login and signup pages go straight to the dashboard. Inside the dashboard, work pages (ATS Resume Checker, Improver, Job Match Checker, Builder, Templates, Job Finder, Naukri, Interview Studio) stay open in the background, so switching pages or buying credits keeps their state; the last page, Builder draft and template, Improver resume and template are also remembered across visits. A page opened with new content (e.g. a template) starts fresh with it. Lists refresh quietly when related data changes (`rk:data` event).
 
 ## Admin
 Admins (from `ADMIN_EMAILS`) open any user to see their profile, plan, credits, resumes (readable), ATS checks, drafts, improvement sessions, Naukri profiles, fit checks, payments and credit history. They can add or remove credits with a reason (never below zero; shown in the user's credit history), change the plan and free allowances, upload a resume for the user, and delete any of the user's records or the user. Every change is audited.
@@ -101,7 +101,7 @@ Premium templates are available on every paid plan; free users can pick only fre
 The on-screen preview and the PDF renderer (`docs.ts`) both read this one definition, so downloads match the preview. DOCX export stays single-column for maximum ATS compatibility and editability, but uses the template's colour and font.
 
 ## Security model
-- Identity comes only from Supabase validating the session token server-side; unverified emails are refused. The browser never sends a user id.
+- Identity comes only from our server-signed login token (HMAC-SHA256 with `AUTH_SECRET`); a password reset or 'sign out everywhere' revokes every older token. The browser never sends a user id.
 - Every record is checked against the caller; foreign and missing ids return the same 404. Admin access comes only from the `ADMIN_EMAILS` secret; admin deletes are audited.
 - Uploads: extension + MIME + magic bytes must agree; 5 MB cap; DOCX macros / zip bombs are rejected.
 - AI: resume and job text are wrapped as untrusted data with injection filters. The optimizer cannot invent facts: numbers not in the original are dropped, new skills are never added, missing facts become questions or [placeholders].
