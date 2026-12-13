@@ -357,3 +357,14 @@ def test_job_resumes_by_itself_when_the_speech_service_is_busy():
     job.start()
     job._thread.join(10)
     assert Flaky.calls == 3 and job.error is None and job.summary is not None
+
+def test_text_without_letters_becomes_a_pause_instead_of_stopping_the_book():
+    key = "nvapi-abcdefghijkl"
+    session = _FakeNvidiaSession(_FakePost(content=_wav()))
+    engine = NvidiaTTS(TTSSettings(nvidia_key=key), session=session)
+    for text in ("...", "* * *", "—", "“ ”"):
+        pcm = engine.synthesize(text, "en-US")
+        assert pcm and set(pcm) == {0}
+    assert session.calls == []  # nothing was sent to the service
+    rejected = _FakeNvidiaSession(_FakePost(500 - 100, body={"error": {"message": "Triton model failed during inference. Error message: Invalid text, only punctuation."}}))
+    assert set(NvidiaTTS(TTSSettings(nvidia_key=key), session=rejected).synthesize("² ³", "en-US")) == {0}

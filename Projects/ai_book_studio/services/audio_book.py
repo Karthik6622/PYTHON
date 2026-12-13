@@ -505,7 +505,12 @@ class NvidiaTTS:
             cut = cut if cut > 0 else half
             return b"".join(self._split_if_large(part, language_code, voice) for part in (text[:cut].strip(), text[cut:].strip()) if part)
 
+    def _silence(self, seconds: float = 0.3) -> bytes:
+        return b"\x00\x00" * int(self.sample_rate * seconds)
+
     def _once(self, text: str, language_code: str, voice: str) -> bytes:
+        if not any(ch.isalnum() for ch in text):
+            return self._silence()  # the service refuses text without a single letter or digit ("...", "***"), so it is just a short pause
         # multipart form fields, exactly like the documented curl -F calls
         fields = {
             "text": (None, text),
@@ -524,7 +529,10 @@ class NvidiaTTS:
             raise TransientAudioError(f"The speech service did not answer in time ({type(exc).__name__}).") from exc
         self._leave(True if response.status_code == 200 else False if response.status_code in (408, 409, 425, 429, 500, 502, 503, 504) else None)
         if response.status_code != 200:
-            raise self._translate(response)
+            error = self._translate(response)
+            if "only punctuation" in str(error).lower() or "invalid text" in str(error).lower():
+                return self._silence()  # e.g. a passage of symbols only: nothing to say, so a pause instead of a stopped book
+            raise error
         data = response.content
         if len(data) > self._MAX_BYTES:
             raise AudioError("The generated audio is too large.")
