@@ -17,6 +17,8 @@ Copy `.env.example` to `.env` and fill every value (`ADMIN_EMAILS` = the email y
 ```
 It builds the site (public values only), uploads server secrets to Cloudflare (`wrangler pages secret bulk`) and deploys. Re-run it after any change.
 
+For Google sign-in, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` must come from the same Google OAuth web client. The deploy script accepts quoted or unquoted values. If you enter these directly in Cloudflare Pages instead, enter the values without surrounding quotes and redeploy.
+
 ## 4. Test payments (Razorpay test mode)
 Log in → Credits & Billing → Buy. Use test card `4100 2800 0000 1007`, CVV `123`, expiry `12/26`, or UPI `test@razorpay`. Credits appear after the server verifies the signature and re-checks the payment with Razorpay. No real money moves with test keys.
 

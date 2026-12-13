@@ -8,7 +8,9 @@ if (-not (Test-Path $envFile)) { throw ".env not found. Copy .env.example to .en
 
 $cfg = @{}
 Get-Content $envFile | ForEach-Object {
-  if ($_ -match '^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*(#.*)?$' -and $Matches[2] -ne "") { $cfg[$Matches[1]] = $Matches[2].Trim() }
+  if ($_ -match '^\s*(?<key>[A-Z0-9_]+)\s*=\s*(?:"(?<value>[^"]*)"|''(?<value>[^'']*)''|(?<value>[^#]*?))\s*(?:#.*)?$' -and $Matches['value'] -ne "") {
+    $cfg[$Matches['key']] = $Matches['value']
+  }
 }
 $required = "AUTH_SECRET", "ADMIN_PASSWORD", "NVIDIA_API_KEY", "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "ADMIN_EMAILS"
 $missing = $required | Where-Object { -not $cfg.ContainsKey($_) }
