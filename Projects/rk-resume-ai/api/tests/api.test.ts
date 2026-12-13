@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { handle, resetLimits } from "../src/index";
-import { MemoryStore } from "../src/store";
+import { MemoryBackend, mutate } from "../src/store";
+import { signToken, startUser } from "../src/accounts";
 import { hmacHex } from "../src/razorpay";
 import { buildChanges, enforceNaukriLimits, applyChanges, cleanStructured } from "../src/services";
 import { cleanBullets } from "../src/improve";
@@ -11,22 +12,39 @@ import { scoreResume, skillMatcher, skillPresent } from "../src/ats";
 import { Env } from "../src/types";
 
 const env: Env = {
-  SUPABASE_URL: "https://sb.test", SUPABASE_PUBLISHABLE_KEY: "pk", NVIDIA_API_KEY: "nv", RAZORPAY_KEY_ID: "rzp_test_x", RAZORPAY_KEY_SECRET: "secret123",
+  AUTH_SECRET: "test-secret-test-secret-test-secret", ADMIN_PASSWORD: "Admin-Pass-123", TEST_ACCOUNT_PASSWORD: "Test-Pass-123", NVIDIA_API_KEY: "nv", RAZORPAY_KEY_ID: "rzp_test_x", RAZORPAY_KEY_SECRET: "secret123",
   RAZORPAY_WEBHOOK_SECRET: "whsec", GITHUB_DB_TOKEN: "x", GITHUB_DB_REPO: "a/b", ADMIN_EMAILS: "boss@example.com", TEST_ACCOUNT_EMAIL: "boss@example.com",
 };
-const people: Record<string, { id: string; email: string; confirmed?: boolean }> = {
+const people: Record<string, { id: string; email: string }> = {
   alice: { id: "u-alice", email: "alice@example.com" }, bob: { id: "u-bob", email: "bob@example.com" }, boss: { id: "u-boss", email: "boss@example.com" },
-  unverified: { id: "u-un", email: "un@example.com", confirmed: false },
 };
-let store: MemoryStore;
+let backend: MemoryBackend;
+const tokens: Record<string, string> = {};
+/** Every user folder and the shared folder merged into one object, so tests can look at (and adjust) the data. Records are the real objects. */
+const store = {
+  get db(): any {
+    const out: any = {};
+    for (const s of backend.stores.values()) for (const [k, v] of Object.entries<any>(s.db as any)) {
+      if (Array.isArray(v)) out[k] = [...(out[k] || []), ...v];
+      else if (v && typeof v === "object") out[k] = Object.assign(out[k] || {}, v);
+    }
+    return out;
+  },
+};
 let rzPayments: Record<string, any>;
 let aiReply: (prompt: string) => any;
 let failChatModel = false;
 let streamParts = ["Use the ", "STAR method."];
 
-beforeEach(() => {
+beforeEach(async () => {
   resetLimits();
-  store = new MemoryStore();
+  backend = new MemoryBackend();
+  for (const [name, p] of Object.entries(people)) { // sign-up is tested on its own below; here the people simply have accounts
+    const u = { ...startUser(env, p.email, name), id: p.id };
+    await mutate(backend.user(p.id), "seed", (db) => { db.users[p.id] = u; db.creds[p.id] = { pw: "x", recovery: "x", valid_after: 0, fails: 0, locked_until: 0, updated_at: "" }; }, ["users"]);
+    await mutate(backend.global, "seed", (db) => { db.directory[p.id] = { id: p.id, email: p.email, name, created_at: u.created_at, tier: 0, plan: "free" }; }, ["directory"]);
+    tokens[name] = await signToken(env, { id: p.id, email: p.email, name });
+  }
   rzPayments = {};
   failChatModel = false;
   streamParts = ["Use the ", "STAR method."];
@@ -43,12 +61,6 @@ beforeEach(() => {
   };
   vi.stubGlobal("fetch", vi.fn(async (input: any, init: any = {}) => {
     const url = String(input);
-    if (url.startsWith("https://sb.test/auth/v1/user")) {
-      const tok = String(init.headers?.Authorization || "").replace("Bearer ", "");
-      const p = people[tok];
-      if (!p) return new Response("{}", { status: 401 });
-      return Response.json({ id: p.id, email: p.email, email_confirmed_at: p.confirmed === false ? null : "2024-01-01", user_metadata: { name: tok } });
-    }
     if (url.includes("/chat/completions")) {
       const req = JSON.parse(init.body);
       if (req.stream) { // server-sent events, like the real API
@@ -85,11 +97,11 @@ beforeEach(() => {
 
 async function call(method: string, path: string, o: { as?: string; body?: unknown; form?: FormData; raw?: string; headers?: Record<string, string> } = {}) {
   const headers: Record<string, string> = { ...(o.headers || {}) };
-  if (o.as) headers.authorization = `Bearer ${o.as}`;
+  if (o.as) headers.authorization = `Bearer ${tokens[o.as] || o.as}`;
   let body: any = o.raw;
   if (o.body !== undefined) { body = JSON.stringify(o.body); headers["content-type"] = "application/json"; }
   if (o.form) body = o.form;
-  const res = await handle(new Request("https://app.test" + path, { method, headers, body }), env, store);
+  const res = await handle(new Request("https://app.test" + path, { method, headers, body }), env, backend);
   return { status: res.status, data: await res.json().catch(() => null) as any };
 }
 
@@ -111,10 +123,14 @@ async function upload(as: string) {
 const grant = (id: string, tier: number, balance: number) => { store.db.users[id].tier = tier; store.db.users[id].balance = balance; store.db.users[id].expires_at = new Date(Date.now() + 86400_000).toISOString(); };
 
 describe("auth", () => {
-  it("rejects missing, invalid and unverified sessions", async () => {
+  it("rejects missing, invalid and tampered sessions", async () => {
     expect((await call("GET", "/api/me")).status).toBe(401);
     expect((await call("GET", "/api/me", { as: "nobody" })).status).toBe(401);
-    expect((await call("GET", "/api/me", { as: "unverified" })).status).toBe(403);
+    const [h, b, sig] = tokens.alice.split(".");
+    expect((await call("GET", "/api/me", { as: `${h}.${b}.${sig.slice(0, -2)}xx` })).status).toBe(401);
+    const forged = Buffer.from(JSON.stringify({ sub: "u-boss", email: people.boss.email, name: "x", iat: 1, exp: 9999999999 })).toString("base64url");
+    expect((await call("GET", "/api/me", { as: `${h}.${forged}.${sig}` })).status).toBe(401); // a changed payload no longer matches the signature
+    expect((await call("GET", "/api/me", { as: await signToken(env, { id: "u-ghost", email: "ghost@example.test", name: "g" }) })).status).toBe(401); // valid token, no such account
   });
   it("creates the account on first call with 2 free ATS checks", async () => {
     const r = await call("GET", "/api/me", { as: "alice" });
@@ -172,7 +188,7 @@ describe("ATS jobs and credits", () => {
   });
   it("streams real progress events and a final result", async () => {
     const up = await upload("alice");
-    const res = await handle(new Request("https://app.test/api/jobs/ats?stream=1", { method: "POST", headers: { authorization: "Bearer alice", "content-type": "application/json" }, body: JSON.stringify({ resume_id: up.data.id }) }), env, store);
+    const res = await handle(new Request("https://app.test/api/jobs/ats?stream=1", { method: "POST", headers: { authorization: `Bearer ${tokens.alice}`, "content-type": "application/json" }, body: JSON.stringify({ resume_id: up.data.id }) }), env, backend);
     const events = (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
     const pcts = events.filter((e) => e.type === "progress").map((e) => e.pct);
     expect(pcts.length).toBeGreaterThan(4);
@@ -191,7 +207,7 @@ describe("ATS jobs and credits", () => {
     const up = await upload("alice");
     grant("u-alice", 1, 3);
     aiReply = () => { throw new Error("boom"); };
-    vi.stubGlobal("fetch", vi.fn(async (u: any) => String(u).includes("sb.test") ? Response.json({ id: "u-alice", email: "alice@example.com", email_confirmed_at: "x" }) : new Response("err", { status: 500 })));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("err", { status: 500 })));
     const j = await call("POST", "/api/jobs/ats", { as: "alice", body: { resume_id: up.data.id } });
     expect(j.status).toBe(200); // the rule-based score and tips are still delivered
     expect(j.data.result.ai).toBe(false);
@@ -312,13 +328,13 @@ describe("payments", () => {
   });
   it("webhooks need a valid signature, are idempotent, and refunds take credits back", async () => {
     const o = await order("alice", "starter");
-    const ev = JSON.stringify({ event: "payment.captured", payload: { payment: { entity: { id: "pay_w", order_id: o.order_id, amount: o.amount, currency: "INR", status: "captured" } } } });
+    const ev = JSON.stringify({ event: "payment.captured", payload: { payment: { entity: { id: "pay_w", order_id: o.order_id, amount: o.amount, currency: "INR", status: "captured", notes: { user_id: "u-alice" } } } } }); // Razorpay sends the notes we set on the order
     expect((await call("POST", "/api/payments/webhook", { raw: ev, headers: { "x-razorpay-signature": "bad" } })).status).toBe(400);
     const hdr = { "x-razorpay-signature": await hmacHex("whsec", ev), "x-razorpay-event-id": "evt1" };
     expect((await call("POST", "/api/payments/webhook", { raw: ev, headers: hdr })).data.ok).toBe(true);
     expect((await call("POST", "/api/payments/webhook", { raw: ev, headers: hdr })).data.duplicate).toBe(true);
     expect((await call("GET", "/api/me", { as: "alice" })).data.credits).toBe(5);
-    const rf = JSON.stringify({ event: "refund.processed", payload: { refund: { entity: { payment_id: "pay_w", amount: o.amount } } } });
+    const rf = JSON.stringify({ event: "refund.processed", payload: { payment: { entity: { id: "pay_w", notes: { user_id: "u-alice" } } }, refund: { entity: { payment_id: "pay_w", amount: o.amount } } } });
     await call("POST", "/api/payments/webhook", { raw: rf, headers: { "x-razorpay-signature": await hmacHex("whsec", rf), "x-razorpay-event-id": "evt2" } });
     expect((await call("GET", "/api/me", { as: "alice" })).data).toMatchObject({ credits: 0, plan: "free" });
   });
@@ -330,11 +346,9 @@ describe("admin", () => {
     await call("GET", "/api/me", { as: "boss" });
     expect((await call("GET", "/api/admin/data", { as: "alice" })).status).toBe(403);
     const data = await call("GET", "/api/admin/data", { as: "boss" });
-    expect(data.data.tables.resumes).toBe(1);
-    expect(data.data.users.find((u: any) => u.email === "alice@example.com").resumes).toBe(1);
-    const rows = await call("GET", "/api/admin/table/resumes", { as: "boss" });
-    expect(rows.data[0].parsed).toBeUndefined();
-    expect((await call("DELETE", `/api/admin/records/resumes/${up.data.id}`, { as: "boss" })).data.deleted).toBe(true);
+    expect(data.data.users.find((u: any) => u.id === "u-alice")).toMatchObject({ id: "u-alice", plan: "free" });
+    expect(JSON.stringify(data.data)).not.toContain("pbkdf2");
+    expect((await call("DELETE", `/api/admin/records/resumes/${up.data.id}?user=u-alice`, { as: "boss" })).data.deleted).toBe(true);
     expect(Object.keys(store.db.resumes)).toHaveLength(0);
     expect((await call("DELETE", "/api/admin/users/u-alice", { as: "boss" })).data.deleted).toBe(true);
     expect(store.db.users["u-alice"]).toBeUndefined();
@@ -432,7 +446,7 @@ describe("job radar", () => {
     store.db.users["u-alice"].free_applies = 0;
     expect((await call("POST", "/api/radar/unlock", { as: "alice", body: { id: "nope" } })).status).toBe(404);
     const other = await call("GET", "/api/radar/search?q=QA%20Automation&country=IN", { as: "alice" });
-    store.db.ledger = store.db.ledger.filter((l: any) => l.type !== "apply");
+    backend.stores.get("u/u-alice")!.db.ledger = backend.stores.get("u/u-alice")!.db.ledger.filter((l: any) => l.type !== "apply");
     expect((await call("POST", "/api/radar/unlock", { as: "alice", body: { id: other.data.jobs[0].id } })).data.error.code).toBe("insufficient_credits");
     grant("u-alice", 1, 2);
     const paid = await call("POST", "/api/radar/unlock", { as: "alice", body: { id: other.data.jobs[0].id } });
@@ -700,7 +714,7 @@ describe("AI Interview Studio", () => {
     const failed = await generate("alice", up.data.id, cfg());
     expect(failed.status).toBe(502);
     expect((await call("GET", "/api/me", { as: "alice" })).data.credits).toBe(6); // the credit came back
-    const noKey = await handle(new Request("https://app.test/api/interview/sessions", { method: "POST", headers: { authorization: "Bearer alice", "content-type": "application/json" }, body: JSON.stringify({ resume_id: up.data.id, config: cfg() }) }), { ...env, NVIDIA_API_KEY: "" }, store);
+    const noKey = await handle(new Request("https://app.test/api/interview/sessions", { method: "POST", headers: { authorization: `Bearer ${tokens.alice}`, "content-type": "application/json" }, body: JSON.stringify({ resume_id: up.data.id, config: cfg() }) }), { ...env, NVIDIA_API_KEY: "" }, backend);
     expect(noKey.status).toBe(503);
     expect((await noKey.json() as any).error.code).toBe("ai_not_configured");
   });
@@ -748,7 +762,7 @@ describe("AI Interview Studio", () => {
   it("streams the chat reply, falls back when the fast model is unavailable, and counts the free assist", async () => {
     await call("GET", "/api/me", { as: "alice" });
     store.db.users["u-alice"].balance = 3; store.db.users["u-alice"].expires_at = new Date(Date.now() + 86400_000).toISOString(); // has credits, free-tier assists
-    const chat = async (body: unknown) => { const res = await handle(new Request("https://app.test/api/interview/chat", { method: "POST", headers: { authorization: "Bearer alice", "content-type": "application/json" }, body: JSON.stringify(body) }), env, store); return { status: res.status, events: (await res.text()).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) }; };
+    const chat = async (body: unknown) => { const res = await handle(new Request("https://app.test/api/interview/chat", { method: "POST", headers: { authorization: `Bearer ${tokens.alice}`, "content-type": "application/json" }, body: JSON.stringify(body) }), env, backend); return { status: res.status, events: (await res.text()).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) }; };
     const ok = await chat({ messages: [{ role: "user", content: "How do I answer 'tell me about yourself'?" }] });
     expect(ok.events.filter((e) => e.type === "delta").map((e) => e.text).join("")).toBe("Use the STAR method.");
     expect(ok.events.at(-1)).toMatchObject({ type: "done", tokens: 80 });
@@ -767,8 +781,8 @@ describe("AI Interview Studio", () => {
     await generate("alice", up.data.id, cfg({ count: 10 }));
     await call("GET", "/api/me", { as: "boss" });
     const ov = await call("GET", "/api/admin/overview", { as: "boss" });
-    expect(ov.data.interviews).toBe(1);
-    expect(ov.data.ai_tokens_recent).toBeGreaterThan(0);
+    expect(ov.data.users).toBe(3);
+    expect(store.db.ai_log.some((l: any) => l.operation === "interview" && l.tokens > 0)).toBe(true);
     expect((await call("GET", "/api/admin/users/u-alice", { as: "boss" })).data.interviews).toHaveLength(1);
     await call("DELETE", "/api/account", { as: "alice" });
     expect(Object.keys(store.db.interviews)).toHaveLength(0);
@@ -818,5 +832,75 @@ describe("AI Interview Studio job relevance", () => {
     expect(all).toContain("bridge questions"); // QA resume, banking job
     expect(all).not.toMatch(/× (coding|system_design|architecture) \(/);
     expect(all).toContain("core professional knowledge a Bank Branch Manager needs");
+  });
+});
+
+
+describe("sign-up, log-in and password recovery endpoints", () => {
+  it("lets a new person sign up, use the app, log out of old sessions after a reset, and get help from the admin", async () => {
+    const up = await call("POST", "/api/auth/signup", { body: { name: "Meera", email: "Meera@Example.com", password: "Sunny-day-7" } });
+    expect(up.status).toBe(200);
+    expect(up.data.recovery_code).toMatch(/^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/);
+    expect(JSON.stringify(up.data)).not.toContain("pbkdf2");
+    const me = await call("GET", "/api/me", { as: up.data.token });
+    expect(me.data).toMatchObject({ email: "meera@example.com", name: "Meera", plan: "free", free_ats_remaining: 2, is_admin: false });
+    expect((await call("POST", "/api/auth/signup", { body: { name: "Meera", email: "meera@example.com", password: "Sunny-day-7" } })).data.error.code).toBe("email_taken");
+    expect((await call("POST", "/api/auth/signup", { body: { name: "X", email: "not-an-email", password: "Sunny-day-7" } })).status).toBe(400);
+    expect((await call("POST", "/api/auth/signup", { body: { name: "X", email: "weak@example.com", password: "short" } })).data.error.code).toBe("weak_password");
+    expect((await call("POST", "/api/auth/login", { body: { email: "meera@example.com", password: "nope-nope-1" } })).status).toBe(401);
+    const back = await call("POST", "/api/auth/login", { body: { email: " MEERA@example.com ", password: "Sunny-day-7" } });
+    expect(back.data.user.name).toBe("Meera");
+    // forgot password: the saved recovery code + a new password
+    const forgot = await call("POST", "/api/auth/forgot", { body: { email: "meera@example.com", recovery_code: up.data.recovery_code, new_password: "Fresh-start-8" } });
+    expect(forgot.status).toBe(200);
+    expect((await call("GET", "/api/me", { as: up.data.token })).status).toBe(401); // sessions from before the reset are signed out
+    expect((await call("GET", "/api/me", { as: forgot.data.token })).status).toBe(200);
+    // lost the code too: the admin sets a new password and passes on the new recovery code
+    expect((await call("POST", `/api/admin/users/${up.data.user.id}/reset-password`, { as: "alice", body: { new_password: "Admin-set-9" } })).status).toBe(403);
+    const reset = await call("POST", `/api/admin/users/${up.data.user.id}/reset-password`, { as: "boss", body: { new_password: "Admin-set-9" } });
+    expect(reset.data.recovery_code).toMatch(/^[A-Z2-9]{4}-/);
+    expect((await call("POST", "/api/auth/login", { body: { email: "meera@example.com", password: "Admin-set-9" } })).status).toBe(200);
+    // change password from inside the app, then delete the account for good
+    expect((await call("POST", "/api/auth/password", { as: forgot.data.token, body: { current_password: "x", new_password: "Newest-one-1" } })).status).toBe(401);
+    const login = await call("POST", "/api/auth/login", { body: { email: "meera@example.com", password: "Admin-set-9" } });
+    const changed = await call("POST", "/api/auth/password", { as: login.data.token, body: { current_password: "Admin-set-9", new_password: "Newest-one-1" } });
+    expect(changed.status).toBe(200);
+    expect((await call("GET", "/api/me", { as: login.data.token })).status).toBe(401); // the token from before the change is signed out
+    expect((await call("DELETE", "/api/account", { as: changed.data.token })).data.deleted).toBe(true);
+    expect((await call("POST", "/api/auth/login", { body: { email: "meera@example.com", password: "Newest-one-1" } })).status).toBe(401);
+    expect(backend.stores.get(`u/${up.data.user.id}`)?.db.users ?? {}).toEqual({}); // the account's folder is gone
+  });
+
+  it("creates the admin account from the owner's password and recognises it as admin", async () => {
+    expect((await call("POST", "/api/auth/signup", { body: { name: "Boss", email: "boss@example.com", password: "Intruder-1-pass" } })).data.error.code).toBe("email_reserved");
+    await mutate(backend.global, "x", (db) => { delete db.directory["u-boss"]; }, ["directory"]); await backend.eraseUser("u-boss"); // start from a site where the admin has never logged in
+    const r = await call("POST", "/api/auth/login", { body: { email: "boss@example.com", password: "Admin-Pass-123" } });
+    expect(r.status).toBe(200);
+    expect((await call("GET", "/api/admin/overview", { as: r.data.token })).data.users).toBeGreaterThan(0);
+  });
+});
+
+describe("mock interview voice endpoints", () => {
+  const wav = () => { const pcm = new Uint8Array(4000).fill(5); const h = new Uint8Array(44), v = new DataView(h.buffer); const put = (o: number, s: string) => [...s].forEach((c, i) => (h[o + i] = c.charCodeAt(0))); put(0, "RIFF"); v.setUint32(4, 36 + pcm.length, true); put(8, "WAVE"); put(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); put(36, "data"); v.setUint32(40, pcm.length, true); return new Uint8Array([...h, ...pcm]); };
+  it("needs credits, then speaks and transcribes", async () => {
+    expect((await call("POST", "/api/voice/speak", { as: "alice", body: { text: "Tell me about yourself." } })).status).toBe(402);
+    expect((await call("POST", "/api/voice/transcribe", { as: "alice", raw: "x".repeat(2000) })).status).toBe(402);
+    grant("u-alice", 1, 5);
+    const realFetch = (globalThis.fetch as any);
+    vi.stubGlobal("fetch", vi.fn(async (input: any, init: any = {}) => {
+      const url = String(input);
+      if (url.includes("/audio/synthesize")) return new Response(wav() as unknown as BodyInit);
+      if (url.endsWith("/chat/completions")) return Response.json({ choices: [{ message: { content: "I would start with the STAR method." } }] });
+      return realFetch(input, init);
+    }));
+    const res = await handle(new Request("https://app.test/api/voice/speak", { method: "POST", headers: { authorization: `Bearer ${tokens.alice}`, "content-type": "application/json" }, body: JSON.stringify({ text: "Tell me about yourself.", voice: "Jason" }) }), env, backend);
+    expect(res.status).toBe(200); expect(res.headers.get("content-type")).toBe("audio/wav");
+    expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(44);
+    expect((await call("POST", "/api/voice/speak", { as: "alice", body: { text: "   " } })).status).toBe(400);
+    expect((await call("POST", "/api/voice/speak", { as: "bob", body: { text: "Hi" } })).status).toBe(402); // someone else's credits do not count
+    const rec = await handle(new Request("https://app.test/api/voice/transcribe", { method: "POST", headers: { authorization: `Bearer ${tokens.alice}`, "content-type": "audio/wav" }, body: wav() as unknown as BodyInit }), env, backend);
+    expect((await rec.json() as any).text).toBe("I would start with the STAR method.");
+    expect((await call("POST", "/api/voice/transcribe", { as: "alice", raw: "tiny" })).status).toBe(400);
+    expect((await call("POST", "/api/voice/speak", { body: { text: "Hi" } })).status).toBe(401);
   });
 });

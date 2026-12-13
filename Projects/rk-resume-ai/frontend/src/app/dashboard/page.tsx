@@ -3,7 +3,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { BarChart3, CreditCard, FileText, FileWarning, Inbox, LayoutDashboard, LayoutTemplate, LogOut, MessageSquareHeart, MessagesSquare, PenTool, Radar, Settings, ShieldAlert, Sparkles, UserSquare2, Wallet } from "lucide-react";
-import { ApiFailure, api, isConfigured, supabase } from "@/lib/api";
+import { ApiFailure, api, isConfigured } from "@/lib/api";
+import { getToken, signOut } from "@/lib/session";
 import { currencyOf, detectCountry } from "@/lib/geo";
 import { cn } from "@/lib/utils";
 import { Admin, Analyzer, Billing, Overview, Resumes, SettingsPane } from "@/components/panes";
@@ -61,12 +62,8 @@ export default function Dashboard() {
   }, []);
 
   useEffect(() => {
-    const sb = supabase();
-    if (!sb) { setReady(true); return; }
-    sb.auth.getSession().then(({ data }) => {
-      if (!data.session) { window.location.href = "/login/"; return; }
-      refresh().finally(() => setReady(true));
-    });
+    if (!getToken()) { window.location.href = "/login/"; return; }
+    refresh().finally(() => setReady(true));
   }, [refresh]);
   useEffect(() => { let h = location.hash.replace("#", ""); try { if (!IDS.includes(h)) h = sessionStorage.getItem(LAST) || ""; } catch {} if (IDS.includes(h)) setNav({ section: h }); }, []);
   useEffect(() => { setCountryState(me?.country || detectCountry()); }, [me?.country]);
@@ -119,7 +116,7 @@ export default function Dashboard() {
           })}
           <div className="mt-auto hidden flex-col gap-2 lg:flex">
             <button className="glass p-3 text-left text-xs" onClick={() => go("billing")}><div className="muted">Your plan</div><b className="capitalize">{me?.plan ?? "free"}</b><div className="muted mt-1">Credits left: <b className="text-white">{me?.credits ?? 0}</b></div></button>
-            <button className="btn" onClick={async () => { await supabase()?.auth.signOut(); window.location.href = "/"; }}><LogOut size={14} />Log out</button>
+            <button className="btn" onClick={async () => { signOut(); window.location.href = "/"; }}><LogOut size={14} />Log out</button>
           </div>
         </aside>
         <section className="min-w-0 flex-1">
@@ -128,7 +125,7 @@ export default function Dashboard() {
             <div className="flex items-center gap-2">
               <button className="chip hidden cursor-pointer font-mono sm:inline-flex" onClick={() => go("billing")}><CreditCard size={12} />{me?.credits ?? 0} credits</button>
               <CountryPicker value={country} onChange={setCountry} />
-              <button className="btn !p-2 lg:hidden" aria-label="Log out" onClick={async () => { await supabase()?.auth.signOut(); window.location.href = "/"; }}><LogOut size={15} /></button>
+              <button className="btn !p-2 lg:hidden" aria-label="Log out" onClick={async () => { signOut(); window.location.href = "/"; }}><LogOut size={15} /></button>
             </div>
           </header>
           <div className="p-4 md:p-8">

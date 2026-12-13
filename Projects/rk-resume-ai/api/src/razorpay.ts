@@ -1,6 +1,7 @@
 import { ApiError, DB, Env, nowIso, uid } from "./types";
 import { applyRefund, grantPurchase, planById, priceFor } from "./credits";
-import { Store, mutate, view } from "./store";
+import { Backend, Store, mutate, view } from "./store";
+import { syncDirectory } from "./accounts";
 
 const hex = (buf: ArrayBuffer) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -74,7 +75,15 @@ function recordPayment(db: DB, order: any, rp: any) {
 }
 
 /** Step 3 — verify HMAC-SHA256(order_id|payment_id) AND the real payment at Razorpay before granting anything. */
-export async function verifyPayment(env: Env, store: Store, userId: string, orderId: string, paymentId: string, signature: string) {
+/** After a sale: keep the shared directory (plan) and the owner's revenue totals in step. */
+async function noteSale(base: Backend | undefined, store: Store, userId: string, amountPaise: number) {
+  if (!base) return;
+  const u = await view(store, (db) => db.users[userId], ["users"]);
+  if (u) await syncDirectory(base, u);
+  if (amountPaise > 0) await mutate(base.global, "sale", (db) => { db.stats.paid_payments = (db.stats.paid_payments || 0) + 1; db.stats.revenue_paise = (db.stats.revenue_paise || 0) + amountPaise; }, ["stats"]);
+}
+
+export async function verifyPayment(env: Env, store: Store, userId: string, orderId: string, paymentId: string, signature: string, base?: Backend) {
   if (!orderId || !paymentId || !signature) throw new ApiError(400, "missing_fields", "razorpay_order_id, razorpay_payment_id and razorpay_signature are required.");
   const order = await view(store, (db) => db.orders[orderId]);
   if (!order || order.user_id !== userId) throw new ApiError(404, "order_not_found", "We could not find that order.");
@@ -87,29 +96,47 @@ export async function verifyPayment(env: Env, store: Store, userId: string, orde
     await mutate(store, "payment failed", (db) => { recordPayment(db, db.orders[orderId], rp); db.orders[orderId].status = "failed"; });
     throw new ApiError(402, "payment_failed", "The payment did not go through. You have not been charged.");
   }
-  return mutate(store, "payment verified", (db) => {
+  const out = await mutate(store, "payment verified", (db) => {
     const o = db.orders[orderId];
     recordPayment(db, o, rp);
     if (rp.status === "captured") return { status: "paid", granted: grantPurchase(db, o, paymentId) };
     o.status = "pending";
     return { status: "pending", granted: false };
   });
+  if (out.granted) await noteSale(base, store, userId, order.amount_paise);
+  return out;
 }
 
-export async function handleWebhook(env: Env, store: Store, raw: string, signature: string, eventId: string) {
+/** Razorpay tells us about a payment; the order's notes (set when we created it) say which user's folder to update. */
+export async function handleWebhook(env: Env, base: Backend, raw: string, signature: string, eventId: string) {
   if (!env.RAZORPAY_WEBHOOK_SECRET || !signature || !safeEqual(await hmacHex(env.RAZORPAY_WEBHOOK_SECRET, raw), signature)) throw new ApiError(400, "bad_signature", "Invalid webhook signature.");
   const payload = JSON.parse(raw);
   const id = eventId || (await hmacHex("event", raw));
-  return mutate(store, "webhook " + String(payload.event).slice(0, 30), (db) => {
-    if (db.webhook_events[id]) return { ok: true, duplicate: true };
+  const fresh = await mutate(base.global, "webhook seen", (db) => {
+    if (db.webhook_events[id]) return false;
     db.webhook_events[id] = nowIso();
-    const ev = payload.event as string;
-    const pay = payload.payload?.payment?.entity || {};
+    const keys = Object.keys(db.webhook_events); if (keys.length > 2000) for (const k of keys.slice(0, keys.length - 2000)) delete db.webhook_events[k]; // keep the list short
+    return true;
+  }, ["stats"]);
+  if (!fresh) return { ok: true, duplicate: true };
+  const ev = payload.event as string;
+  const pay = payload.payload?.payment?.entity || {};
+  const orderId = String(pay.order_id || payload.payload?.order?.entity?.id || "");
+  let userId = String(pay.notes?.user_id || payload.payload?.order?.entity?.notes?.user_id || "");
+  if (!userId && orderId) userId = String((await rz(env, "GET", `/orders/${encodeURIComponent(orderId)}`).catch(() => null))?.notes?.user_id || "");
+  if (!userId && payload.payload?.refund?.entity?.payment_id) {
+    const p = await rz(env, "GET", `/payments/${encodeURIComponent(payload.payload.refund.entity.payment_id)}`).catch(() => null);
+    userId = String(p?.notes?.user_id || "") || String((p?.order_id && (await rz(env, "GET", `/orders/${encodeURIComponent(p.order_id)}`).catch(() => null))?.notes?.user_id) || "");
+  }
+  if (!userId) return { ok: true, ignored: true };
+  const store = base.user(userId);
+  let sold = 0;
+  const out = await mutate(store, "webhook " + String(ev).slice(0, 30), (db) => {
     if (["payment.captured", "order.paid", "payment.authorized", "payment.failed"].includes(ev) && pay.order_id) {
       const order = db.orders[pay.order_id];
       if (order && Number(pay.amount) === order.amount_paise) {
         recordPayment(db, order, pay);
-        if (["payment.captured", "order.paid"].includes(ev) && pay.status === "captured") grantPurchase(db, order, pay.id);
+        if (["payment.captured", "order.paid"].includes(ev) && pay.status === "captured") { if (grantPurchase(db, order, pay.id)) sold = order.amount_paise; }
         else if (ev === "payment.failed") order.status = "failed";
       }
     } else if (["refund.processed", "refund.created", "payment.refunded"].includes(ev)) {
@@ -119,4 +146,6 @@ export async function handleWebhook(env: Env, store: Store, raw: string, signatu
     }
     return { ok: true };
   });
+  await noteSale(base, store, userId, sold);
+  return out;
 }

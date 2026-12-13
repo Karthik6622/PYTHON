@@ -1,2 +1,2 @@
-import AuthForm from "@/components/AuthForm";
-export default function Page() { return <AuthForm mode="signup" />; }
+import AuthScreen from "@/components/AuthScreen";
+export default function Page() { return <AuthScreen mode="signup" />; }

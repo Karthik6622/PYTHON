@@ -6,7 +6,7 @@ import { ArrowUpRight, BarChart3, Bot, Check, ChevronDown, FileText, Globe2, Loc
 import { CountUp, Reveal, Stage, Tilt, Typer } from "@/components/fx";
 import { CountryPicker } from "@/components/country";
 import { PRICES, currencyOf, detectCountry, money } from "@/lib/geo";
-import { supabase } from "@/lib/api";
+import { isSignedIn } from "@/lib/session";
 import { SiteFooter } from "@/components/seopage";
 import { HOME_DESC, SITE_NAME, abs } from "@/lib/seo";
 
@@ -66,10 +66,9 @@ export default function Home() {
   const [open, setOpen] = useState(false);
   const [country, setCountry] = useState("IN");
   const [signedIn, setSignedIn] = useState(false);
-  useEffect(() => { // Supabase may return a login token to the site root; hand it to the dashboard
-    if (location.hash.includes("access_token")) location.replace("/dashboard/" + location.hash);
+  useEffect(() => {
     setCountry(detectCountry());
-    supabase()?.auth.getSession().then(({ data }) => setSignedIn(!!data.session)).catch(() => {});
+    setSignedIn(isSignedIn());
   }, []);
   const start = signedIn ? "/dashboard/" : "/signup/";
   const pick = (cc: string) => { setCountry(cc); try { localStorage.setItem("rk_country", cc); } catch {} };

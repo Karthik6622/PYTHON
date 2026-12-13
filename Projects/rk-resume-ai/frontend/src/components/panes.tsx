@@ -1,7 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, Copy, Download, FileText, Minus, Plus, Rocket, ShieldCheck, Sparkles, Trash2, Upload } from "lucide-react";
-import { api, config, saveFile, supabase } from "@/lib/api";
+import { api, config, saveFile } from "@/lib/api";
+import { setToken, signOut } from "@/lib/session";
 import { PRICES, money } from "@/lib/geo";
 import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
@@ -275,13 +276,19 @@ export function Billing() {
 export function SettingsPane() {
   const { me, guard, notify, refresh } = useApp();
   const [name, setName] = useState(me?.name || ""); const [pw, setPw] = useState("");
-  const sb = supabase();
-  const danger = async (path: string, label: string) => { if (!confirm(`${label}? This cannot be undone.`)) return; try { await api(path, { method: "DELETE" }); notify("Done"); if (path === "/account") { await sb?.auth.signOut(); window.location.href = "/"; } } catch (e) { guard(e); } };
+  const [cur, setCur] = useState(""); const [code, setCode] = useState("");
+  const danger = async (path: string, label: string) => { if (!confirm(`${label}? This cannot be undone.`)) return; try { await api(path, { method: "DELETE" }); notify("Done"); if (path === "/account") { signOut(); window.location.href = "/"; } } catch (e) { guard(e); } };
   return (<>
     <Title>Settings</Title>
     <Card className="space-y-3"><h2 className="font-semibold">Profile</h2><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" /><button className="btn btn-primary" onClick={async () => { try { await api("/me", { method: "PATCH", json: { full_name: name } }); notify("Saved"); refresh(); } catch (e) { guard(e); } }}>Save profile</button></Card>
-    <Card className="mt-4 space-y-3"><h2 className="font-semibold">Change password</h2><input className="input" type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="New password (min 8 chars)" /><button className="btn" disabled={pw.length < 8} onClick={async () => { const { error } = await sb!.auth.updateUser({ password: pw }); notify(error ? error.message : "Password updated"); setPw(""); }}>Update password</button>
-      <button className="btn" onClick={async () => { await sb?.auth.signOut({ scope: "global" }); window.location.href = "/login/"; }}>Sign out of all devices</button></Card>
+    <Card className="mt-4 space-y-3"><h2 className="font-semibold">Password and recovery</h2>
+      <input className="input" type="password" autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} placeholder="Current password" />
+      <input className="input" type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="New password (min 8 chars, with a letter and a number)" />
+      <div className="flex flex-wrap gap-2"><button className="btn" disabled={pw.length < 8 || !cur} onClick={async () => { try { const r = await api("/auth/password", { method: "POST", json: { current_password: cur, new_password: pw } }); setToken(r.token); setCode(r.recovery_code); notify("Password updated"); setPw(""); setCur(""); } catch (e) { guard(e); } }}>Update password</button>
+      <button className="btn" disabled={!cur} onClick={async () => { try { const r = await api("/auth/recovery-code", { method: "POST", json: { password: cur } }); setCode(r.recovery_code); setCur(""); notify("New recovery code created"); } catch (e) { guard(e); } }}>Create a new recovery code</button>
+      <button className="btn" onClick={async () => { try { await api("/auth/logout-all", { method: "POST" }); } catch { /* signing out here still works */ } signOut(); window.location.href = "/login/"; }}>Sign out of all devices</button></div>
+      {code && <p className="rounded-xl border border-[#c6ff3d]/40 bg-[#c6ff3d]/10 p-3 text-sm">Your recovery code (shown once, keep it safe): <b className="select-all font-mono text-[#c6ff3d]">{code}</b></p>}
+      <p className="muted text-xs">If you forget your password, use Forgot password with your recovery code. Without email, the site owner can also reset it for you.</p></Card>
     <Card className="mt-4 space-y-3"><h2 className="font-semibold">Your data</h2><div className="flex flex-wrap gap-2"><button className="btn" onClick={async () => { try { const d = await api("/account/export"); const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: "application/json" })); a.download = "resumenova-ai-export.json"; a.click(); } catch (e) { guard(e); } }}>Export my data</button>
       <button className="btn text-red-600" onClick={() => danger("/account/resumes", "Delete all resumes")}>Delete all resumes</button><button className="btn text-red-600" onClick={() => danger("/account", "Delete your account")}>Delete account</button></div></Card>
   </>);
@@ -297,6 +304,7 @@ function AdminUser({ id, onBack, onChanged }: { id: string; onBack: () => void; 
   const [edit, setEdit] = useState<any>(null);
   const [text, setText] = useState<{ name: string; text: string } | null>(null);
   const [busy, setBusy] = useState("");
+  const [newPw, setNewPw] = useState(""); const [newCode, setNewCode] = useState("");
   const file = useRef<HTMLInputElement>(null);
   const p = u.data?.profile;
   useEffect(() => { if (p) setEdit({ tier: p.tier, free_ats: p.free_ats, free_applies: p.free_applies, free_ai: p.free_ai, free_dl: p.free_dl }); }, [p?.id, p?.tier, p?.free_ats, p?.free_applies, p?.free_ai, p?.free_dl]); // eslint-disable-line
@@ -307,8 +315,9 @@ function AdminUser({ id, onBack, onChanged }: { id: string; onBack: () => void; 
     setBusy("credits");
     try { const r = await api(`/admin/users/${id}/credits`, { method: "POST", json: { change: sign * n, reason } }); done(`Credits now ${r.credits}`); setReason(""); } catch (e) { guard(e); } finally { setBusy(""); }
   }
+  async function resetPw() { if (!confirm(`Set a new password for ${p.email}? They will be signed out everywhere.`)) return; setBusy("pw"); try { const r = await api(`/admin/users/${id}/reset-password`, { method: "POST", json: { new_password: newPw } }); setNewCode(r.recovery_code); setNewPw(""); notify("Password reset"); } catch (e) { guard(e); } finally { setBusy(""); } }
   async function saveEdit() { setBusy("edit"); try { await api(`/admin/users/${id}`, { method: "PATCH", json: edit }); done("User updated"); } catch (e) { guard(e); } finally { setBusy(""); } }
-  async function del(table: string, rid: string, label: string) { if (!confirm(`Delete this ${label}? This cannot be undone.`)) return; try { await api(`/admin/records/${table}/${encodeURIComponent(rid)}`, { method: "DELETE" }); done(`${label[0].toUpperCase() + label.slice(1)} deleted`); } catch (e) { guard(e); } }
+  async function del(table: string, rid: string, label: string) { if (!confirm(`Delete this ${label}? This cannot be undone.`)) return; try { await api(`/admin/records/${table}/${encodeURIComponent(rid)}?user=${encodeURIComponent(id)}`, { method: "DELETE" }); done(`${label[0].toUpperCase() + label.slice(1)} deleted`); } catch (e) { guard(e); } }
   async function delUser() { if (!confirm(`Delete ${p.email} and ALL their data? This cannot be undone.`)) return; try { await api(`/admin/users/${id}`, { method: "DELETE" }); notify("User deleted"); onChanged(); onBack(); } catch (e) { guard(e); } }
   async function upload(f?: File | null) { if (!f) return; setBusy("upload"); try { const fd = new FormData(); fd.append("file", f); await api(`/admin/users/${id}/resumes`, { method: "POST", body: fd }); done("Resume added to this user"); } catch (e) { guard(e); } finally { setBusy(""); } }
   async function read(r: any) { try { const d = await api(`/admin/users/${id}/resumes/${r.id}`); setText({ name: r.filename, text: d.text }); } catch (e) { guard(e); } }
@@ -330,6 +339,10 @@ function AdminUser({ id, onBack, onChanged }: { id: string; onBack: () => void; 
         <div className="flex flex-wrap items-center gap-2"><input type="number" min={1} max={10000} className="input !w-28" value={amount} onChange={(e) => setAmount(Number(e.target.value))} aria-label="Credits" /><input className="input min-w-[160px] flex-1" placeholder="Reason (shown in the user's history)" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} /></div>
         <div className="flex gap-2"><button className="btn btn-primary" disabled={busy === "credits" || amount < 1} onClick={() => credit(1)}><Plus size={14} />Add credits</button><button className="btn" disabled={busy === "credits" || amount < 1} onClick={() => credit(-1)}><Minus size={14} />Remove credits</button></div>
         <p className="muted text-xs">Credits never go below zero. Every change is recorded in the user&apos;s credit history and the audit log.</p></Card>
+      <Card className="space-y-3"><h3 className="font-semibold">Reset password</h3>
+        <p className="muted text-xs">For a user who forgot their password and lost their recovery code. Tell them the new password and the new recovery code below.</p>
+        <div className="flex flex-wrap gap-2"><input className="input min-w-[200px] flex-1" type="text" autoComplete="off" placeholder="New password (8+ characters, letter and number)" value={newPw} onChange={(e) => setNewPw(e.target.value)} /><button className="btn" disabled={busy === "pw" || newPw.length < 8} onClick={resetPw}>Set password</button></div>
+        {newCode && <p className="rounded-xl border border-[#c6ff3d]/40 bg-[#c6ff3d]/10 p-3 text-sm">New recovery code for the user: <b className="select-all font-mono text-[#c6ff3d]">{newCode}</b></p>}</Card>
       {edit && <Card className="space-y-3"><h3 className="font-semibold">Plan and free allowances</h3>
         <div className="grid grid-cols-2 gap-2 text-sm">
           <label className="col-span-2 block"><span className="muted text-xs">Plan</span><select className="input mt-1" value={edit.tier} onChange={(e) => setEdit({ ...edit, tier: Number(e.target.value) })}>{["Free", "Starter", "Professional", "Premium"].map((n, i) => <option key={n} value={i}>{n}</option>)}</select></label>
@@ -358,21 +371,15 @@ export function Admin() {
   const data = useLoad<any>("/admin/data");
   const [sel, setSel] = useState("");
   const [q, setQ] = useState("");
-  const [table, setTable] = useState<string>(""); const [rows, setRows] = useState<any[] | null>(null);
-  async function open(t: string) { setTable(t); setRows(null); try { setRows(await api(`/admin/table/${t}`)); } catch (e) { guard(e); } }
-  async function delRow(id: string) { if (!confirm("Delete this record? This cannot be undone.")) return; try { await api(`/admin/records/${table}/${encodeURIComponent(id)}`, { method: "DELETE" }); notify("Record deleted"); open(table); data.reload(); ov.reload(); } catch (e) { guard(e); } }
   const reloadAll = () => { data.reload(); ov.reload(); };
   if (sel) return (<><Title sub="Everything about this user. Changes are saved immediately and recorded in the audit log.">Manage user</Title><AdminUser id={sel} onBack={() => setSel("")} onChanged={reloadAll} /></>);
   const users = (data.data?.users || []).filter((u: any) => !q || `${u.email} ${u.name}`.toLowerCase().includes(q.toLowerCase()));
   const o = ov.data || {};
   return (<><Title sub="Manage users, their credits, plans, resumes and data. Access is checked on the server; every change is recorded in the audit log.">Admin</Title>
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{[["Users", o.users], ["Resumes", o.resumes], ["Paid payments", o.paid_payments], ["Revenue (INR)", o.revenue_inr], ["ATS checks", o.analyses], ["Job fit checks", o.matches], ["Orders", o.orders], ["Credits outstanding", o.credits_outstanding]].map(([k, v]) => <div key={k as string} className="glass p-4"><div className="muted text-xs">{k}</div><div className="mt-1 text-2xl font-extrabold">{v ?? "—"}</div></div>)}</div>
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{[["Users", o.users], ["Paid users", o.paid_users], ["New this week", o.new_this_week], ["Paid payments", o.paid_payments], ["Revenue (INR)", o.revenue_inr]].map(([k, v]) => <div key={k as string} className="glass p-4"><div className="muted text-xs">{k}</div><div className="mt-1 text-2xl font-extrabold">{v ?? "—"}</div></div>)}</div>
     <Card className="mt-4"><h2 className="font-semibold">System health</h2><div className="mt-2 flex flex-wrap gap-2 text-xs">{Object.entries<any>(hl.data || {}).map(([k, v]) => <span key={k} className={cn("chip", v === true || v === "ok" ? "text-[#c6ff3d]" : v === false ? "text-[#ff8c8c]" : "")}>{k.replace(/_/g, " ")}: {String(v)}</span>)}</div></Card>
     <Card className="mt-6"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-semibold">Users <span className="muted font-mono text-xs">({users.length})</span></h2><input className="input !w-64" placeholder="Search by email or name" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-      {data.loading ? <Skeleton rows={1} /> : <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="muted"><tr><th className="py-1.5">Email</th><th>Name</th><th>Plan</th><th>Credits</th><th>Resumes</th><th>Joined</th><th /></tr></thead><tbody>{users.map((u: any) => <tr key={u.id} className="cursor-pointer border-t border-white/10 hover:bg-white/[.04]" onClick={() => setSel(u.id)}><td className="py-2">{u.email}</td><td>{u.name}</td><td className="capitalize">{u.plan}</td><td className="font-mono">{u.credits}</td><td>{u.resumes}</td><td className="muted text-xs">{new Date(u.created_at).toLocaleDateString()}</td><td className="text-right"><button className="btn !py-1 text-xs">Manage</button></td></tr>)}</tbody></table></div>}</Card>
-    <details className="glass mt-6 p-4"><summary className="cursor-pointer font-semibold">Raw database tables</summary>
-      <div className="mt-3 flex flex-wrap gap-2">{Object.entries(data.data?.tables || {}).filter(([k]) => k !== "users").map(([k, n]: any) => <button key={k} className={cn("btn", table === k && "!border-[#35e8ff]")} onClick={() => open(k)}>{k} ({n})</button>)}</div>
-      {table && (rows ? (rows.length ? <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-xs"><tbody>{rows.map((r) => <tr key={r.id} className="border-t border-white/10 align-top"><td className="py-1.5 pr-3"><pre className="muted max-w-xl whitespace-pre-wrap break-all">{JSON.stringify(r)}</pre></td><td><button className="btn py-1 text-red-500" onClick={() => delRow(r.id)}><Trash2 size={13} /></button></td></tr>)}</tbody></table></div> : <p className="muted mt-3 text-sm">No records.</p>) : <div className="skeleton mt-4 h-20" />)}</details>
+      {data.loading ? <Skeleton rows={1} /> : <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="muted"><tr><th className="py-1.5">Email</th><th>Name</th><th>Plan</th><th>Joined</th><th /></tr></thead><tbody>{users.map((u: any) => <tr key={u.id} className="cursor-pointer border-t border-white/10 hover:bg-white/[.04]" onClick={() => setSel(u.id)}><td className="py-2">{u.email}</td><td>{u.name}</td><td className="capitalize">{u.plan}</td><td className="muted text-xs">{new Date(u.created_at).toLocaleDateString()}</td><td className="text-right"><button className="btn !py-1 text-xs">Manage</button></td></tr>)}</tbody></table></div>}</Card>
   </>);
 }
 

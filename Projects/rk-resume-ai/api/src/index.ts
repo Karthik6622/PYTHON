@@ -1,5 +1,7 @@
 import { ApiError, DB, Env, User, nowIso, uid } from "./types";
-import { CachedStore, GitHubStore, MemoryStore, Store, mutate, view } from "./store";
+import { Backend, Store, githubBackend, memoryBackend, mutate, view } from "./store";
+import * as acct from "./accounts";
+import * as voice from "./voice";
 import { SearchOpts, findJob, jobDetail, searchJobs } from "./jobsearch";
 import { authenticate, isAdminEmail, isTestAccount } from "./auth";
 import * as credits from "./credits";
@@ -13,7 +15,7 @@ import * as iv from "./interview";
 import { ImproveState, Applied, addSkills, applyFree, buildPlan, changedLines, describeFree, scoreFor, scoreOf, stateView } from "./improve";
 import { heuristicStructure } from "./structure";
 
-type Ctx = { req: Request; env: Env; store: Store; url: URL; params: Record<string, string>; ip: string; wait?: (p: Promise<unknown>) => void };
+type Ctx = { req: Request; env: Env; store: Store; base: Backend; url: URL; params: Record<string, string>; ip: string; wait?: (p: Promise<unknown>) => void };
 type Handler = (c: Ctx) => Promise<unknown>;
 const routes: { method: string; re: RegExp; fn: Handler; public?: boolean }[] = [];
 const route = (method: string, path: string, fn: Handler, isPublic = false) =>
@@ -45,24 +47,22 @@ const owned = (table: Record<string, any>, id: string, userId: string, label: st
 };
 const list = (table: Record<string, any>, userId: string) => Object.values(table).filter((r: any) => r.user_id === userId).sort((a: any, b: any) => (b.created_at || "").localeCompare(a.created_at || ""));
 
+/** The signed-in user. From here on `c.store` is that user's own folder in the database; shared data goes through `c.base`. */
 async function currentUser(c: Ctx): Promise<User> {
   const a = await authenticate(c.req, c.env);
   limit(`u:${a.id}`, 240);
-  return mutate(c.store, "user", (db) => {
-    let u = db.users[a.id];
-    if (!u) {
-      const dev = c.env.DEV_MEMORY_DB === "1" && c.env.DEV_TIER ? Number(c.env.DEV_TIER) : 0; // local testing only; production never sets DEV_MEMORY_DB
-      u = db.users[a.id] = { id: a.id, email: a.email, name: a.name, created_at: nowIso(), tier: dev, plan: credits.PLAN_FOR_TIER[dev], balance: dev ? 20 : 0, expires_at: dev ? new Date(Date.now() + 86400_000 * 30).toISOString() : null, free_ats: 2, free_applies: 5, free_ai: 8, free_dl: 1, country: "" };
-    }
-    return u;
-  }, ["users"]);
+  c.store = c.base.user(a.id);
+  const rec = await view(c.store, (db) => ({ u: db.users[a.id], ver: db.creds[a.id]?.ver || 0 }), ["users"]);
+  if (!rec.u) throw new ApiError(401, "unauthorized", "We could not find your account. Please log in again.");
+  if (a.ver !== rec.ver) throw new ApiError(401, "unauthorized", "Your password was changed. Please log in again.");
+  return rec.u;
 }
 const requireAdmin = async (c: Ctx) => {
   const u = await currentUser(c);
   if (!isAdminEmail(c.env, u.email)) throw new ApiError(403, "forbidden", "You do not have access to this area.");
+  c.store = c.base.global; // admin pages work on the shared data; one user's folder is opened with c.base.user(id)
   return u;
 };
-
 const mePayload = (env: Env, u: User) => ({
   id: u.id, email: u.email, name: u.name, tier: u.tier, plan: credits.PLAN_FOR_TIER[u.tier], credits: credits.effectiveBalance(u), credits_expire_at: u.expires_at,
   free_ats_remaining: u.free_ats, free_applies: u.free_applies ?? 5, free_ai: u.free_ai ?? 8, free_dl: u.free_dl ?? 1, free_interviews: u.free_interviews ?? 1, country: u.country || "", is_admin: isAdminEmail(env, u.email), test_account: isTestAccount(env, u.email),
@@ -76,6 +76,42 @@ const ai = (c: Ctx, log: any[] = []) => new AiServices(c.env, (e) => log.push(e)
 // ------------------------------------------------------------------ basics
 route("GET", "/health", async () => ({ status: "ok" }), true);
 
+// ------------------------------------------------------------------ accounts (our own sign-in: no outside login service and no email step)
+const sessionOut = (u: User, token: string, extra: Record<string, unknown> = {}) => ({ token, user: { id: u.id, email: u.email, name: u.name }, ...extra });
+route("POST", "/auth/signup", async (c) => {
+  limit(`signup:${c.ip}`, 10, 3_600_000);
+  const b = await body(c, 5_000);
+  const { user, recovery_code } = await acct.createAccount(c.base, c.env, { name: b.name, email: b.email, password: b.password });
+  return sessionOut(user, await acct.signToken(c.env, user), { recovery_code }); // a brand-new account is at session version 0
+}, true);
+route("POST", "/auth/login", async (c) => {
+  limit(`login:${c.ip}`, 30, 600_000);
+  const b = await body(c, 5_000);
+  limit(`loginmail:${acct.normEmail(b.email)}`, 12, 600_000);
+  const { user, token } = await acct.login(c.base, c.env, b.email, b.password);
+  return sessionOut(user, token);
+}, true);
+route("POST", "/auth/forgot", async (c) => {
+  limit(`forgot:${c.ip}`, 10, 3_600_000);
+  const b = await body(c, 5_000);
+  const r = await acct.resetWithRecoveryCode(c.base, c.env, b.email, b.recovery_code, b.new_password);
+  return sessionOut(r.user, r.token, { recovery_code: r.recovery_code });
+}, true);
+route("POST", "/auth/password", async (c) => {
+  const u = await currentUser(c);
+  limit(`pw:${u.id}`, 10, 600_000);
+  const b = await body(c, 5_000);
+  const r = await acct.changePassword(c.base, c.env, u.id, String(b.current_password || ""), String(b.new_password || ""));
+  return { token: r.token, recovery_code: r.recovery_code };
+});
+route("POST", "/auth/logout-all", async (c) => { const u = await currentUser(c); await acct.logoutEverywhere(c.base, u.id); return { done: true }; });
+route("POST", "/auth/recovery-code", async (c) => {
+  const u = await currentUser(c);
+  limit(`rc:${u.id}`, 10, 600_000);
+  const b = await body(c, 5_000);
+  return { recovery_code: await acct.renewRecoveryCode(c.base, c.env, u.id, String(b.password || "")) };
+});
+
 route("GET", "/me", async (c) => mePayload(c.env, await currentUser(c)));
 route("PATCH", "/me", async (c) => {
   const u0 = await currentUser(c);
@@ -84,6 +120,7 @@ route("PATCH", "/me", async (c) => {
   if (b.full_name !== undefined) { const name = String(b.full_name || "").trim().slice(0, 120); if (!name) throw new ApiError(400, "invalid_name", "Please enter your name."); patch.name = name; }
   if (b.country !== undefined) { const cc = String(b.country).toUpperCase(); if (!credits.COUNTRIES.some((x) => x[0] === cc)) throw new ApiError(400, "invalid_country", "Unknown country."); patch.country = cc; }
   const u = await mutate(c.store, "profile", (db) => Object.assign(db.users[u0.id], patch), ["users"]);
+  if (patch.name) await acct.syncDirectory(c.base, u);
   return mePayload(c.env, u);
 });
 
@@ -734,12 +771,12 @@ route("POST", "/documents", async (c) => {
 route("GET", "/plans", async (c) => ({ plans: credits.PLANS.map((p) => ({ ...p, prices: credits.PRICES[p.id] || { INR: 0, USD: 0, EUR: 0, GBP: 0, AED: 0, SGD: 0, AUD: 0, CAD: 0 } })), currencies: credits.CURRENCIES, countries: credits.COUNTRIES, policy: credits.POLICY, payments_enabled: pay.configured(c.env) }), true);
 
 const orderRoute: Handler = async (c) => { const u = await currentUser(c); limit(`pay:${u.id}`, 10); const b = await body(c); if (isTestAccount(c.env, u.email)) return pay.grantTestCredits(c.store, u.id, String(b.plan_id || "")); return pay.createOrder(c.env, c.store, u.id, String(b.plan_id || ""), String(b.currency || "INR")); };
-const verifyRoute: Handler = async (c) => { const u = await currentUser(c); limit(`pay:${u.id}`, 20); const b = await body(c); return pay.verifyPayment(c.env, c.store, u.id, String(b.razorpay_order_id || ""), String(b.razorpay_payment_id || ""), String(b.razorpay_signature || "")); };
+const verifyRoute: Handler = async (c) => { const u = await currentUser(c); limit(`pay:${u.id}`, 20); const b = await body(c); return pay.verifyPayment(c.env, c.store, u.id, String(b.razorpay_order_id || ""), String(b.razorpay_payment_id || ""), String(b.razorpay_signature || ""), c.base); };
 route("POST", "/payments/order", orderRoute);
 route("POST", "/payments/confirm", verifyRoute);
 route("POST", "/create-order", orderRoute); // aliases matching the standard Razorpay integration names
 route("POST", "/verify-payment", verifyRoute);
-route("POST", "/payments/webhook", async (c) => pay.handleWebhook(c.env, c.store, await c.req.text(), c.req.headers.get("x-razorpay-signature") || "", c.req.headers.get("x-razorpay-event-id") || ""), true);
+route("POST", "/payments/webhook", async (c) => pay.handleWebhook(c.env, c.base, await c.req.text(), c.req.headers.get("x-razorpay-signature") || "", c.req.headers.get("x-razorpay-event-id") || ""), true);
 
 const KIND_LABEL: Record<string, string> = { ats: "AI ATS review", match: "Job fit check", optimize: "Resume optimizer", naukri: "Naukri profile", improve: "Resume Improver rewrite" };
 const LEDGER_LABEL = (l: any, db: DB) => l.type === "purchase" ? `Purchased ${l.change} credits` : l.type === "refund" ? "Refund" : l.type === "admin" ? `${l.change >= 0 ? "Added" : "Removed"} by support${l.note ? ` — ${l.note}` : ""}` : String(l.ref || "").startsWith("pack:") ? "5 more job applies" : String(l.ref || "").startsWith("tpl:") ? "Premium template download" : `${KIND_LABEL[db.jobs[l.ref]?.kind] || "AI action"}${l.type === "restore" ? " — credit returned" : ""}`;
@@ -756,12 +793,13 @@ route("GET", "/billing", async (c) => {
 const userData = (db: DB, id: string) => ({ profile: db.users[id], resumes: list(db.resumes, id), analyses: list(db.analyses, id), matches: list(db.matches, id), naukri: list(db.naukri, id), drafts: list(db.versions, id), interviews: list(db.interviews, id), payments: list(db.payments, id), ledger: db.ledger.filter((l) => l.user_id === id) });
 route("GET", "/account/export", async (c) => { const u = await currentUser(c); return view(c.store, (db) => userData(db, u.id)); });
 route("DELETE", "/account/resumes", async (c) => { const u = await currentUser(c); await mutate(c.store, "resumes cleared", (db) => { for (const r of list(db.resumes, u.id)) dropResume(db, (r as any).id); }); return { deleted: true }; });
-const purge = (db: DB, id: string) => {
-  for (const t of [db.resumes, db.analyses, db.matches, db.naukri, db.versions, db.improve, db.interviews, db.jobs, db.jds, db.feedback]) for (const [k, v] of Object.entries<any>(t)) if (v.user_id === id) delete t[k];
-  db.ledger = db.ledger.filter((l) => l.user_id !== id);
-  delete db.users[id];
-};
-route("DELETE", "/account", async (c) => { const u = await currentUser(c); await mutate(c.store, "account deleted", (db) => purge(db, u.id)); return { deleted: true }; });
+/** Remove an account completely: its directory entry, its feedback and its whole folder in the database. */
+async function deleteAccount(base: Backend, id: string) {
+  await mutate(base.global, "account removed", (db) => { delete db.directory[id]; }, ["directory"]);
+  await mutate(base.global, "feedback removed", (db) => { for (const [k, v] of Object.entries<any>(db.feedback)) if (v.user_id === id) delete db.feedback[k]; }, ["feedback"]);
+  await base.eraseUser(id);
+}
+route("DELETE", "/account", async (c) => { const u = await currentUser(c); await deleteAccount(c.base, u.id); return { deleted: true }; });
 
 // ------------------------------------------------------------------ feedback (anyone can send; only admins can read)
 const FEEDBACK_TYPES = ["suggestion", "issue", "praise", "other"];
@@ -776,7 +814,7 @@ route("POST", "/feedback", async (c) => {
   if (message.length < 10) throw new ApiError(400, "invalid", "Please write at least a sentence so we can understand it.");
   const rating = Math.max(0, Math.min(5, Math.trunc(Number(b.rating) || 0)));
   const row = { id: uid(), user_id: u.id, email: u.email, name: u.name || "", type, message, rating, page: String(b.page || "").slice(0, 60), status: "new", admin_note: "", created_at: nowIso(), updated_at: nowIso() };
-  await mutate(c.store, "feedback sent", (db) => {
+  await mutate(c.base.global, "feedback sent", (db) => {
     db.feedback[row.id] = row;
     const all = Object.values<any>(db.feedback).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
     for (const old of all.slice(0, Math.max(0, all.length - MAX_FEEDBACK))) delete db.feedback[old.id];
@@ -786,7 +824,7 @@ route("POST", "/feedback", async (c) => {
 /** A user sees only what they sent (and its status), never anyone else's. */
 route("GET", "/feedback/mine", async (c) => {
   const u = await currentUser(c);
-  return view(c.store, (db) => list(db.feedback, u.id).sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 20).map((f: any) => ({ id: f.id, type: f.type, message: f.message, rating: f.rating, status: f.status, created_at: f.created_at })), ["feedback"]);
+  return view(c.base.global, (db) => list(db.feedback, u.id).sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 20).map((f: any) => ({ id: f.id, type: f.type, message: f.message, rating: f.rating, status: f.status, created_at: f.created_at })), ["feedback"]);
 });
 route("GET", "/admin/feedback", async (c) => {
   await requireAdmin(c);
@@ -812,58 +850,53 @@ route("DELETE", "/admin/feedback/:id", async (c) => {
 
 // ------------------------------------------------------------------ admin (access comes ONLY from the ADMIN_EMAILS secret)
 const TABLES = ["resumes", "analyses", "matches", "naukri", "versions", "improve", "interviews", "jobs", "jds", "orders", "payments"] as const;
+const userIdOk = (id: string) => /^[A-Za-z0-9_-]{3,64}$/.test(id);
 route("GET", "/admin/overview", async (c) => {
   await requireAdmin(c);
-  return view(c.store, (db) => {
-    const paid = Object.values<any>(db.payments).filter((p) => p.status === "paid");
-    return { users: Object.keys(db.users).length, resumes: Object.keys(db.resumes).length, analyses: Object.keys(db.analyses).length, matches: Object.keys(db.matches).length, interviews: Object.keys(db.interviews).length, ai_tokens_recent: db.ai_log.reduce((a, l) => a + (Number(l.tokens) || 0), 0), orders: Object.keys(db.orders).length, paid_payments: paid.length, revenue_inr: paid.reduce((a, p) => a + p.amount_paise, 0) / 100, credits_outstanding: Object.values(db.users).reduce((a, u) => a + credits.effectiveBalance(u), 0) };
-  });
+  const [dir, stats] = await Promise.all([view(c.base.global, (db) => Object.values(db.directory), ["directory"]), view(c.base.global, (db) => db.stats, ["stats"])]);
+  return { users: dir.length, paid_users: dir.filter((d) => d.tier > 0).length, new_this_week: dir.filter((d) => Date.now() - Date.parse(d.created_at) < 7 * 86400_000).length, paid_payments: stats.paid_payments || 0, revenue_inr: (stats.revenue_paise || 0) / 100 };
 });
-route("GET", "/admin/health", async (c) => { await requireAdmin(c); return { database: "ok", storage_backend: "github-json", ai_configured: !!c.env.NVIDIA_API_KEY, payments_configured: pay.configured(c.env), auth_configured: !!c.env.SUPABASE_URL, environment: "production" }; });
-route("GET", "/admin/failures", async (c) => { await requireAdmin(c); return view(c.store, (db) => ({ ai: db.ai_log.filter((a) => a.error).slice(-30).reverse(), payments: Object.values<any>(db.payments).filter((p) => p.status === "failed").slice(-30).map((p) => ({ payment_id: p.razorpay_payment_id, amount_inr: p.amount_paise / 100, at: p.created_at })) })); });
-route("GET", "/admin/audit", async (c) => { await requireAdmin(c); return view(c.store, (db) => db.audit.slice(-150).reverse()); });
+route("GET", "/admin/health", async (c) => { await requireAdmin(c); return { database: "ok", storage_backend: "private-github-repo", ai_configured: !!c.env.NVIDIA_API_KEY, payments_configured: pay.configured(c.env), auth_configured: !!c.env.AUTH_SECRET, environment: "production" }; });
+route("GET", "/admin/audit", async (c) => {
+  await requireAdmin(c);
+  return view(c.base.global, (db) => db.audit.slice(-150).reverse(), ["billing"]);
+});
 route("GET", "/admin/data", async (c) => {
   await requireAdmin(c);
-  return view(c.store, (db) => ({
-    tables: { users: Object.keys(db.users).length, ...Object.fromEntries(TABLES.map((t) => [t, Object.keys(db[t]).length])) },
-    users: Object.values(db.users).map((u) => ({ id: u.id, email: u.email, name: u.name, plan: u.plan, credits: credits.effectiveBalance(u), created_at: u.created_at, resumes: list(db.resumes, u.id).length, drafts: list(db.versions, u.id).length })),
-  }));
+  const dir = await view(c.base.global, (db) => Object.values(db.directory), ["directory"]);
+  return { users: dir.sort((a, b) => b.created_at.localeCompare(a.created_at)).map((u) => ({ id: u.id, email: u.email, name: u.name, plan: u.plan, created_at: u.created_at })) };
 });
-route("GET", "/admin/table/:name", async (c) => {
-  await requireAdmin(c);
-  const name = c.params.name as (typeof TABLES)[number];
-  if (!TABLES.includes(name)) throw new ApiError(404, "not_found", "Unknown table.");
-  return view(c.store, (db) => Object.values<any>(db[name]).slice(-100).reverse().map((r) => {
-    const { parsed, structured, content, report, advice, result, sections, text, ...rest } = r; // large or personal bodies stay out of the list view
-    return { ...rest, ...(parsed ? { words: parsed.text.split(/\s+/).length } : {}) };
-  }));
-});
+/** Write one line in the admin audit log (kept in the shared "billing" file so the owner can see who changed what). */
+const audit = (c: Ctx, entry: { actor: string; action: string; target: string; detail: string }) =>
+  mutate(c.base.global, "audit", (db) => { db.audit.push({ id: uid(), ...entry, created_at: nowIso() }); if (db.audit.length > 1000) db.audit.splice(0, db.audit.length - 1000); }, ["billing"]);
 route("DELETE", "/admin/users/:id", async (c) => {
   const admin = await requireAdmin(c);
   if (c.params.id === admin.id) throw new ApiError(400, "invalid", "You cannot delete your own account here.");
-  await mutate(c.store, "admin deleted user", (db) => {
-    if (!db.users[c.params.id]) throw new ApiError(404, "not_found", "User not found.");
-    db.audit.push({ id: uid(), actor: admin.id, action: "delete_user", target: c.params.id, detail: db.users[c.params.id].email, created_at: nowIso() });
-    purge(db, c.params.id);
-  });
+  if (!userIdOk(c.params.id)) throw new ApiError(404, "not_found", "User not found.");
+  const entry = await view(c.base.global, (db) => db.directory[c.params.id], ["directory"]);
+  if (!entry) throw new ApiError(404, "not_found", "User not found.");
+  await audit(c, { actor: admin.id, action: "delete_user", target: entry.id, detail: entry.email });
+  await deleteAccount(c.base, entry.id);
   return { deleted: true };
 });
 route("DELETE", "/admin/records/:table/:id", async (c) => {
   const admin = await requireAdmin(c);
   const name = c.params.table as (typeof TABLES)[number];
-  if (!TABLES.includes(name)) throw new ApiError(404, "not_found", "Unknown table.");
-  await mutate(c.store, `admin deleted ${name}`, (db) => {
+  const uidParam = c.url.searchParams.get("user") || "";
+  if (!TABLES.includes(name) || !userIdOk(uidParam)) throw new ApiError(404, "not_found", "Unknown table.");
+  await mutate(c.base.user(uidParam), `admin deleted ${name}`, (db) => {
     if (!db[name][c.params.id]) throw new ApiError(404, "not_found", "Record not found.");
     if (name === "resumes") dropResume(db, c.params.id); else delete db[name][c.params.id];
-    db.audit.push({ id: uid(), actor: admin.id, action: "delete_record", target: `${name}/${c.params.id}`, detail: "", created_at: nowIso() });
   });
+  await audit(c, { actor: admin.id, action: "delete_record", target: `${name}/${c.params.id}`, detail: uidParam });
   return { deleted: true };
 });
 
 /** Everything about one user, for the admin user page. Large bodies (resume text, drafts) are summarised; open a resume to read it. */
 route("GET", "/admin/users/:id", async (c) => {
   await requireAdmin(c);
-  return view(c.store, (db) => {
+  if (!userIdOk(c.params.id)) throw new ApiError(404, "not_found", "User not found.");
+  return view(c.base.user(c.params.id), (db) => {
     const u = db.users[c.params.id];
     if (!u) throw new ApiError(404, "not_found", "User not found.");
     const mine = (t: Record<string, any>) => list(t, u.id);
@@ -883,13 +916,14 @@ route("GET", "/admin/users/:id", async (c) => {
 });
 route("GET", "/admin/users/:id/resumes/:rid", async (c) => {
   await requireAdmin(c);
-  return view(c.store, (db) => { const r = owned(db.resumes, c.params.rid, c.params.id, "resume"); return { ...resumeOut(r), text: r.parsed.text }; }, ["resumes"]);
+  if (!userIdOk(c.params.id)) throw new ApiError(404, "not_found", "User not found.");
+  return view(c.base.user(c.params.id), (db) => { const r = owned(db.resumes, c.params.rid, c.params.id, "resume"); return { ...resumeOut(r), text: r.parsed.text }; }, ["resumes"]);
 });
 route("POST", "/admin/users/:id/resumes", async (c) => {
   const admin = await requireAdmin(c);
-  if (!(await view(c.store, (db) => !!db.users[c.params.id], ["users"]))) throw new ApiError(404, "not_found", "User not found.");
-  const row = await saveResume(c, c.params.id, await readUpload(c), "admin uploaded resume");
-  await mutate(c.store, "audit", (db) => { db.audit.push({ id: uid(), actor: admin.id, action: "add_resume", target: c.params.id, detail: row.filename, created_at: nowIso() }); });
+  if (!userIdOk(c.params.id) || !(await view(c.base.global, (db) => !!db.directory[c.params.id], ["directory"]))) throw new ApiError(404, "not_found", "User not found.");
+  const row = await saveResume({ ...c, store: c.base.user(c.params.id) }, c.params.id, await readUpload(c), "admin uploaded resume");
+  await audit(c, { actor: admin.id, action: "add_resume", target: c.params.id, detail: row.filename });
   return resumeOut(row);
 });
 /** Add (positive) or remove (negative) credits. Never goes below zero; every change is in the user's credit history and the audit log. */
@@ -899,7 +933,8 @@ route("POST", "/admin/users/:id/credits", async (c) => {
   const change = Math.trunc(Number(b.change));
   if (!Number.isFinite(change) || !change || Math.abs(change) > 10000) throw new ApiError(400, "invalid", "Enter a whole number of credits to add or remove.");
   const reason = String(b.reason || "").trim().slice(0, 200);
-  return mutate(c.store, "admin credits", (db) => {
+  if (!userIdOk(c.params.id)) throw new ApiError(404, "not_found", "User not found.");
+  const result = await mutate(c.base.user(c.params.id), "admin credits", (db) => {
     const u = db.users[c.params.id];
     if (!u) throw new ApiError(404, "not_found", "User not found.");
     const before = credits.effectiveBalance(u);
@@ -907,15 +942,29 @@ route("POST", "/admin/users/:id/credits", async (c) => {
     if (change > 0 && !credits.creditsValid({ ...u, balance: 1 })) u.expires_at = null;
     if (change > 0 && !u.expires_at) u.expires_at = new Date(Date.now() + 365 * 86400_000).toISOString();
     db.ledger.push({ id: uid(), user_id: u.id, type: "admin", change: u.balance - before, ref: `admin:${admin.id}`, note: reason, balance_after: u.balance, at: nowIso() });
-    db.audit.push({ id: uid(), actor: admin.id, action: change > 0 ? "add_credits" : "remove_credits", target: u.id, detail: `${u.balance - before} (${reason || "no reason"})`, created_at: nowIso() });
-    return { credits: u.balance };
+    return { credits: u.balance, applied: u.balance - before };
   });
+  await audit(c, { actor: admin.id, action: change > 0 ? "add_credits" : "remove_credits", target: c.params.id, detail: `${result.applied} (${reason || "no reason"})` });
+  return { credits: result.credits };
+});
+/** Set a new password for a user who is locked out and has lost their recovery code. The owner passes the new recovery code on. */
+route("POST", "/admin/users/:id/reset-password", async (c) => {
+  const admin = await requireAdmin(c);
+  if (!userIdOk(c.params.id)) throw new ApiError(404, "not_found", "User not found.");
+  const b = await body(c, 5_000);
+  const rule = acct.checkPasswordRules(b.new_password);
+  if (rule) throw new ApiError(400, "weak_password", rule);
+  if (!(await view(c.base.global, (db) => !!db.directory[c.params.id], ["directory"]))) throw new ApiError(404, "not_found", "User not found.");
+  const recovery_code = await acct.setPassword(c.base, c.env, c.params.id, String(b.new_password));
+  await audit(c, { actor: admin.id, action: "reset_password", target: c.params.id, detail: "" });
+  return { reset: true, recovery_code };
 });
 /** Change a user's plan and free allowances. */
 route("PATCH", "/admin/users/:id", async (c) => {
   const admin = await requireAdmin(c);
   const b = await body(c);
-  return mutate(c.store, "admin user edit", (db) => {
+  if (!userIdOk(c.params.id)) throw new ApiError(404, "not_found", "User not found.");
+  const out = await mutate(c.base.user(c.params.id), "admin user edit", (db) => {
     const u = db.users[c.params.id];
     if (!u) throw new ApiError(404, "not_found", "User not found.");
     const n = (v: any, hi: number) => Math.max(0, Math.min(hi, Math.trunc(Number(v))));
@@ -924,9 +973,11 @@ route("PATCH", "/admin/users/:id", async (c) => {
     for (const k of ["free_ats", "free_applies", "free_ai", "free_dl", "free_interviews"] as const) if (b[k] !== undefined && Number.isFinite(Number(b[k]))) { (u as any)[k] = n(b[k], 1000); changed.push(`${k}=${(u as any)[k]}`); }
     if (b.name !== undefined) { u.name = String(b.name).trim().slice(0, 120) || u.name; changed.push("name"); }
     if (!changed.length) throw new ApiError(400, "invalid", "Nothing to change.");
-    db.audit.push({ id: uid(), actor: admin.id, action: "edit_user", target: u.id, detail: changed.join(", "), created_at: nowIso() });
-    return mePayload(c.env, u);
-  }, ["users", "billing"]);
+    return { me: mePayload(c.env, u), user: { ...u }, changed };
+  }, ["users"]);
+  await acct.syncDirectory(c.base, out.user);
+  await audit(c, { actor: admin.id, action: "edit_user", target: c.params.id, detail: out.changed.join(", ") });
+  return out.me;
 });
 
 // ------------------------------------------------------------------ AI Interview Studio
@@ -1169,9 +1220,30 @@ route("POST", "/interview/chat", async (c) => {
   return new Response(readable, { headers: { "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no", ...SEC } });
 });
 
+// ------------------------------------------------------------------ voice for the mock interview (the interviewer speaks; the candidate answers aloud)
+route("POST", "/voice/speak", async (c) => {
+  const u = await currentUser(c);
+  if (!hasCredits(u)) throw new ApiError(402, "credits_required", "Voice interviews are part of the credit plans. Add credits to use them.");
+  limit(`tts:${u.id}`, 80, 600_000);
+  const b = await body(c, 5_000);
+  const text = String(b.text || "").trim().slice(0, 2000);
+  if (!text) throw new ApiError(400, "invalid", "There is nothing to read aloud.");
+  const wav = await voice.synthesize(c.env, text, String(b.voice || ""));
+  return new Response(wav as unknown as BodyInit, { headers: { ...SEC, "Content-Type": "audio/wav" } }); // SEC already says no-store
+});
+route("POST", "/voice/transcribe", async (c) => {
+  const u = await currentUser(c);
+  if (!hasCredits(u)) throw new ApiError(402, "credits_required", "Voice interviews are part of the credit plans. Add credits to use them.");
+  limit(`stt:${u.id}`, 40, 600_000);
+  const audio = new Uint8Array(await c.req.arrayBuffer());
+  if (audio.length < 1000) throw new ApiError(400, "invalid", "That recording is empty. Please try again.");
+  if (audio.length > voice.MAX_AUDIO_BYTES) throw new ApiError(413, "too_large", "That recording is too long. Please answer in under three minutes.");
+  return { text: await voice.transcribe(c.env, audio) };
+});
+
 // ------------------------------------------------------------------ entry point
-let defaultStore: Store | null = null;
-export async function handle(req: Request, env: Env, store?: Store, wait?: (p: Promise<unknown>) => void): Promise<Response> {
+let defaultBackend: Backend | null = null;
+export async function handle(req: Request, env: Env, backend?: Backend, wait?: (p: Promise<unknown>) => void): Promise<Response> {
   try {
     const url = new URL(req.url);
     const ip = req.headers.get("cf-connecting-ip") || "local";
@@ -1179,13 +1251,13 @@ export async function handle(req: Request, env: Env, store?: Store, wait?: (p: P
     const origin = req.headers.get("origin");
     if (origin && env.ALLOWED_ORIGIN && origin !== env.ALLOWED_ORIGIN && origin !== url.origin) throw new ApiError(403, "forbidden_origin", "This origin is not allowed.");
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...SEC, "Access-Control-Allow-Origin": origin || url.origin, "Access-Control-Allow-Headers": "authorization, content-type", "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE" } });
-    store ??= defaultStore ??= env.DEV_MEMORY_DB === "1" ? new MemoryStore() : new CachedStore(new GitHubStore(env));
+    backend ??= defaultBackend ??= env.DEV_MEMORY_DB === "1" ? memoryBackend() : githubBackend(env);
     for (const r of routes) {
       if (r.method !== req.method) continue;
       const m = r.re.exec(url.pathname);
       if (!m) continue;
       const params = Object.fromEntries(Object.entries(m.groups || {}).map(([k, v]) => { try { return [k, decodeURIComponent(v)]; } catch { return [k, v]; } }));
-      const out = await r.fn({ req, env, store, url, params, ip, wait });
+      const out = await r.fn({ req, env, store: backend.global, base: backend, url, params, ip, wait });
       return out instanceof Response ? out : json(out);
     }
     throw new ApiError(404, "not_found", "That endpoint does not exist.");

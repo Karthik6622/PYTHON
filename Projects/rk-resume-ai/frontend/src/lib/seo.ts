@@ -1,5 +1,5 @@
 /** Single source for the public site's name, URL and the static SEO landing pages (used by layout, sitemap, robots and the pages themselves). */
-export const SITE_URL = "https://rk-resume-ai.pages.dev";
+export const SITE_URL = "https://resumenovaai.pages.dev";
 export const SITE_NAME = "ResumeNova AI";
 export const HOME_TITLE = "ResumeNova AI | Free ATS Resume Checker & AI Resume Builder";
 export const HOME_DESC = "Improve your resume with ResumeNova AI. Check ATS compatibility, build professional resumes, get AI-powered suggestions, and prepare for job interviews.";
@@ -26,7 +26,7 @@ export const PAGES: SeoPageDef[] = [
   {
     slug: "ats-resume-checker",
     nav: "ATS Resume Checker",
-    title: "Free ATS Resume Checker – Check Your ATS Score | ResumeNova AI",
+    title: "Free ATS Resume Checker - Check Your Score | ResumeNova AI",
     description: "Upload your PDF or Word resume and get a free ATS score out of 100 with clear fixes. ResumeNova AI shows what applicant tracking systems can and cannot read.",
     h1: "Free ATS Resume Checker",
     intro: "Most employers use an applicant tracking system (ATS) to collect and filter resumes before a person reads them. ResumeNova AI reads your resume the way that software does, scores it out of 100, and tells you exactly what to fix.",
@@ -47,7 +47,7 @@ export const PAGES: SeoPageDef[] = [
   {
     slug: "resume-score-checker",
     nav: "Resume Score Checker",
-    title: "Resume Score Checker – Get Your Resume Score Out of 100 | ResumeNova AI",
+    title: "Resume Score Checker - Score Out of 100 | ResumeNova AI",
     description: "See your resume score out of 100 in seconds. ResumeNova AI explains every point, shows the biggest gaps and lets you raise the score step by step.",
     h1: "Resume Score Checker",
     intro: "A single number is only useful if you know where it comes from. The ResumeNova AI resume score checker gives you a score out of 100 and shows how each part of your resume contributed to it.",
@@ -68,7 +68,7 @@ export const PAGES: SeoPageDef[] = [
   {
     slug: "resume-analyzer",
     nav: "Resume Analyzer",
-    title: "AI Resume Analyzer – Analyze Your Resume Online | ResumeNova AI",
+    title: "AI Resume Analyzer - Analyze Your Resume | ResumeNova AI",
     description: "Analyze your resume with ResumeNova AI. See how it is parsed, which sections and keywords are missing, and get clear AI-written advice you control.",
     h1: "AI Resume Analyzer",
     intro: "ResumeNova AI reads your resume completely, page by page, splits it into sections and shows you what it found. Then it explains what is weak and how to fix it, in plain language.",
@@ -89,7 +89,7 @@ export const PAGES: SeoPageDef[] = [
   {
     slug: "ai-resume-builder",
     nav: "AI Resume Builder",
-    title: "AI Resume Builder – Build a Professional Resume Online | ResumeNova AI",
+    title: "AI Resume Builder - Build a Resume Online | ResumeNova AI",
     description: "Build a professional resume with AI help on every section. See your ATS score update as you type, pick from ATS-friendly templates and download PDF or DOCX.",
     h1: "AI Resume Builder",
     intro: "Write your resume section by section with AI help where you need it. The ResumeNova AI resume builder shows a live preview and a live ATS score while you type, so you never have to guess.",
@@ -110,7 +110,7 @@ export const PAGES: SeoPageDef[] = [
   {
     slug: "ats-friendly-resume",
     nav: "ATS-Friendly Resume Templates",
-    title: "ATS-Friendly Resume Templates – Professional Designs | ResumeNova AI",
+    title: "ATS-Friendly Resume Templates | ResumeNova AI",
     description: "Choose from 23 professional resume templates, including single-column ATS-friendly designs. Preview, fill with your resume and download as PDF or DOCX.",
     h1: "ATS-Friendly Resume Templates",
     intro: "An ATS-friendly resume uses a clean layout, standard headings and real text. ResumeNova AI offers 23 resume templates, and the single-column designs are marked as the safest choice for strict applicant tracking systems.",
@@ -131,7 +131,7 @@ export const PAGES: SeoPageDef[] = [
   {
     slug: "resume-optimization",
     nav: "Resume Optimization",
-    title: "Resume Optimization with AI – Improve Your Resume for ATS | ResumeNova AI",
+    title: "Resume Optimization with AI - ATS Improver | ResumeNova AI",
     description: "Optimize your resume for ATS and for each job. Apply measured improvements, add missing keywords honestly and see your score rise with ResumeNova AI.",
     h1: "Resume Optimization with AI",
     intro: "Resume optimization means making your resume easier for software to read and easier for a recruiter to say yes to. ResumeNova AI lets you do it step by step and see the real result of every change.",
@@ -152,14 +152,14 @@ export const PAGES: SeoPageDef[] = [
   {
     slug: "ai-interview-preparation",
     nav: "AI Interview Preparation",
-    title: "AI Interview Preparation – Practice With Personalised Questions | ResumeNova AI",
+    title: "AI Interview Preparation & Mock Interview | ResumeNova AI",
     description: "Prepare for job interviews with questions written from your own resume. Practise answers, run timed mock interviews and get instant AI feedback.",
     h1: "AI Interview Preparation",
     intro: "The AI Interview Studio in ResumeNova AI writes interview questions from your own experience, skills and projects, so you practise for the interview you will really have.",
     sections: [
       { h2: "Questions built from your resume", body: "Upload your resume, review what we found and edit anything before questions are written. Each question is labelled so you can see whether it comes from your resume, from a job description or is a common question for the role." },
       { h2: "Practise and get feedback", body: "Type your answer to any question and get a score out of 10, what worked, how to improve, the points you missed and a stronger sample answer that reuses only your own facts. You can also use the Improve with AI button to polish an answer." },
-      { h2: "Timed mock interviews", body: "Run a timed mock interview one question at a time with a countdown. At the end you get a report with an average score, scores by category, strengths, focus areas and a study plan." },
+      { h2: "Voice mock interviews", body: "In a timed mock interview the AI interviewer asks each question out loud in a natural English voice, and you answer by speaking. Your answer is written down for you to check, then scored with feedback. At the end you get a report with an average score, scores by category, strengths, focus areas and a study plan." },
     ],
     bullets: { h2: "What you can practise", items: ["Resume-based, technical, project, coding and scenario interviews", "Behavioral, HR and leadership questions", "Job description interviews for a specific role", "Ask Interview AI for explanations and examples", "History, saved questions and a progress dashboard"] },
     steps: ["Choose an interview type.", "Pick your resume and review the profile.", "Choose 10 to 25 questions and generate them.", "Practise answers and read your feedback."],
@@ -168,12 +168,12 @@ export const PAGES: SeoPageDef[] = [
       ["Does it work for jobs outside tech?", "Yes. For other fields, such as banking, the questions focus on that job's own knowledge and real situations rather than coding."],
       ["Are my answers saved?", "Your sessions, answers and feedback are saved in your account, and you can delete them at any time."],
     ],
-    related: ["interview-questions-generator", "ai-career-tools", "resume-optimization"],
+    related: ["ai-mock-interview", "interview-questions-generator", "ai-career-tools"],
   },
   {
     slug: "interview-questions-generator",
     nav: "Interview Questions Generator",
-    title: "AI Interview Questions Generator – From Your Resume or Job Description | ResumeNova AI",
+    title: "AI Interview Questions Generator | ResumeNova AI",
     description: "Generate 10 to 25 interview questions for your role. ResumeNova AI writes questions from your resume or a job description, with answers and follow-ups.",
     h1: "AI Interview Questions Generator",
     intro: "Generate a focused set of interview questions in seconds. Choose a role, an experience level and a difficulty, and ResumeNova AI writes questions that match your resume or the job you are applying for.",
@@ -194,7 +194,7 @@ export const PAGES: SeoPageDef[] = [
   {
     slug: "ai-career-tools",
     nav: "AI Career Tools",
-    title: "AI Career Tools – Resume, Jobs and Interview Help | ResumeNova AI",
+    title: "AI Career Tools - Resume, Jobs & Interviews | ResumeNova AI",
     description: "One upload, a whole career toolkit: ATS resume checker, AI resume builder, job finder, Naukri profile builder and AI interview preparation by ResumeNova AI.",
     h1: "AI Career Tools in One Place",
     intro: "ResumeNova AI brings the tools of a job search together. Upload your resume once and use it to check, improve, build, find jobs and practise interviews.",
@@ -210,9 +210,50 @@ export const PAGES: SeoPageDef[] = [
       ["Can ResumeNova AI apply to jobs for me?", "No. We link to the employer's own application page and never apply on your behalf or log in to your accounts."],
       ["Which countries are supported?", "Choose your country at the top right to see local prices and local job listings. Prices are shown in your currency."],
     ],
-    related: ["ats-resume-checker", "ai-resume-builder", "ai-interview-preparation"],
+    related: ["ats-resume-checker", "job-description-resume-match", "ai-mock-interview"],
   },
-];
+  {
+    slug: "ai-mock-interview",
+    nav: "AI Mock Interview",
+    title: "AI Mock Interview - Practice Out Loud | ResumeNova AI",
+    description: "Practise a realistic mock interview. The AI interviewer asks questions out loud, you answer by voice, and get a score and feedback on every answer.",
+    h1: "AI Mock Interview With a Voice Interviewer",
+    intro: "A real interview is spoken, so your practice should be too. In ResumeNova AI the AI interviewer reads each question aloud, you answer with your own voice, and you get a score and clear feedback straight away.",
+    sections: [
+      { h2: "Hear the question, speak your answer", body: "Start a timed mock interview and the interviewer welcomes you and asks the first question in a natural English voice. Press Answer by voice, speak as you would in the room, and your words are written down so you can check and edit them before you submit." },
+      { h2: "Questions from your own resume", body: "The questions are written from your resume, a job description or the interview type you choose, such as technical, project, scenario, coding or behavioral. For jobs outside tech, the questions follow that job's own knowledge, such as banking." },
+      { h2: "Feedback after every answer", body: "Each answer gets a score out of 10, what worked, how to improve, the points you missed and a stronger sample answer built only from your own facts. The interviewer reads your score and a follow-up question aloud. When time is up you get a full report with a study plan." },
+    ],
+    bullets: { h2: "What is included", items: ["A countdown timer and one question at a time", "Six interviewer voices, with replay for any question", "Answer by voice or type, whichever you prefer", "A final report with average score, categories and focus areas", "History of past interviews and a progress view"] },
+    steps: ["Create a free account and open the AI Interview Studio.", "Choose AI Mock Interview and your resume.", "Allow the microphone, listen to the question and answer out loud.", "Read your feedback and review the final report."],
+    faqs: [
+      ["Do I need a microphone?", "A microphone lets you answer by voice. If you prefer, or your device has none, you can type your answers and still get the same feedback."],
+      ["Which languages are supported?", "The interviewer voice and the spoken answers are in English."],
+      ["Is the mock interview free?", "Voice mock interviews use credits. The AI Interview Studio also has a free basic resume-based practice, and every account can try the tools before buying."],
+    ],
+    related: ["ai-interview-preparation", "interview-questions-generator", "ai-career-tools"],
+  },
+  {
+    slug: "job-description-resume-match",
+    nav: "Job Description Resume Match",
+    title: "Resume vs Job Description Match Checker | ResumeNova AI",
+    description: "Paste a job description and compare it with your resume. See which required skills you show evidence for, what is missing and how to close the gap.",
+    h1: "Resume and Job Description Match Checker",
+    intro: "Recruiters and applicant tracking systems look for the skills named in the job posting. The Job Match Checker in ResumeNova AI compares your resume with a job description and shows which requirements you cover and which you do not.",
+    sections: [
+      { h2: "Evidence, not guesses", body: "A skill only counts when your resume actually shows it, for example in a project, a job title or your skills list. The match score comes from that evidence, so it points to real gaps rather than keyword tricks." },
+      { h2: "See the gaps", body: "You get the required and preferred skills found in the job description, the ones your resume proves, the ones it does not, and plain suggestions for wording that fits your real experience." },
+      { h2: "Then improve and re-check", body: "Take the suggestions into the Resume Improver or the AI Resume Builder, then check again. Every change stays honest: we never invent experience you do not have." },
+    ],
+    bullets: { h2: "What you get", items: ["A match score for one resume and one job", "Required and preferred skills, split into found and missing", "Suggestions for relevant wording and projects", "A link to apply the fixes in the Resume Improver"] },
+    steps: ["Upload your resume.", "Paste the job description.", "Read the match and the missing skills.", "Improve your resume and check again."],
+    faqs: [
+      ["Does it work for any job?", "Yes. It reads whatever job description you paste, including roles outside technology."],
+      ["Will it add skills I do not have?", "No. It only suggests wording for experience your resume already supports, and it flags skills you would need to learn."],
+      ["Is the match score an official ATS score?", "No. It is an estimate based on the job description you provide. Different employers use different systems."],
+    ],
+    related: ["ats-resume-checker", "resume-optimization", "ai-resume-builder"],
+  },];
 
 export const pageBySlug = (slug: string) => PAGES.find((p) => p.slug === slug);
 export const pageUrl = (slug: string) => abs(`/${slug}/`);

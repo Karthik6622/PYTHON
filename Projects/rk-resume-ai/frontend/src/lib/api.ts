@@ -1,13 +1,11 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { getToken, signOut } from "./session";
 
 export const config = {
   apiUrl: (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, ""),
-  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL || "",
-  supabaseKey: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "",
   razorpayKey: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "",
 };
 
-export const isConfigured = Boolean(config.supabaseUrl && config.supabaseKey);
+export const isConfigured = true;
 
 /** The API is served from the same origin (Cloudflare Pages Functions), so no API URL is needed. */
 export function saveFile(url: string, filename: string) {
@@ -19,12 +17,8 @@ export function saveFile(url: string, filename: string) {
   a.remove();
 }
 
-let client: SupabaseClient | null = null;
-export function supabase(): SupabaseClient | null {
-  if (!isConfigured) return null;
-  if (!client) client = createClient(config.supabaseUrl, config.supabaseKey);
-  return client;
-}
+/** An expired or revoked login: forget it and ask the person to log in again. */
+function sessionEnded() { signOut(); if (typeof window !== "undefined" && !/^\/(login|signup|forgot-password)\//.test(window.location.pathname)) window.location.replace("/login/"); }
 
 /** Tells open pages that saved data changed (a resume was uploaded, a report was created…), so their lists refresh without losing what the user is doing. */
 export function dataChanged(path: string) { try { window.dispatchEvent(new CustomEvent("rk:data", { detail: path })); } catch {} }
@@ -36,11 +30,9 @@ export class ApiFailure extends Error {
 }
 
 export async function api<T = any>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
-  const sb = supabase();
-  if (!sb) throw new ApiFailure(0, "not_configured", "The service is temporarily unavailable. Please try again shortly.");
-  const { data } = await sb.auth.getSession();
+  const token = getToken();
   const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
-  if (data.session) headers.Authorization = `Bearer ${data.session.access_token}`;
+  if (token) headers.Authorization = `Bearer ${token}`;
   let body = init.body;
   if (init.json !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -57,6 +49,7 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
       code = j?.error?.code || code;
       message = j?.error?.message || message;
     } catch {}
+    if (res.status === 401 && token && !path.startsWith("/auth/")) sessionEnded();
     throw new ApiFailure(res.status, code, message);
   }
   const method = String(init.method || "GET").toUpperCase();
@@ -70,9 +63,7 @@ export type ProgressEvent = { pct: number; label: string };
 /** Runs an AI job and reports REAL server-side progress. Resolves with the finished job; throws ApiFailure on errors (402 etc. keep their status).
  *  If the live connection drops (mobile networks, proxies), the job keeps running on the server and its result is fetched by id instead. */
 export async function streamJob(path: string, json: unknown, onProgress: (e: ProgressEvent) => void): Promise<any> {
-  const sb = supabase();
-  if (!sb) throw new ApiFailure(0, "not_configured", "The service is temporarily unavailable. Please try again shortly.");
-  const { data } = await sb.auth.getSession();
+  const token = getToken();
   // Watchdog: if the server goes silent for 90 s the request is abandoned, so the screen can never stay stuck on a loader.
   const ctl = new AbortController();
   let idle = setTimeout(() => ctl.abort(), 90_000);
@@ -82,7 +73,7 @@ export async function streamJob(path: string, json: unknown, onProgress: (e: Pro
   const res = await fetch(`${config.apiUrl}/api${path}${path.includes("?") ? "&" : "?"}stream=1`, {
     method: "POST",
     signal: ctl.signal,
-    headers: { "Content-Type": "application/json", ...(data.session ? { Authorization: `Bearer ${data.session.access_token}` } : {}) },
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(json),
   });
   if (!res.ok || !res.body) {
@@ -134,12 +125,10 @@ export async function waitForJob(id: string, onTick?: (s: string) => void): Prom
 
 /** POSTs JSON and reads a newline-delimited stream of events (used for the live interview chat). Abort the signal to cancel. */
 export async function streamEvents(path: string, json: unknown, onEvent: (e: any) => void, signal?: AbortSignal): Promise<void> {
-  const sb = supabase();
-  if (!sb) throw new ApiFailure(0, "not_configured", "The service is temporarily unavailable. Please try again shortly.");
-  const { data } = await sb.auth.getSession();
+  const token = getToken();
   let res: Response;
   try {
-    res = await fetch(`${config.apiUrl}/api${path}`, { method: "POST", signal, headers: { "Content-Type": "application/json", ...(data.session ? { Authorization: `Bearer ${data.session.access_token}` } : {}) }, body: JSON.stringify(json) });
+    res = await fetch(`${config.apiUrl}/api${path}`, { method: "POST", signal, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(json) });
   } catch (e) { if (signal?.aborted) return; throw new ApiFailure(0, "network", "We could not reach the server. Please check your internet connection and try again."); }
   if (!res.ok || !res.body) {
     let code = "error", message = "Something went wrong. Please try again.";

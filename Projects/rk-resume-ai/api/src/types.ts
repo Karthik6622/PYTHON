@@ -1,12 +1,14 @@
 export interface Env {
-  SUPABASE_URL: string;
-  SUPABASE_PUBLISHABLE_KEY: string;
+  AUTH_SECRET: string; // signs login tokens (long random string); never leaves the server
+  ADMIN_PASSWORD?: string; // first-login password for the ADMIN_EMAILS accounts (they cannot be registered on the sign-up page)
+  TEST_ACCOUNT_PASSWORD?: string; // first-login password for the TEST_ACCOUNT_EMAIL account
   NVIDIA_API_KEY: string;
   AI_BASE_URL?: string;
   AI_MODEL?: string;
   AI_MODEL_FAST?: string;
   AI_MODEL_PREMIUM?: string;
   AI_VISION_MODEL?: string;
+  AI_VOICE_MODEL?: string; // speech-to-text for voice answers (default: Nemotron 3 Nano Omni)
   // AI Interview Studio: all model choices live here and in ai.ts, never in route code
   NVIDIA_BASE_URL?: string; // defaults to AI_BASE_URL, then https://integrate.api.nvidia.com/v1
   NVIDIA_INTERVIEW_MODEL?: string; // question generation, project analysis, answer feedback
@@ -33,8 +35,14 @@ export interface User {
   tier: number; plan: string; balance: number; expires_at: string | null; free_ats: number; free_applies?: number; free_ai?: number; free_dl?: number; free_interviews?: number; country?: string;
 }
 
+export interface Creds { pw: string; recovery: string; valid_after: number; ver?: number; fails: number; locked_until: number; updated_at: string }
+export interface DirectoryEntry { id: string; email: string; name: string; created_at: string; tier: number; plan: string }
+
 export interface DB {
   users: Record<string, User>;
+  creds: Record<string, Creds>;
+  directory: Record<string, DirectoryEntry>;
+  stats: Record<string, number>;
   resumes: Record<string, any>;
   analyses: Record<string, any>;
   matches: Record<string, any>;
@@ -55,7 +63,7 @@ export interface DB {
 }
 
 export const emptyDB = (): DB => ({
-  users: {}, resumes: {}, analyses: {}, matches: {}, naukri: {}, versions: {}, improve: {}, interviews: {}, feedback: {}, jobs: {}, jds: {},
+  users: {}, creds: {}, directory: {}, stats: {}, resumes: {}, analyses: {}, matches: {}, naukri: {}, versions: {}, improve: {}, interviews: {}, feedback: {}, jobs: {}, jds: {},
   orders: {}, payments: {}, ledger: [], audit: [], ai_log: [], webhook_events: {}, admins: [],
 });
 

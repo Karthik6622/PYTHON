@@ -6,6 +6,8 @@ import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
 import { AgentProgress, Card, CreditTag, Empty, Modal, ScoreRing, Skeleton, Title, useLoad, useStreamJob } from "./ui";
 import { AiImprove } from "./aitext";
+import { Volume2, VolumeX } from "lucide-react";
+import { AnswerRecorder, INTERVIEWER_VOICES, MAX_ANSWER_SECONDS, Speaker, transcribeAnswer, voiceSupported } from "@/lib/voice";
 
 /** Small helpers that keep work in this browser tab, so leaving a screen (or the dashboard) and coming back never loses it. */
 const keep = {
@@ -72,7 +74,7 @@ const CARDS: { id: string; icon: any; title: string; desc: string; go: "setup" |
   { id: "coding", icon: Terminal, title: "Coding Interview", desc: "Practical programming challenges with solutions and what a strong answer covers.", go: "setup", types: ["Coding"], pref: "code" },
   { id: "scenario", icon: Workflow, title: "Scenario-Based Interview", desc: "Real workplace situations and production-incident troubleshooting.", go: "setup", types: ["Scenario-Based", "Troubleshooting"] },
   { id: "behavioral", icon: Users, title: "Behavioral & HR Interview", desc: "STAR-style, HR and leadership questions with realistic follow-ups.", go: "setup", types: ["Behavioral", "HR", "Leadership"] },
-  { id: "mock", icon: Mic, title: "AI Mock Interview", desc: "A timed, realistic interview: answer one question at a time and get instant feedback.", go: "setup", types: ["Mixed Interview"], mode: "mock" },
+  { id: "mock", icon: Mic, title: "AI Mock Interview", desc: "A timed, realistic voice interview: the interviewer asks each question out loud, you answer by speaking, and get instant feedback.", go: "setup", types: ["Mixed Interview"], mode: "mock" },
   { id: "chat", icon: MessagesSquare, title: "Ask Interview AI", desc: "Ask anything about interviews and get answers and explanations instantly.", go: "view" },
   { id: "history", icon: History, title: "Interview History", desc: "Reopen, rename, export or delete your previous sessions.", go: "view" },
   { id: "saved", icon: Bookmark, title: "Saved Questions", desc: "The questions you starred, with your answers and feedback.", go: "view" },
@@ -465,6 +467,48 @@ function MockRoom({ id, onBack, onReview }: { id: string; onBack: () => void; on
   }, [id]); // eslint-disable-line
   useEffect(() => { if (left === 0 && !report && sess) { notify("Time is up — wrapping up your interview."); finish(); } }, [left]); // eslint-disable-line
 
+  // ---- voice: the interviewer speaks every question and the candidate can answer out loud
+  const pref = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(k); return v === null ? d : (JSON.parse(v) as T); } catch { return d; } };
+  const [voiceOn, setVoiceOn] = useState<boolean>(() => pref("rn_voice_on", true));
+  const [voice, setVoice] = useState<string>(() => pref("rn_voice", "Jason"));
+  const [say, setSay] = useState<"idle" | "loading" | "playing" | "blocked">("idle");
+  const [mic, setMic] = useState<"idle" | "recording" | "transcribing">("idle");
+  const [micSec, setMicSec] = useState(0);
+  const speaker = useRef<Speaker | null>(null); const recorder = useRef<AnswerRecorder | null>(null); const greeted = useRef(false);
+  const canVoice = voiceSupported();
+  const speak = useCallback((text: string) => {
+    if (!voiceOn) return;
+    speaker.current ??= new Speaker();
+    speaker.current.say(text, voice, (st) => setSay(st === "done" ? "idle" : st)).catch((e) => { setSay("idle"); if (e instanceof ApiFailure && e.status === 402) setVoiceOn(false); else notify("The interviewer voice is not available right now. You can read the question on screen."); });
+  }, [voiceOn, voice]); // eslint-disable-line
+  const curId = sess?.questions?.[idx]?.id as string | undefined;
+  useEffect(() => { // read each new question aloud (the first one with a short welcome)
+    if (!sess || report || !voiceOn || !curId || fb) return;
+    const question = sess.questions[idx].question as string;
+    const intro = greeted.current ? "" : `Hello, and welcome to your mock interview${sess.config?.role ? ` for the ${sess.config.role} role` : ""}. Let us begin. `;
+    greeted.current = true;
+    speak(`${intro}Question ${idx + 1}. ${question}`);
+  }, [curId, voiceOn, !!report]); // eslint-disable-line
+  useEffect(() => () => { speaker.current?.stop(); recorder.current?.cancel(); }, []);
+  useEffect(() => { if (mic !== "recording") return; const t = setInterval(() => setMicSec((n) => n + 1), 1000); return () => clearInterval(t); }, [mic]);
+  useEffect(() => { if (mic === "recording" && micSec >= MAX_ANSWER_SECONDS) stopMic(); }, [micSec]); // eslint-disable-line
+  async function startMic() {
+    speaker.current?.stop(); setSay("idle");
+    try { recorder.current ??= new AnswerRecorder(); await recorder.current.start(); setMicSec(0); setMic("recording"); }
+    catch { notify("We could not use your microphone. Allow microphone access in the browser, or type your answer."); }
+  }
+  async function stopMic() {
+    if (mic !== "recording" || !recorder.current) return;
+    setMic("transcribing");
+    try {
+      const text = await transcribeAnswer(await recorder.current.stop());
+      if (!text) notify("We could not hear anything. Please try again, a little closer to the microphone.");
+      else setAnswer((a) => (a.trim() ? `${a.trim()} ${text}` : text));
+    } catch (e) { guard(e); } finally { setMic("idle"); }
+  }
+  const toggleVoice = () => { const on = !voiceOn; setVoiceOn(on); try { localStorage.setItem("rn_voice_on", JSON.stringify(on)); } catch {} if (!on) { speaker.current?.stop(); setSay("idle"); } };
+  const pickVoice = (v: string) => { setVoice(v); try { localStorage.setItem("rn_voice", JSON.stringify(v)); } catch {} };
+
   if (q.loading && !sess) return <><Back onClick={onBack} /><Skeleton rows={3} /></>;
   if (!sess) return <><Back onClick={onBack} /><Card><p className="muted text-sm">{q.error || "That interview could not be found."}</p></Card></>;
   if (report) return <><Back onClick={onBack} /><ReportCard r={report} /><div className="flex gap-2"><button className="btn btn-primary" onClick={onReview}>Review every question and answer</button><button className="btn" onClick={onBack}>Back to Interview Studio</button></div></>;
@@ -474,7 +518,7 @@ function MockRoom({ id, onBack, onReview }: { id: string; onBack: () => void; on
   const mm = left === null ? "--:--" : `${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}`;
   async function submit() {
     setBusy(true);
-    try { const r = await api(`/interview/sessions/${id}/answer`, { method: "POST", json: { qid: cur.id, answer } }); setFb(r.feedback); setSess((s: any) => ({ ...s, answers: { ...s.answers, [cur.id]: { text: answer, feedback: r.feedback } } })); await refresh(); } catch (e) { guard(e); } finally { setBusy(false); }
+    try { const r = await api(`/interview/sessions/${id}/answer`, { method: "POST", json: { qid: cur.id, answer } }); setFb(r.feedback); setSess((s: any) => ({ ...s, answers: { ...s.answers, [cur.id]: { text: answer, feedback: r.feedback } } })); await refresh(); speak(`Your score is ${r.feedback.score} out of 10. ${r.feedback.verdict || ""} ${r.feedback.follow_up ? `Follow up question: ${r.feedback.follow_up}` : ""}`); } catch (e) { guard(e); } finally { setBusy(false); }
   }
   const next = () => { setFb(null); setAnswer(""); if (idx + 1 < sess.questions.length) setIdx(idx + 1); else finish(); };
   return (<>
@@ -487,12 +531,23 @@ function MockRoom({ id, onBack, onReview }: { id: string; onBack: () => void; on
     <div className="space-y-4">
       <div className="flex gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#c6ff3d] to-[#35e8ff] text-[#04110a]"><Mic size={18} /></span>
         <div className="glass max-w-3xl p-4"><div className="muted mb-1 text-xs">Interviewer · {CAT[cur.category] || cur.category}</div><p className="text-base font-semibold">{cur.question}</p></div></div>
+      {canVoice && <div className="ml-[52px] flex flex-wrap items-center gap-2 text-xs" aria-label="Interviewer voice">
+        <button className="btn !py-1" onClick={toggleVoice} aria-pressed={voiceOn}>{voiceOn ? <Volume2 size={14} /> : <VolumeX size={14} />}{voiceOn ? "Interviewer voice on" : "Interviewer voice off"}</button>
+        {voiceOn && <><button className="btn !py-1" disabled={say === "loading"} onClick={() => speak(`Question ${idx + 1}. ${cur.question}`)}>{say === "loading" ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}{say === "blocked" ? "Tap to hear the question" : "Replay question"}</button>
+          <select className="input !w-auto !py-1 text-xs" value={voice} onChange={(e) => pickVoice(e.target.value)} aria-label="Interviewer voice">{INTERVIEWER_VOICES.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select>
+          {say === "playing" && <span className="chip text-[#35e8ff]"><Volume2 size={12} />Speaking…</span>}</>}
+      </div>}
       {fb ? <>
         <div className="ml-[52px] rounded-xl border border-white/10 bg-white/[.03] p-3 text-sm"><span className="muted text-xs">Your answer</span><p className="mt-1">{sess.answers[cur.id]?.text}</p></div>
         <div className="ml-[52px]"><FeedbackCard f={fb} /></div>
         <div className="ml-[52px] flex gap-2"><button className="btn btn-primary" onClick={next}>{idx + 1 < sess.questions.length ? "Next question" : "Finish & see report"}</button></div>
       </> : <div className="ml-[52px] space-y-2">
         <textarea className="input min-h-36 text-sm" maxLength={6000} autoFocus value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Answer as you would in a real interview…" aria-label="Your answer" />
+        {canVoice && <div className="flex flex-wrap items-center gap-2">
+          {mic === "idle" && <button className="btn btn-primary" disabled={busy} onClick={startMic}><Mic size={15} />Answer by voice</button>}
+          {mic === "recording" && <><span className="chip font-mono text-[#ff8c8c]"><span className="h-2 w-2 animate-pulse rounded-full bg-[#ff5d5d]" />Recording {String(Math.floor(micSec / 60)).padStart(2, "0")}:{String(micSec % 60).padStart(2, "0")}</span><button className="btn btn-primary" onClick={stopMic}><Square size={14} />Stop and use my answer</button></>}
+          {mic === "transcribing" && <span className="chip text-[#35e8ff]"><Loader2 size={13} className="animate-spin" />Writing down what you said…</span>}
+          <span className="muted text-[11px]">Speak your answer, then check the text below. You can edit it before you submit.</span></div>}
         <div className="flex flex-wrap items-center gap-2"><AiImprove text={answer} label="Your answer" onApply={setAnswer} /><button className="btn btn-primary" disabled={busy || answer.trim().length < 5} onClick={submit}>{busy ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}Submit answer</button><button className="btn" disabled={busy} onClick={next}>Skip</button><span className="muted text-[11px]">{answer.length}/6000</span></div>
       </div>}
     </div>
