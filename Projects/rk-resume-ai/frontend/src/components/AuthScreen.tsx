@@ -45,6 +45,40 @@ function RecoveryCode({ code, onDone }: { code: string; onDone: () => void }) {
   );
 }
 
+function GetRecoveryCode() {
+  const [open, setOpen] = useState(false);
+  const [em, setEm] = useState("");
+  const [pw, setPw] = useState("");
+  const [code, setCode] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  async function submit() {
+    setErr(""); setBusy(true);
+    try { const r = await api("/auth/get-recovery-code", { method: "POST", json: { email: em.trim(), password: pw } }); setCode(r.recovery_code); setPw(""); }
+    catch (e) { setErr(e instanceof ApiFailure ? e.message : "Something went wrong. Please try again."); }
+    finally { setBusy(false); }
+  }
+  const copy = async () => { try { await navigator.clipboard.writeText(code); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* the code is visible to copy by hand */ } };
+  if (!open) return <p className="mt-3 text-sm"><button type="button" className="text-[#35e8ff]" onClick={() => setOpen(true)}>Get recovery code</button></p>;
+  return (
+    <div className="mt-4 space-y-3 rounded-xl border border-white/10 p-4">
+      <h2 className="font-semibold">Get a recovery code</h2>
+      {code ? (<>
+        <p className="muted text-sm">Your new recovery code (any older code no longer works). Copy it, then use it above to set a new password.</p>
+        <p className="select-all rounded-xl border border-[#c6ff3d]/40 bg-[#c6ff3d]/10 p-3 text-center font-mono text-lg font-bold tracking-wider text-[#c6ff3d]">{code}</p>
+        <button type="button" className="btn w-full" onClick={copy}><Copy size={14} />{copied ? "Copied" : "Copy"}</button>
+      </>) : (<>
+        <p className="muted text-sm">Enter your registered email and your current password to confirm it is you.</p>
+        <input className="input" type="email" autoComplete="email" placeholder="Email" value={em} onChange={(e) => setEm(e.target.value)} />
+        <input className="input" type="password" autoComplete="current-password" placeholder="Current password" value={pw} onChange={(e) => setPw(e.target.value)} />
+        {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
+        <button type="button" className="btn btn-primary w-full" disabled={busy || !em || !pw} onClick={submit}>{busy ? "Checking…" : "Get recovery code"}</button>
+      </>)}
+    </div>
+  );
+}
+
 export default function AuthScreen({ mode }: { mode: Mode }) {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -110,6 +144,7 @@ export default function AuthScreen({ mode }: { mode: Mode }) {
             {mode === "signup" && <>Already registered? <Link className="text-[#35e8ff]" href="/login/">Log in</Link></>}
             {mode === "forgot" && <Link className="text-[#35e8ff]" href="/login/">Back to login</Link>}
           </p>
+          {mode === "forgot" && <GetRecoveryCode />}
         </>)}
       </div>
     </main>

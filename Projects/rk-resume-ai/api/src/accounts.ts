@@ -203,6 +203,23 @@ export async function renewRecoveryCode(backend: Backend, env: Env, userId: stri
   return code;
 }
 
+/** Get a fresh recovery code without being signed in: the email must exist and the account's current password must be right. */
+export async function recoveryCodeForCredentials(backend: Backend, env: Env, emailIn: string, password: string): Promise<string> {
+  const email = normEmail(emailIn);
+  if (!email || !password) throw new ApiError(400, "missing_fields", "Enter your email and password.");
+  const entry = await view(backend.global, (db) => findByEmail(db.directory, email), ["directory"]);
+  if (!entry) throw new ApiError(404, "email_not_found", "This email id does not exist.");
+  const store = backend.user(entry.id);
+  const c = await view(store, (db) => db.creds[entry.id], ["users"]);
+  if (!c) throw new ApiError(404, "email_not_found", "This email id does not exist.");
+  if (c.locked_until > Date.now()) throw LOCKED();
+  if (!(await checkPassword(String(password), c.pw))) {
+    await mutate(store, "recovery code password failed", (db) => { const x = db.creds[entry.id]; x.fails = (x.fails || 0) + 1; if (x.fails >= LOGIN_FAILS) { x.locked_until = Date.now() + LOCK_MS; x.fails = 0; } }, ["users"]);
+    throw new ApiError(401, "bad_credentials", "That password is not right.");
+  }
+  return renewRecoveryCode(backend, env, entry.id, String(password));
+}
+
 export async function changePassword(backend: Backend, env: Env, userId: string, current: string, next: string): Promise<{ token: string; recovery_code: string }> {
   const rule = checkPasswordRules(next);
   if (rule) throw new ApiError(400, "weak_password", rule);

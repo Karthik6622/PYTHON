@@ -119,6 +119,11 @@ route("POST", "/auth/forgot", async (c) => {
   const r = await acct.resetWithRecoveryCode(c.base, c.env, b.email, b.recovery_code, b.new_password);
   return sessionOut(r.user, r.token, { recovery_code: r.recovery_code });
 }, true);
+route("POST", "/auth/get-recovery-code", async (c) => {
+  limit(`grc:${c.ip}`, 10, 3_600_000);
+  const b = await body(c, 5_000);
+  return { recovery_code: await acct.recoveryCodeForCredentials(c.base, c.env, String(b.email || ""), String(b.password || "")) };
+}, true);
 route("POST", "/auth/password", async (c) => {
   const u = await currentUser(c);
   limit(`pw:${u.id}`, 10, 600_000);
