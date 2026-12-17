@@ -1,16 +1,20 @@
-"""INaudio-ready upload package: every section as a 192 kbps / 44.1 kHz constant-bit-rate MP3 with room tone and levelled loudness.
+"""INaudio upload file: a W3C Audiobook in the Lightweight Packaging Format (.lpf, application/lpf+zip).
 
-INaudio asks for: CBR >= 192 kbps at 44.1 kHz; 0.5-1 s of silence before and 1-5 s after the narration; RMS between -23 dB and -18 dB;
-peaks below -3 dB; noise floor no higher than -60 dB; every file at most 120 minutes. The package is a ZIP of the MP3 files plus a
-check report that lists what was measured and what still has to be confirmed by hand (credits, cover art).
+INaudio rejects a plain ZIP of MP3 files ("incompatible file type"). It wants one LPF package: a ZIP with ``publication.json`` (the audiobook
+manifest) at the root and the audio files it lists in reading order. When ``optimize`` is on, INaudio's audio rules are applied: CBR >= 192 kbps
+at 44.1 kHz; 0.5-1 s of silence before and 1-5 s after the narration; RMS -23 to -18 dB; peaks below -3 dB; noise floor under -60 dB; each
+file at most 120 minutes.
 """
 from __future__ import annotations
 
 import io
+import json
 import math
+import uuid
 import wave
 import zipfile
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -95,29 +99,78 @@ def _safe(text: str) -> str:
     return "".join(ch for ch in text if ch not in '\\/:*?"<>|\r\n').strip()[:80] or "section"
 
 
-def build_inaudio_package(folder: Path, title: str, author: str) -> tuple[bytes, list[FileCheck]]:
-    """ZIP bytes (MP3 files and a check report) for the narrated sections in ``folder``, plus the measurements for each file."""
-    files = existing_audio(folder)
-    if not files:
-        raise AudioError("There is no narrated audio to export yet.")
+def _iso_duration(seconds: float) -> str:
+    whole = int(round(seconds))
+    return f"PT{whole // 3600}H{whole % 3600 // 60}M{whole % 60}S"
+
+
+def build_lpf(
+    sections: list[tuple[str, Path]], title: str, author: str, language: str = "en", narrator: str = "", optimize: bool = True,
+    cover: tuple[str, bytes] | None = None,
+) -> tuple[bytes, list[FileCheck]]:
+    """A W3C Audiobook in the Lightweight Packaging Format (``.lpf``, ``application/lpf+zip``), the package INaudio accepts.
+
+    The ZIP has ``publication.json`` (the audiobook manifest, with the title, author and every chapter in reading order) at its root, and the
+    MP3 files under ``audio/``, stored without compression as the specification asks. With ``optimize`` each chapter is levelled, given room
+    tone and re-encoded at INaudio's 192 kbps / 44.1 kHz; without it the MP3 files go in untouched.
+    """
+    if not sections:
+        raise AudioError("There is no audio to put in the LPF file.")
     rng = np.random.default_rng(1)
     checks: list[FileCheck] = []
+    order: list[dict] = []
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
-        for index, item in enumerate(files, 1):
-            samples, rate = _load(item.path)
-            leveled = _level(samples)
-            full = np.concatenate([_room_tone(LEAD_SECONDS, rate, rng), leveled, _room_tone(TAIL_SECONDS, rate, rng)])
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for index, (name, path) in enumerate(sections, 1):
+            samples, rate = _load(path)
+            if optimize:
+                leveled = _level(samples)
+                full = np.concatenate([_room_tone(LEAD_SECONDS, rate, rng), leveled, _room_tone(TAIL_SECONDS, rate, rng)])
+                data = _encode(full, rate)
+            else:
+                leveled, full = samples, samples
+                data = path.read_bytes() if path.suffix.lower() == ".mp3" else _encode(samples, rate)
             active = leveled[np.abs(leveled) > 10 ** (-50 / 20)]
             rms_db = _db(float(np.sqrt(np.mean(active**2)))) if active.size else -120.0
-            name = f"{index:02d} - {_safe(item.title)}.mp3"
-            checks.append(FileCheck(name, len(full) / rate, rms_db, _db(float(np.max(np.abs(full))))))
-            archive.writestr(name, _encode(full, rate))
-        archive.writestr("INaudio_check_report.txt", _report(title, author, checks))
+            seconds = len(full) / rate
+            checks.append(FileCheck(f"{index:02d} - {_safe(name)}.mp3", seconds, rms_db, _db(float(np.max(np.abs(full))) if full.size else 0.0)))
+            href = f"audio/{index:03d}.mp3"
+            archive.writestr(zipfile.ZipInfo(href, (2020, 1, 1, 0, 0, 0)), data, compress_type=zipfile.ZIP_STORED)
+            order.append({"type": "LinkedResource", "url": href, "encodingFormat": "audio/mpeg", "name": name, "duration": _iso_duration(seconds)})
+        manifest: dict = {
+            "@context": ["https://schema.org", "https://www.w3.org/ns/pub-context"],
+            "conformsTo": "https://www.w3.org/TR/audiobooks/",
+            "type": "Audiobook",
+            "id": f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, title + '|' + author)}",
+            "name": title or "Untitled",
+            "inLanguage": (language or "en").replace("_", "-").split("-")[0].lower(),
+            "duration": _iso_duration(sum(c.seconds for c in checks)),
+            "dateModified": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "readingOrder": order,
+        }
+        if author:
+            manifest["author"] = [{"type": "Person", "name": author}]
+        if narrator:
+            manifest["readBy"] = [{"type": "Person", "name": narrator}]
+        if cover:
+            cover_name, cover_bytes = cover
+            extension = cover_name.rsplit(".", 1)[-1].lower().replace("jpeg", "jpg")
+            href = f"cover.{extension}"
+            archive.writestr(zipfile.ZipInfo(href, (2020, 1, 1, 0, 0, 0)), cover_bytes, compress_type=zipfile.ZIP_STORED)
+            manifest["resources"] = [{"type": "LinkedResource", "url": href, "encodingFormat": {"jpg": "image/jpeg", "png": "image/png"}.get(extension, "image/jpeg"), "rel": "cover"}]
+        archive.writestr(zipfile.ZipInfo("publication.json", (2020, 1, 1, 0, 0, 0)), json.dumps(manifest, indent=2, ensure_ascii=False), compress_type=zipfile.ZIP_DEFLATED)
     return buffer.getvalue(), checks
 
 
-def _report(title: str, author: str, checks: list[FileCheck]) -> str:
+def build_inaudio_package(folder: Path, title: str, author: str, language: str = "en") -> tuple[bytes, list[FileCheck]]:
+    """The LPF file for the narrated sections saved in ``folder``."""
+    files = existing_audio(folder)
+    if not files:
+        raise AudioError("There is no narrated audio to export yet.")
+    return build_lpf([(item.title, item.path) for item in files], title, author, language)
+
+
+def lpf_report(title: str, author: str, checks: list[FileCheck]) -> str:
     lines = [
         f"INaudio upload check - {title or 'Untitled'}" + (f", written by {author}" if author else ""),
         "",

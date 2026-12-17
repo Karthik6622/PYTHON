@@ -226,13 +226,20 @@ def compose_cover(
         os.replace(temp, output_path)
         return output_path
 
+    # Covers whose artwork already carries its own lettering may have empty text: an empty area gets no band and the art is not covered there.
+    has_top, has_bottom = bool(title.strip() or subtitle.strip()), bool(author.strip())
+    if not has_top and not has_bottom:
+        ImageOps.fit(artwork, COVER_SIZE, Image.LANCZOS, centering=(0.5, 0.4)).save(temp, "PNG")
+        os.replace(temp, output_path)
+        return output_path
+
     layout = layout or CoverLayout()
     text_color, sub_color, gold, light = PALETTE_COLORS.get(layout.palette, PALETTE_COLORS["dark"])
     title = _apply_case(title, layout.title_case)
     panel = _light_panel_color(artwork) if light else _panel_color(artwork)
-    art_top, art_bottom = int(height * 0.2), int(height * 0.9)
-    title_solid, title_fade = int(height * 0.27), int(height * 0.06)
-    author_fade = int(height * 0.07)
+    art_top, art_bottom = (int(height * 0.2) if has_top else 0), (int(height * 0.9) if has_bottom else height)
+    title_solid, title_fade = (int(height * 0.27), int(height * 0.06)) if has_top else (0, 0)
+    author_fade = int(height * 0.07) if has_bottom else 0
 
     # Artwork fills the middle area; the crop leans slightly upwards because faces sit in the upper half of a portrait.
     canvas = Image.new("RGBA", COVER_SIZE, panel + (255,))
@@ -241,10 +248,12 @@ def compose_cover(
 
     fade = Image.new("RGBA", COVER_SIZE, (0, 0, 0, 0))
     shader = ImageDraw.Draw(fade)
-    shader.rectangle([0, 0, width, title_solid], fill=panel + (255,))
+    if has_top:
+        shader.rectangle([0, 0, width, title_solid], fill=panel + (255,))
     for i in range(title_fade):
         shader.line([(0, title_solid + i), (width, title_solid + i)], fill=panel + (int(255 * (1 - i / title_fade) ** 1.6),))
-    shader.rectangle([0, art_bottom, width, height], fill=panel + (255,))
+    if has_bottom:
+        shader.rectangle([0, art_bottom, width, height], fill=panel + (255,))
     for i in range(author_fade):
         shader.line([(0, art_bottom - 1 - i), (width, art_bottom - 1 - i)], fill=panel + (int(255 * (1 - i / author_fade) ** 1.6),))
     canvas = Image.alpha_composite(canvas, fade)
@@ -253,21 +262,25 @@ def compose_cover(
     margin = int(width * 0.09)
     max_width = width - 2 * margin
 
-    title_font, title_lines, title_lh = _fit_block(title, language, True, max_width, int(height * 0.15), 108, 44)
-    y = _draw_centered(canvas, title_lines, title_font, title_lh, int(height * 0.045), width, text_color)
-    if subtitle.strip():
-        sub_font, sub_lines, sub_lh = _fit_block(subtitle, language, False, max_width, int(height * 0.06), 40, 22)
-        y = _draw_centered(canvas, sub_lines, sub_font, sub_lh, y + 10, width, sub_color)
-    rule_y = min(y + 14, title_solid - 6)
-    if layout.rule:
-        draw.line([(width * 0.38, rule_y), (width * 0.62, rule_y)], fill=gold, width=3)
+    if has_top:
+        y = int(height * 0.045)
+        if title.strip():
+            title_font, title_lines, title_lh = _fit_block(title, language, True, max_width, int(height * 0.15), 108, 44)
+            y = _draw_centered(canvas, title_lines, title_font, title_lh, y, width, text_color)
+        if subtitle.strip():
+            sub_font, sub_lines, sub_lh = _fit_block(subtitle, language, False, max_width, int(height * 0.06), 40, 22)
+            y = _draw_centered(canvas, sub_lines, sub_font, sub_lh, y + 10, width, sub_color)
+        rule_y = min(y + 14, title_solid - 6)
+        if layout.rule:
+            draw.line([(width * 0.38, rule_y), (width * 0.62, rule_y)], fill=gold, width=3)
 
-    band_h = height - art_bottom
-    author_font, author_lines, author_lh = _fit_block(author, language, True, max_width, int(band_h * 0.7), 52, 28)
-    author_top = art_bottom + (band_h - len(author_lines) * author_lh) // 2
-    if layout.rule:
-        draw.line([(width * 0.38, art_bottom + 12), (width * 0.62, art_bottom + 12)], fill=gold, width=3)
-    _draw_centered(canvas, author_lines, author_font, author_lh, author_top + 8, width, text_color)
+    if has_bottom:
+        band_h = height - art_bottom
+        author_font, author_lines, author_lh = _fit_block(author, language, True, max_width, int(band_h * 0.7), 52, 28)
+        author_top = art_bottom + (band_h - len(author_lines) * author_lh) // 2
+        if layout.rule:
+            draw.line([(width * 0.38, art_bottom + 12), (width * 0.62, art_bottom + 12)], fill=gold, width=3)
+        _draw_centered(canvas, author_lines, author_font, author_lh, author_top + 8, width, text_color)
 
     # A fine double gold frame gives the cover a finished, printed look. It sits outside every text margin.
     _draw_frame(draw, width, height, layout.frame, gold)

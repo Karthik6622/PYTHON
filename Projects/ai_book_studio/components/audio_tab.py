@@ -6,6 +6,7 @@ import hashlib
 import io
 import re
 import shutil
+import tempfile
 import time
 import wave
 from pathlib import Path
@@ -37,7 +38,7 @@ from services.audio_book import (
     voices_for,
     wav_to_mp3,
 )
-from services.inaudio_export import build_inaudio_package
+from services.inaudio_export import build_inaudio_package, build_lpf
 from services.audio_sample import (
     SAMPLE_MAX_SECONDS,
     build_script,
@@ -117,7 +118,7 @@ def _live_body(job: AudioJob) -> None:
     st.progress(min(max(job.fraction, 0.0), 1.0), text=f"{job.message}  ({job.fraction * 100:.0f}%)")
     st.caption(f"Running for {_clock(job.elapsed_seconds)}. You can leave this tab; narration continues in the background.")
     if job.running:
-        label = "â¹ Stopping..." if job.stopping else "â¹ Stop audiobook"
+        label = "⏹ Stopping..." if job.stopping else "⏹ Stop audiobook"
         if st.button(label, key="ab_stop", disabled=job.stopping, width="stretch"):
             job.request_stop()
         with st.expander("Activity log", expanded=False):
@@ -149,7 +150,8 @@ def chapter_markers(files: list[AudioFile], pause_seconds: float = 1.0) -> str:
 
 
 def _library(project: BookProject) -> None:
-    _library_for(_folder(project), _file_stem(project), title=project.plan.title if project.plan else "", author=project.plan.author if project.plan else "")
+    _library_for(_folder(project), _file_stem(project), title=project.plan.title if project.plan else "", author=project.plan.author if project.plan else "",
+                 language=language_code_for(project.plan.language) or "en" if project.plan else "en")
 
 
 def _safe_name(text: str) -> str:
@@ -177,13 +179,13 @@ def _full_mp3_bytes(folder: Path) -> bytes:
     return made.read_bytes() if made else b""
 
 
-def _inaudio_package_bytes(folder: Path, title: str, author: str) -> bytes:
-    with guarded("Preparing the INaudio package"):
-        return build_inaudio_package(folder, title, author)[0]
+def _inaudio_package_bytes(folder: Path, title: str, author: str, language: str = "en") -> bytes:
+    with guarded("Preparing the INaudio LPF file"):
+        return build_inaudio_package(folder, title, author, language)[0]
     return b""
 
 
-def _library_for(folder: Path, stem: str, markers: bool = False, title: str = "", author: str = "") -> None:
+def _library_for(folder: Path, stem: str, markers: bool = False, title: str = "", author: str = "", language: str = "en") -> None:
     files = existing_audio(folder)
     if not files:
         return
@@ -196,23 +198,23 @@ def _library_for(folder: Path, stem: str, markers: bool = False, title: str = ""
     columns = st.columns(2 if (mp3 and all_wav) else 1)
     if mp3:
         columns[0].download_button(
-            f"â¬‡ï¸ Full audiobook (MP3, {_clock(total)})", data=lambda: _full_mp3_bytes(folder), file_name=f"{name}_audiobook.mp3", mime="audio/mpeg",
+            f"⬇️ Full audiobook (MP3, {_clock(total)})", data=lambda: _full_mp3_bytes(folder), file_name=f"{name}_audiobook.mp3", mime="audio/mpeg",
             type="primary", on_click="ignore", key="ab_dl_full_mp3", width="stretch",
         )
     if all_wav:
         columns[-1].download_button(
-            "â¬‡ï¸ Full audiobook (WAV, large)", data=lambda: _full_wav_bytes(folder), file_name=f"{name}_audiobook.wav", mime="audio/wav",
+            "⬇️ Full audiobook (WAV, large)", data=lambda: _full_wav_bytes(folder), file_name=f"{name}_audiobook.wav", mime="audio/wav",
             type="secondary" if mp3 else "primary", on_click="ignore", key="ab_dl_full", width="stretch",
         )
     st.caption("The full file is joined at the moment you click, so on a long book the download starts after a short wait.")
     if mp3_available():
         st.download_button(
-            "â¬‡ï¸ INaudio upload package (ZIP: 192 kbps MP3 per section + check report)", data=lambda: _inaudio_package_bytes(folder, title, author),
-            file_name=f"{name}_inaudio.zip", mime="application/zip", on_click="ignore", key="ab_dl_inaudio", width="stretch",
+            "⬇️ INaudio LPF file (.lpf)", data=lambda: _inaudio_package_bytes(folder, title, author, language),
+            file_name=f"{name}.lpf", mime="application/lpf+zip", on_click="ignore", key="ab_dl_inaudio", width="stretch",
         )
-        st.caption("Each section is levelled and given room tone to match INaudio's audio rules. INaudio removes AI-voice audiobooks unless a trusted partner submits them.")
+        st.caption("The single file INaudio accepts: every section is levelled and given room tone to match its audio rules. INaudio removes AI-voice audiobooks unless a trusted partner submits them.")
     if markers:
-        st.download_button("â¬‡ï¸ Chapter list with start times (TXT)", chapter_markers(files), file_name=f"{name}_chapters.txt", mime="text/plain", on_click="ignore", key="ab_dl_markers")
+        st.download_button("⬇️ Chapter list with start times (TXT)", chapter_markers(files), file_name=f"{name}_chapters.txt", mime="text/plain", on_click="ignore", key="ab_dl_markers")
     st.dataframe(
         [{"Section": item.title, "Length": _clock(item.seconds), "Size (MB)": round(item.path.stat().st_size / 1_048_576, 1)} for item in files],
         hide_index=True,
@@ -226,10 +228,10 @@ def _library_for(folder: Path, stem: str, markers: bool = False, title: str = ""
     is_wav = chosen.path.suffix.lower() == ".wav"
     c1, c2 = st.columns(2) if (mp3 and is_wav) else (st.container(), st.container())
     if mp3:
-        c1.download_button("â¬‡ï¸ This section (MP3)", data=lambda p=chosen.path: _mp3_bytes_of(p), file_name=f"{label}.mp3", mime="audio/mpeg",
+        c1.download_button("⬇️ This section (MP3)", data=lambda p=chosen.path: _mp3_bytes_of(p), file_name=f"{label}.mp3", mime="audio/mpeg",
                            on_click="ignore", key=f"ab_dl_{chosen.key}_mp3", width="stretch")
     if is_wav:
-        c2.download_button("â¬‡ï¸ This section (WAV)", data=lambda p=chosen.path: _wav_bytes_of(p), file_name=f"{label}.wav", mime="audio/wav",
+        c2.download_button("⬇️ This section (WAV)", data=lambda p=chosen.path: _wav_bytes_of(p), file_name=f"{label}.wav", mime="audio/wav",
                            on_click="ignore", key=f"ab_dl_{chosen.key}", width="stretch")
 
 
@@ -238,7 +240,7 @@ def _sample_card(
     sections: list, engine_factory, settings,
 ) -> None:
     """The listening sample shoppers hear before buying: title and author, a short hook, the real opening of the book, a closing line."""
-    st.markdown("##### ðŸŽ§ Listening sample (under 6 minutes)")
+    st.markdown("##### 🎧 Listening sample (under 6 minutes)")
     st.caption(
         "Most people decide to buy after hearing a sample. It plays the title and author, a short spoken hook, the real opening of your book "
         f"and a closing line, and it is always under {SAMPLE_MAX_SECONDS // 60} minutes {SAMPLE_MAX_SECONDS % 60:02d} seconds."
@@ -262,21 +264,21 @@ def _sample_card(
         return write_teaser(NvidiaClient(), title, author, genre, language, style, excerpt)
 
     if use_hook:
-        if st.button("âœ¨ Write the hook with AI", key=f"{key}_write"):
-            with guarded("Writing the hook"), st.spinner("Writing the hookâ€¦"):
+        if st.button("✨ Write the hook with AI", key=f"{key}_write"):
+            with guarded("Writing the hook"), st.spinner("Writing the hook…"):
                 hook = write_hook()
                 if hook:
                     st.session_state[hook_key] = hook
                 else:
                     st.warning("The AI could not write a hook this time. You can type your own, or make the sample without one.")
         st.text_area("Hook (read aloud after the title; edit it freely)", key=hook_key, height=100, max_chars=400)
-    if st.button("ðŸŽ§ Create sample", type="primary", key=f"{key}_make", width="stretch"):
+    if st.button("🎧 Create sample", type="primary", key=f"{key}_make", width="stretch"):
         done = False
         with guarded("Creating the sample"):
-            bar = st.progress(0.0, text="Startingâ€¦")
+            bar = st.progress(0.0, text="Starting…")
             hook = st.session_state.get(hook_key, "").strip() if use_hook else ""
             if use_hook and not hook:
-                bar.progress(0.02, text="Writing the hookâ€¦")
+                bar.progress(0.02, text="Writing the hook…")
                 hook = write_hook()
                 st.session_state[f"{hook_key}_pending"] = hook
             script = build_script(title, author, language, sections, source, hook)
@@ -293,11 +295,58 @@ def _sample_card(
         d1, d2 = st.columns(2) if (use_mp3 and saved.wav_path) else (st.container(), st.container())
         stem = _safe_name(title)
         if use_mp3:
-            d1.download_button("â¬‡ï¸ Sample (MP3)", data=lambda: saved.mp3_path.read_bytes(), file_name=f"{stem}_sample.mp3", mime="audio/mpeg",
+            d1.download_button("⬇️ Sample (MP3)", data=lambda: saved.mp3_path.read_bytes(), file_name=f"{stem}_sample.mp3", mime="audio/mpeg",
                                on_click="ignore", key=f"{key}_dl_mp3", width="stretch")
         if saved.wav_path:
-            d2.download_button("â¬‡ï¸ Sample (WAV)", data=lambda: saved.wav_path.read_bytes(), file_name=f"{stem}_sample.wav", mime="audio/wav",
+            d2.download_button("⬇️ Sample (WAV)", data=lambda: saved.wav_path.read_bytes(), file_name=f"{stem}_sample.wav", mime="audio/wav",
                                on_click="ignore", key=f"{key}_dl_wav", width="stretch")
+
+def _chapter_title(filename: str) -> str:
+    stem = re.sub(r"\.mp3$", "", filename, flags=re.I)
+    return re.sub(r"^\s*\d+\s*[-_.)]*\s*", "", stem).replace("_", " ").strip() or stem
+
+
+def _render_lpf_maker() -> None:
+    st.markdown("##### Make an INaudio LPF file from MP3 files you already have")
+    st.caption("For audiobooks you made earlier: upload every chapter MP3 and get the one .lpf file INaudio accepts. Nothing is narrated again.")
+    c1, c2 = st.columns(2)
+    title = c1.text_input("Book title", key="lpf_title")
+    author = c2.text_input("Author", key="lpf_author")
+    c3, c4 = st.columns(2)
+    language = c3.text_input("Language code", value="en", key="lpf_lang", help="For example en, hi, ta, es, fr.")
+    narrator = c4.text_input("Narrator (optional)", key="lpf_narrator")
+    uploads = st.file_uploader("Chapter MP3 files (select them all)", type=["mp3"], accept_multiple_files=True, key="lpf_files")
+    cover = st.file_uploader("Cover image (optional, square JPG or PNG)", type=["jpg", "jpeg", "png"], key="lpf_cover")
+    optimize = st.checkbox(
+        "Level the volume and add room tone to match INaudio's audio rules (re-encodes at 192 kbps)", value=True, key="lpf_optimize",
+        help="Turn off to put your MP3 files in the LPF file exactly as they are.",
+    )
+    if not uploads:
+        st.info("Upload the chapter files. They are put in order by file name, so name them 01, 02, 03 ... .")
+        return
+    ordered = sorted(uploads, key=lambda f: [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", f.name)])
+    st.dataframe([{"#": i, "Chapter": _chapter_title(f.name), "File": f.name, "MB": round(f.size / 1_048_576, 1)} for i, f in enumerate(ordered, 1)], hide_index=True, width="stretch")
+    if not title.strip():
+        st.warning("Enter the book title. It is written into the LPF file and must match your cover and opening credits.")
+        return
+
+    def make() -> bytes:
+        with guarded("Creating the LPF file"), tempfile.TemporaryDirectory() as tmp:
+            sections = []
+            for i, f in enumerate(ordered, 1):
+                path = Path(tmp) / f"{i:03d}.mp3"
+                path.write_bytes(f.getvalue())
+                sections.append((_chapter_title(f.name), path))
+            art = (cover.name, cover.getvalue()) if cover else None
+            return build_lpf(sections, title.strip(), author.strip(), language.strip() or "en", narrator.strip(), optimize, art)[0]
+        return b""
+
+    st.download_button(
+        "⬇️ Create and download the LPF file", data=make, file_name=f"{_safe_name(title)}.lpf", mime="application/lpf+zip",
+        type="primary", on_click="ignore", key="lpf_download", width="stretch",
+    )
+    st.caption("The file is built when you click, so a long book takes a short while. INaudio removes AI-voice audiobooks unless a trusted partner submits them.")
+
 
 def render() -> None:
     project = current_project()
@@ -305,11 +354,14 @@ def render() -> None:
     st.session_state.setdefault("ab_source", "book" if has_book else "file")
     choice = st.radio(
         "Make the audiobook from",
-        ["book", "file"],
-        format_func={"book": "ðŸ“– The book I wrote here", "file": "ðŸ“„ An ebook I upload (PDF or DOCX)"}.get,
+        ["book", "file", "lpf"],
+        format_func={"book": "📖 The book I wrote here", "file": "📄 An ebook I upload (PDF or DOCX)", "lpf": "🎼 Make an INaudio LPF file from my MP3s"}.get,
         key="ab_source",
         horizontal=True,
     )
+    if choice == "lpf":
+        _render_lpf_maker()
+        return
     if choice == "file":
         _render_upload()
         return
@@ -319,7 +371,7 @@ def render() -> None:
 def _render_written_book(project: BookProject | None) -> None:
     if project is None or project.plan is None or not project.chapters:
         st.info("Write your book first (Plan and Chapters tabs). The audiobook is narrated from the finished chapters. "
-                "Or choose â€œAn ebook I uploadâ€ above to narrate a PDF or DOCX you already have.")
+                "Or choose “An ebook I upload” above to narrate a PDF or DOCX you already have.")
         return
     plan = project.plan
     settings = get_tts_settings()
@@ -377,7 +429,7 @@ def _render_written_book(project: BookProject | None) -> None:
     st.caption(f"The text is spoken in {parts:,} short parts ({settings.effective_workers} at a time). Long books take a while; progress is saved after every section.")
 
     have_audio = bool(existing_audio(_folder(project)))
-    label = "ðŸŽ§ Continue / update audiobook" if have_audio else "ðŸŽ§ Create audiobook"
+    label = "🎧 Continue / update audiobook" if have_audio else "🎧 Create audiobook"
     if st.button(label, type="primary", width="stretch", disabled=running or not sections, key="ab_start"):
         started = False
         with guarded("Starting the audiobook"):
@@ -455,7 +507,7 @@ def _saved_audiobooks() -> list[tuple[str, str, AudioBookPlan]]:
         total = len([s for s in plan.sections if s.words])
         job = _audio_registry().get(f"file:{owner_id()}:{sha}")
         state = "narrating now" if job is not None and job.running else (f"{done} of {total + 2} parts narrated" if done else "not narrated yet")
-        out.append((sha, f"{plan.info.title or plan.name}  Â·  {state}", plan))
+        out.append((sha, f"{plan.info.title or plan.name}  ·  {state}", plan))
     return out
 
 
@@ -476,7 +528,7 @@ def _close_delete() -> None:
 @st.dialog("Delete this audiobook?", on_dismiss=_close_delete)
 def _confirm_delete(sha: str, title: str) -> None:
     st.warning(
-        f"â€œ{title}â€ will be deleted permanently: its reading plan, every narrated chapter, the sample and its cloud backup. This cannot be undone."
+        f"“{title}” will be deleted permanently: its reading plan, every narrated chapter, the sample and its cloud backup. This cannot be undone."
     )
     cancel, confirm = st.columns(2)
     if cancel.button("Cancel", width="stretch", key="af_del_no"):
@@ -544,7 +596,7 @@ def _render_upload() -> None:
         plan_loaded = next(item[2] for item in saved if item[0] == sha)
         folder = _upload_folder(sha)
         name = plan_loaded.name
-        if st.button("ðŸ—‘ Delete this book", key=f"af_delete_{sha}", disabled=any(j.running for k, j in _audio_registry().items() if k == f"file:{owner_id()}:{sha}"),
+        if st.button("🗑 Delete this book", key=f"af_delete_{sha}", disabled=any(j.running for k, j in _audio_registry().items() if k == f"file:{owner_id()}:{sha}"),
                      help="Remove the book and all its audio for good, then start a new one."):
             st.session_state["af_confirm_delete"] = sha
         if st.session_state.get("af_confirm_delete") == sha:
@@ -561,9 +613,9 @@ def _render_upload() -> None:
     running = bool(job and job.running)
     plan = _load_plan(folder)
     if plan is None:
-        st.caption(f"{name} Â· {len(data) / 1_048_576:.1f} MB")
-        if st.button("ðŸ“š Read my book", type="primary", width="stretch", key="af_read"):
-            bar = st.progress(0.0, text="Startingâ€¦")
+        st.caption(f"{name} · {len(data) / 1_048_576:.1f} MB")
+        if st.button("📚 Read my book", type="primary", width="stretch", key="af_read"):
+            bar = st.progress(0.0, text="Starting…")
 
             def progress(fraction: float, message: str) -> None:
                 bar.progress(min(max(fraction, 0.0), 1.0), text=message)
@@ -579,7 +631,7 @@ def _render_upload() -> None:
 
     info = plan.info
     st.success(
-        f"Read â€œ{plan.name}â€: {len(plan.sections)} sections, {plan.words:,} words"
+        f"Read “{plan.name}”: {len(plan.sections)} sections, {plan.words:,} words"
         + (f" ({plan.ocr_pages} scanned pages read with Nemotron vision)." if plan.ocr_pages else ".")
     )
     c1, c2 = st.columns(2)
@@ -599,8 +651,8 @@ def _render_upload() -> None:
         key=f"af_voice_{sha}_{genre}_{language}", disabled=running, help="Chosen for the genre; pick another voice any time.",
     )
     code = NVIDIA_LANGUAGES[language]
-    if st.button("â–¶ Hear this voice on your book", key=f"af_preview_{sha}", disabled=running):
-        with guarded("Playing the voice sample"), st.spinner("Preparing the sampleâ€¦"):
+    if st.button("▶ Hear this voice on your book", key=f"af_preview_{sha}", disabled=running):
+        with guarded("Playing the voice sample"), st.spinner("Preparing the sample…"):
             engine = NvidiaTTS(settings, voice=voice)
             pcm = engine.synthesize(_sample_text(plan), code)
             st.audio(_wav_bytes(pcm, int(engine.sample_rate)), format="audio/wav")
@@ -609,7 +661,7 @@ def _render_upload() -> None:
     credits = c5.checkbox("Add opening and closing credits (title and author)", value=True, key=f"af_credits_{sha}", disabled=running)
     has_extras = any(s.kind == "optional" for s in plan.sections)
     extras = c6.checkbox("Read the dedication and acknowledgements", value=True, key=f"af_extras_{sha}", disabled=running or not has_extras)
-    labels = {i: f"{s.label or 'Part ' + str(i + 1)}  Â·  {s.words:,} words" for i, s in enumerate(plan.sections)}
+    labels = {i: f"{s.label or 'Part ' + str(i + 1)}  ·  {s.words:,} words" for i, s in enumerate(plan.sections)}
     with st.expander(f"Sections to narrate ({len(plan.sections)})", expanded=False):
         selected = st.multiselect("Narrate these sections", list(labels), default=list(labels), format_func=labels.get, key=f"af_sel_{sha}", disabled=running)
     chosen = BookInfo(title=title.strip(), author=author.strip(), genre=genre, language=language, mood=info.mood, detected_by=info.detected_by)
@@ -623,7 +675,7 @@ def _render_upload() -> None:
     st.caption(f"The text is spoken in {parts:,} short parts ({settings.effective_workers} at a time). A whole book takes a while; progress is saved after every section.")
 
     have_audio = bool(existing_audio(folder / "audio"))
-    label = "ðŸŽ§ Continue / update audiobook" if have_audio else "ðŸŽ§ Create audiobook"
+    label = "🎧 Continue / update audiobook" if have_audio else "🎧 Create audiobook"
     if st.button(label, type="primary", width="stretch", disabled=running or not sections or not title.strip(), key=f"af_start_{sha}"):
         with guarded("Starting the audiobook"):
             plan.info = chosen
@@ -635,7 +687,7 @@ def _render_upload() -> None:
             st.rerun()
     if not title.strip():
         st.caption("Enter the book title to continue.")
-    if st.button("ðŸ”„ Read the book again", key=f"af_again_{sha}", disabled=running):
+    if st.button("🔄 Read the book again", key=f"af_again_{sha}", disabled=running):
         (folder / "plan.json").unlink(missing_ok=True)
         st.rerun()
 
@@ -645,4 +697,4 @@ def _render_upload() -> None:
             lambda: NvidiaTTS(settings, voice=voice), settings,
         )
     stem = "".join(ch if ch.isalnum() else "_" for ch in (title or "book")).strip("_")[:60] or "book"
-    _library_for(folder / "audio", stem, markers=True, title=title.strip(), author=author.strip())
+    _library_for(folder / "audio", stem, markers=True, title=title.strip(), author=author.strip(), language=code)

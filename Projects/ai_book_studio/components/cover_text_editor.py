@@ -50,7 +50,7 @@ def render_cover_text_editor(project: BookProject, version: int) -> None:
     round_no = st.session_state.get(_ROUND_KEY, 0)
 
     st.markdown("**Text on the front cover**")
-    st.caption("Keep each label on its own line. Subtitle and Author may be left empty. This changes the front cover only.")
+    st.caption("Keep each label on its own line. Any line may be left empty, for example when your cover artwork already has its own text. This changes the front cover only.")
     text = st.text_area(
         "Text on the front cover",
         _as_text(current),
@@ -61,23 +61,20 @@ def render_cover_text_editor(project: BookProject, version: int) -> None:
     save, cancel = st.columns(2)
     if save.button("💾 Save", type="primary", width="stretch", key="cover_text_save"):
         values = _from_text(text, current)
-        if not values["title"]:
-            st.error("The title cannot be empty.")
-        else:
-            with guarded("Updating the cover text"):
-                previous = dict(project.cover_text)
-                project.cover_text = values
-                pipeline = make_pipeline(project)
-                try:
-                    pipeline.recompose_cover()
-                except BaseException:
-                    project.cover_text = previous
-                    raise
-                pipeline.storage.save_project_meta(project)
-                st.session_state[_OPEN_KEY] = None
-                flash("The cover text was updated.", "success")
-                bump_content()
-                refresh()
+        with guarded("Updating the cover text"):  # every line may be empty when the cover artwork already carries its own lettering
+            previous = dict(project.cover_text)
+            project.cover_text = values
+            pipeline = make_pipeline(project)
+            try:
+                pipeline.recompose_cover()
+            except BaseException:
+                project.cover_text = previous
+                raise
+            pipeline.storage.save_project_meta(project)
+            st.session_state[_OPEN_KEY] = None
+            flash("The cover text was updated.", "success")
+            bump_content()
+            refresh()
     if cancel.button("✖ Cancel", width="stretch", key="cover_text_cancel"):
         st.session_state[_OPEN_KEY] = None
         refresh()

@@ -51,3 +51,13 @@ def test_cover_survives_a_missing_shaping_library(tmp_path, monkeypatch):
     monkeypatch.setattr(shaping, "hb", None)
     assert isinstance(load_text_font(40, "Tamil", True), PilTextFont)
     assert compose_cover(None, "கதை", "", "ஆசிரியர்", tmp_path / "cover.png", "Tamil").exists()
+
+
+def test_cover_with_empty_title_keeps_the_artwork_uncovered(tmp_path):
+    art = tmp_path / "art.png"
+    Image.new("RGB", (400, 600), (200, 30, 30)).save(art)
+    both = compose_cover(art, "", "", "", tmp_path / "none.png")
+    author_only = compose_cover(art, "", "", "Jane Doe", tmp_path / "author.png")
+    with Image.open(both) as a, Image.open(author_only) as b:
+        assert a.size == (1024, 1536) and a.getpixel((512, 40)) == (200, 30, 30)  # no title band over the top of the art
+        assert b.getpixel((512, 40)) == (200, 30, 30) and b.getpixel((512, 1500)) != (200, 30, 30)  # the author band is still drawn
