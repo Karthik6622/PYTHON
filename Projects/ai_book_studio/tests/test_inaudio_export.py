@@ -58,3 +58,18 @@ def test_lpf_from_existing_mp3s_untouched_with_cover(tmp_path):
         pub = json.loads(archive.read("publication.json"))
         assert archive.read("audio/001.mp3") == mp3.read_bytes()
         assert "cover.png" in archive.namelist() and pub["resources"][0]["rel"] == "cover" and "author" not in pub
+
+
+def test_existing_silence_is_trimmed_and_pauses_do_not_break_the_loudness(tmp_path):
+    rate = 24000
+    t = np.arange(rate) / rate
+    burst = np.sin(2 * np.pi * 180 * t) * 0.5
+    pcm = np.concatenate([np.zeros(rate * 3), burst, np.zeros(rate), burst, np.zeros(rate * 6)])  # 3 s of lead, a long pause, 6 s of tail
+    with wave.open(str(tmp_path / "01.wav"), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes((pcm * 32767).astype("<i2").tobytes())
+    (tmp_path / "manifest.json").write_text(json.dumps({"01": {"title": "One", "seconds": 12.0, "rate": rate}}), encoding="utf-8")
+    _, (check,) = build_inaudio_package(tmp_path, "T", "A")
+    assert check.ok and 0.5 <= check.lead_seconds <= 1.0 and 1.0 <= check.tail_seconds <= 5.0

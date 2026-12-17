@@ -41,10 +41,15 @@ class FileCheck:
     seconds: float
     rms_db: float
     peak_db: float
+    lead_seconds: float = LEAD_SECONDS
+    tail_seconds: float = TAIL_SECONDS
 
     @property
     def ok(self) -> bool:
-        return RMS_RANGE[0] <= self.rms_db <= RMS_RANGE[1] and self.peak_db < PEAK_LIMIT_DB and self.seconds <= MAX_SECONDS
+        return (
+            RMS_RANGE[0] <= self.rms_db <= RMS_RANGE[1] and self.peak_db < PEAK_LIMIT_DB and self.seconds <= MAX_SECONDS
+            and 0.5 <= self.lead_seconds <= 1.0 and 1.0 <= self.tail_seconds <= 5.0
+        )
 
 
 def _db(value: float) -> float:
@@ -69,10 +74,21 @@ def _load(path: Path) -> tuple[np.ndarray, int]:
     return np.asarray(decoded.samples, dtype=np.float32) / 32768.0, INAUDIO_RATE
 
 
-def _level(samples: np.ndarray) -> np.ndarray:
-    """Bring the narration to the target loudness without letting any peak reach -3 dB."""
-    active = samples[np.abs(samples) > 10 ** (-50 / 20)]  # measure the speech, not the pauses between words
-    rms = float(np.sqrt(np.mean(active**2))) if active.size else 0.0
+SILENCE_DB = -50.0  # below this a sample counts as silence when trimming the narration's own lead-in and tail
+
+
+def _trim(samples: np.ndarray, rate: int) -> np.ndarray:
+    """Cut the silence the recording already has at both ends (keeping 50 ms), so the room tone added later is the only silence there."""
+    loud = np.flatnonzero(np.abs(samples) > 10 ** (SILENCE_DB / 20))
+    if not loud.size:
+        return samples
+    keep = int(0.05 * rate)
+    return samples[max(int(loud[0]) - keep, 0): int(loud[-1]) + keep + 1]
+
+
+def _level(samples: np.ndarray, padding: int = 0) -> np.ndarray:
+    """Bring the whole file (pauses and the silence that will be added included, as INaudio measures it) to the target RMS, with no peak reaching -3 dB."""
+    rms = float(np.sqrt(np.sum(samples.astype(np.float64) ** 2) / (samples.size + padding))) if samples.size else 0.0
     peak = float(np.max(np.abs(samples))) if samples.size else 0.0
     if rms <= 0 or peak <= 0:
         return samples
@@ -137,16 +153,16 @@ def write_lpf(
                 progress((index - 1) / len(sections), f"Chapter {index} of {len(sections)}: {name}")
             samples, rate = _load(path)
             if optimize:
-                leveled = _level(samples)
-                full = np.concatenate([_room_tone(LEAD_SECONDS, rate, rng), leveled, _room_tone(TAIL_SECONDS, rate, rng)])
+                full = np.concatenate([_room_tone(LEAD_SECONDS, rate, rng), _level(_trim(samples, rate), int((LEAD_SECONDS + TAIL_SECONDS) * rate)), _room_tone(TAIL_SECONDS, rate, rng)])
                 data = _encode(full, rate)
             else:
-                leveled, full = samples, samples
+                full = samples
                 data = path.read_bytes() if path.suffix.lower() == ".mp3" else _encode(samples, rate)
-            active = leveled[np.abs(leveled) > 10 ** (-50 / 20)]
-            rms_db = _db(float(np.sqrt(np.mean(active**2)))) if active.size else -120.0
+            rms_db = _db(float(np.sqrt(np.mean(full.astype(np.float64) ** 2)))) if full.size else -120.0
+            loud = np.flatnonzero(np.abs(full) > 10 ** (-60 / 20))  # the -60 dB noise floor INaudio allows in the silent parts
+            lead, tail = (float(loud[0]) / rate, float(len(full) - 1 - loud[-1]) / rate) if loud.size else (0.0, 0.0)
             seconds = len(full) / rate
-            checks.append(FileCheck(f"{index:02d} - {_safe(name)}.mp3", seconds, rms_db, _db(float(np.max(np.abs(full))) if full.size else 0.0)))
+            checks.append(FileCheck(f"{index:02d} - {_safe(name)}.mp3", seconds, rms_db, _db(float(np.max(np.abs(full))) if full.size else 0.0), lead, tail))
             href = f"audio/{index:03d}.mp3"
             archive.writestr(zipfile.ZipInfo(href, (2020, 1, 1, 0, 0, 0)), data, compress_type=zipfile.ZIP_STORED)
             order.append({"type": "LinkedResource", "url": href, "encodingFormat": "audio/mpeg", "name": name, "duration": _iso_duration(seconds)})
@@ -159,6 +175,7 @@ def write_lpf(
             "inLanguage": (language or "en").replace("_", "-").split("-")[0].lower(),
             "duration": _iso_duration(sum(c.seconds for c in checks)),
             "dateModified": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "datePublished": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
             "readingOrder": order,
         }
         if author:

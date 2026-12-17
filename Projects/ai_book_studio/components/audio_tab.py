@@ -194,13 +194,19 @@ def _lpf_flow(key: str, filename: str, signature: str, build) -> None:
         st.session_state.pop(key, None)
         with guarded("Creating the LPF file"):
             with target.open("wb") as out:
-                build(out, lambda fraction, message: bar.progress(min(max(fraction, 0.0), 1.0), text=message))
-            st.session_state[key] = (signature, str(target))
+                checks = build(out, lambda fraction, message: bar.progress(min(max(fraction, 0.0), 1.0), text=message))
+            rows = [{"Chapter": c.name, "Length (min)": round(c.seconds / 60, 1), "RMS dB": round(c.rms_db, 1), "Peak dB": round(c.peak_db, 1),
+                     "Start silence s": round(c.lead_seconds, 2), "End silence s": round(c.tail_seconds, 2), "INaudio audio rules": "OK" if c.ok else "CHECK"} for c in checks]
+            st.session_state[key] = (signature, str(target), rows)
         bar.empty()
     ready = st.session_state.get(key)
     if ready and ready[0] == signature and Path(ready[1]).exists():
         size = Path(ready[1]).stat().st_size / 1_048_576
         st.success(f"Your LPF file is ready ({size:.0f} MB).")
+        if any(row["INaudio audio rules"] != "OK" for row in ready[2]):
+            st.warning("Some chapters are outside INaudio's audio rules (RMS -23 to -18 dB, peak below -3 dB, 0.5-1 s of silence at the start, 1-5 s at the end, at most 120 minutes). See the table.")
+        with st.expander("Audio check for every chapter"):
+            st.dataframe(ready[2], hide_index=True, width="stretch")
         st.download_button(
             f"⬇️ Download {filename}", data=lambda: Path(ready[1]).read_bytes(), file_name=filename, mime="application/lpf+zip",
             on_click="ignore", key=f"{key}_dl", width="stretch",
@@ -230,8 +236,8 @@ def _library_for(folder: Path, stem: str, markers: bool = False, title: str = ""
         )
     st.caption("The full file is joined at the moment you click, so on a long book the download starts after a short wait.")
     if mp3_available():
-        def build_book(out, progress) -> None:
-            write_lpf(out, [(item.title, item.path) for item in files], title, author, language, progress=progress)
+        def build_book(out, progress):
+            return write_lpf(out, [(item.title, item.path) for item in files], title, author, language, progress=progress)
 
         _lpf_flow("ab_lpf", f"{name}.lpf", repr((title, author, language, [(f.key, f.path.stat().st_mtime_ns) for f in files])), build_book)
         st.caption("The single file INaudio accepts: every section is levelled and given room tone to match its audio rules. INaudio removes AI-voice audiobooks unless a trusted partner submits them.")
@@ -352,7 +358,7 @@ def _render_lpf_maker() -> None:
         st.warning("Enter the book title. It is written into the LPF file and must match your cover and opening credits.")
         return
 
-    def build(out, progress) -> None:
+    def build(out, progress):
         with tempfile.TemporaryDirectory() as tmp:
             sections = []
             for i, f in enumerate(ordered, 1):
@@ -360,7 +366,7 @@ def _render_lpf_maker() -> None:
                 path.write_bytes(f.getvalue())
                 sections.append((_chapter_title(f.name), path))
             art = (cover.name, cover.getvalue()) if cover else None
-            write_lpf(out, sections, title.strip(), author.strip(), language.strip() or "en", narrator.strip(), optimize, art, progress)
+            return write_lpf(out, sections, title.strip(), author.strip(), language.strip() or "en", narrator.strip(), optimize, art, progress)
 
     signature = repr((title, author, language, narrator, optimize, cover.name if cover else "", [(f.name, f.size) for f in ordered]))
     _lpf_flow("lpf", f"{_safe_name(title)}.lpf", signature, build)
