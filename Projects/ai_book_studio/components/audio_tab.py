@@ -38,7 +38,7 @@ from services.audio_book import (
     voices_for,
     wav_to_mp3,
 )
-from services.inaudio_export import build_inaudio_package, build_lpf
+from services.inaudio_export import write_lpf
 from services.audio_sample import (
     SAMPLE_MAX_SECONDS,
     build_script,
@@ -179,10 +179,32 @@ def _full_mp3_bytes(folder: Path) -> bytes:
     return made.read_bytes() if made else b""
 
 
-def _inaudio_package_bytes(folder: Path, title: str, author: str, language: str = "en") -> bytes:
-    with guarded("Preparing the INaudio LPF file"):
-        return build_inaudio_package(folder, title, author, language)[0]
-    return b""
+
+
+
+def _lpf_flow(key: str, filename: str, signature: str, build) -> None:
+    """Build the LPF file on a button click with a progress bar (it can take minutes), then offer it for download.
+
+    A one-click download that builds the file while the browser waits never finishes on a long book, so the file is made first and saved to disk.
+    """
+    if st.button("🎼 Create the INaudio LPF file", key=f"{key}_make", type="primary", width="stretch"):
+        target = Path(tempfile.gettempdir()) / "ai_book_studio_lpf" / f"{abs(hash(key + signature))}_{filename}"
+        target.parent.mkdir(exist_ok=True)
+        bar = st.progress(0.0, text="Starting...")
+        st.session_state.pop(key, None)
+        with guarded("Creating the LPF file"):
+            with target.open("wb") as out:
+                build(out, lambda fraction, message: bar.progress(min(max(fraction, 0.0), 1.0), text=message))
+            st.session_state[key] = (signature, str(target))
+        bar.empty()
+    ready = st.session_state.get(key)
+    if ready and ready[0] == signature and Path(ready[1]).exists():
+        size = Path(ready[1]).stat().st_size / 1_048_576
+        st.success(f"Your LPF file is ready ({size:.0f} MB).")
+        st.download_button(
+            f"⬇️ Download {filename}", data=lambda: Path(ready[1]).read_bytes(), file_name=filename, mime="application/lpf+zip",
+            on_click="ignore", key=f"{key}_dl", width="stretch",
+        )
 
 
 def _library_for(folder: Path, stem: str, markers: bool = False, title: str = "", author: str = "", language: str = "en") -> None:
@@ -208,10 +230,10 @@ def _library_for(folder: Path, stem: str, markers: bool = False, title: str = ""
         )
     st.caption("The full file is joined at the moment you click, so on a long book the download starts after a short wait.")
     if mp3_available():
-        st.download_button(
-            "⬇️ INaudio LPF file (.lpf)", data=lambda: _inaudio_package_bytes(folder, title, author, language),
-            file_name=f"{name}.lpf", mime="application/lpf+zip", on_click="ignore", key="ab_dl_inaudio", width="stretch",
-        )
+        def build_book(out, progress) -> None:
+            write_lpf(out, [(item.title, item.path) for item in files], title, author, language, progress=progress)
+
+        _lpf_flow("ab_lpf", f"{name}.lpf", repr((title, author, language, [(f.key, f.path.stat().st_mtime_ns) for f in files])), build_book)
         st.caption("The single file INaudio accepts: every section is levelled and given room tone to match its audio rules. INaudio removes AI-voice audiobooks unless a trusted partner submits them.")
     if markers:
         st.download_button("⬇️ Chapter list with start times (TXT)", chapter_markers(files), file_name=f"{name}_chapters.txt", mime="text/plain", on_click="ignore", key="ab_dl_markers")
@@ -330,22 +352,19 @@ def _render_lpf_maker() -> None:
         st.warning("Enter the book title. It is written into the LPF file and must match your cover and opening credits.")
         return
 
-    def make() -> bytes:
-        with guarded("Creating the LPF file"), tempfile.TemporaryDirectory() as tmp:
+    def build(out, progress) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
             sections = []
             for i, f in enumerate(ordered, 1):
                 path = Path(tmp) / f"{i:03d}.mp3"
                 path.write_bytes(f.getvalue())
                 sections.append((_chapter_title(f.name), path))
             art = (cover.name, cover.getvalue()) if cover else None
-            return build_lpf(sections, title.strip(), author.strip(), language.strip() or "en", narrator.strip(), optimize, art)[0]
-        return b""
+            write_lpf(out, sections, title.strip(), author.strip(), language.strip() or "en", narrator.strip(), optimize, art, progress)
 
-    st.download_button(
-        "⬇️ Create and download the LPF file", data=make, file_name=f"{_safe_name(title)}.lpf", mime="application/lpf+zip",
-        type="primary", on_click="ignore", key="lpf_download", width="stretch",
-    )
-    st.caption("The file is built when you click, so a long book takes a short while. INaudio removes AI-voice audiobooks unless a trusted partner submits them.")
+    signature = repr((title, author, language, narrator, optimize, cover.name if cover else "", [(f.name, f.size) for f in ordered]))
+    _lpf_flow("lpf", f"{_safe_name(title)}.lpf", signature, build)
+    st.caption("INaudio removes AI-voice audiobooks unless a trusted partner submits them.")
 
 
 def render() -> None:

@@ -13,9 +13,11 @@ import math
 import uuid
 import wave
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import IO
 
 import numpy as np
 
@@ -90,7 +92,7 @@ def _encode(samples: np.ndarray, rate: int) -> bytes:
     encoder.set_in_sample_rate(rate)
     encoder.set_out_sample_rate(INAUDIO_RATE)
     encoder.set_channels(1)
-    encoder.set_quality(2)
+    encoder.set_quality(7)  # fast; at a fixed 192 kbps the audible difference from the slow setting is negligible for speech
     pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2").tobytes()
     return bytes(encoder.encode(pcm)) + bytes(encoder.flush())
 
@@ -108,20 +110,31 @@ def build_lpf(
     sections: list[tuple[str, Path]], title: str, author: str, language: str = "en", narrator: str = "", optimize: bool = True,
     cover: tuple[str, bytes] | None = None,
 ) -> tuple[bytes, list[FileCheck]]:
-    """A W3C Audiobook in the Lightweight Packaging Format (``.lpf``, ``application/lpf+zip``), the package INaudio accepts.
+    """The LPF file as bytes (see ``write_lpf``)."""
+    buffer = io.BytesIO()
+    checks = write_lpf(buffer, sections, title, author, language, narrator, optimize, cover)
+    return buffer.getvalue(), checks
+
+
+def write_lpf(
+    out: IO[bytes], sections: list[tuple[str, Path]], title: str, author: str, language: str = "en", narrator: str = "", optimize: bool = True,
+    cover: tuple[str, bytes] | None = None, progress: Callable[[float, str], None] | None = None,
+) -> list[FileCheck]:
+    """Write a W3C Audiobook in the Lightweight Packaging Format (``.lpf``, ``application/lpf+zip``), the package INaudio accepts, to ``out``.
 
     The ZIP has ``publication.json`` (the audiobook manifest, with the title, author and every chapter in reading order) at its root, and the
     MP3 files under ``audio/``, stored without compression as the specification asks. With ``optimize`` each chapter is levelled, given room
-    tone and re-encoded at INaudio's 192 kbps / 44.1 kHz; without it the MP3 files go in untouched.
+    tone and re-encoded at INaudio's 192 kbps / 44.1 kHz; without it the MP3 files go in untouched. ``progress(fraction, message)`` reports each chapter.
     """
     if not sections:
         raise AudioError("There is no audio to put in the LPF file.")
     rng = np.random.default_rng(1)
     checks: list[FileCheck] = []
     order: list[dict] = []
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
+    with zipfile.ZipFile(out, "w") as archive:
         for index, (name, path) in enumerate(sections, 1):
+            if progress:
+                progress((index - 1) / len(sections), f"Chapter {index} of {len(sections)}: {name}")
             samples, rate = _load(path)
             if optimize:
                 leveled = _level(samples)
@@ -159,7 +172,9 @@ def build_lpf(
             archive.writestr(zipfile.ZipInfo(href, (2020, 1, 1, 0, 0, 0)), cover_bytes, compress_type=zipfile.ZIP_STORED)
             manifest["resources"] = [{"type": "LinkedResource", "url": href, "encodingFormat": {"jpg": "image/jpeg", "png": "image/png"}.get(extension, "image/jpeg"), "rel": "cover"}]
         archive.writestr(zipfile.ZipInfo("publication.json", (2020, 1, 1, 0, 0, 0)), json.dumps(manifest, indent=2, ensure_ascii=False), compress_type=zipfile.ZIP_DEFLATED)
-    return buffer.getvalue(), checks
+    if progress:
+        progress(1.0, "Done")
+    return checks
 
 
 def build_inaudio_package(folder: Path, title: str, author: str, language: str = "en") -> tuple[bytes, list[FileCheck]]:
