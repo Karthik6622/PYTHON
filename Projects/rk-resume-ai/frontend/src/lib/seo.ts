@@ -1,8 +1,8 @@
 /** Single source for the public site's name, URL and the static SEO landing pages (used by layout, sitemap, robots and the pages themselves). */
 export const SITE_URL = "https://resumenovaai.pages.dev";
 export const SITE_NAME = "ResumeNova AI";
-export const HOME_TITLE = "ResumeNova AI | Free ATS Resume Checker & AI Resume Builder";
-export const HOME_DESC = "Improve your resume with ResumeNova AI. Check ATS compatibility, build professional resumes, get AI-powered suggestions, and prepare for job interviews.";
+export const HOME_TITLE = "ResumeNova AI | Free ATS Checker, Resume Builder & Interview Prep";
+export const HOME_DESC = "ResumeNova AI (resumenovaai): free ATS checker and resume score analyzer, AI resume builder and AI interview preparation with mock interview questions. Get hired faster.";
 export const SHARE_DESC = "Check your ATS resume score, improve your resume with AI, build professional resumes, and prepare for interviews with ResumeNova AI.";
 export const OG_IMAGE = "/og-image.png";
 

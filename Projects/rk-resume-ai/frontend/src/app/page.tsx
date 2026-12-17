@@ -49,7 +49,7 @@ const SITE = abs("/");
 const ldJson = {
   "@context": "https://schema.org",
   "@graph": [
-    { "@type": "WebSite", "@id": SITE + "#website", url: SITE, name: SITE_NAME, alternateName: ["ResumeNova", "Resume Nova AI"], description: HOME_DESC, inLanguage: "en", publisher: { "@id": SITE + "#org" } },
+    { "@type": "WebSite", "@id": SITE + "#website", url: SITE, name: SITE_NAME, alternateName: ["ResumeNova", "Resume Nova AI", "ResumeNovaAI", "resumenovaai"], description: HOME_DESC, inLanguage: "en", publisher: { "@id": SITE + "#org" } },
     { "@type": "Organization", "@id": SITE + "#org", name: SITE_NAME, url: SITE, logo: { "@type": "ImageObject", url: abs("/icon-512.png"), width: 512, height: 512 } },
     { "@type": "WebApplication", "@id": SITE + "#app", name: SITE_NAME, url: SITE, applicationCategory: "BusinessApplication", operatingSystem: "Any", description: "AI-powered ATS resume checker, resume builder, job finder and interview preparation tool.", isAccessibleForFree: true, publisher: { "@id": SITE + "#org" }, offers: { "@type": "Offer", price: "0", priceCurrency: "USD" } },
     { "@type": "FAQPage", mainEntity: faqs.slice(0, 7).map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) },

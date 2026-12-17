@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   title: HOME_TITLE,
   description: HOME_DESC,
   applicationName: SITE_NAME,
-  keywords: ["ATS resume checker", "AI resume builder", "resume score checker", "resume analyzer", "ATS friendly resume", "AI interview preparation", "interview questions generator", "resume optimization"],
+  keywords: ["resumenovaai", "ResumeNovaAI", "ResumeNova AI", "ATS checker", "ATS resume checker", "AI resume builder", "resume score checker", "resume analyzer", "ATS friendly resume", "interview preparation", "AI interview preparation", "interview questions generator", "mock interview", "resume optimization"],
   authors: [{ name: SITE_NAME }],
   creator: SITE_NAME,
   publisher: SITE_NAME,
