@@ -129,15 +129,66 @@ def test_the_audiobook_follows_the_ebook_layout():
     plan = prepare_audiobook("last_lighthouse.pdf", make_ebook_pdf(), FakeLLM(HORROR))
     parts = build_audio_sections(plan.info, plan.sections)
     titles = [p.title for p in parts]
-    assert titles == ["Opening credits", "Chapter 1: The Storm", "Chapter 2: The Keeper", "Chapter 3: The Tide", "Acknowledgements", "Closing credits"]
+    assert titles == ["Opening credits", "Chapter 1: The Storm", "Chapter 2: The Keeper", "Chapter 3: The Tide", "Closing credits"]  # strict: no acknowledgements
     assert parts[0].text == "The Last Lighthouse.\n\nWritten by Mara Quinn."
     assert parts[1].text.startswith("Chapter 1. The Storm.\n\n")
     assert parts[-1].text == "This has been The Last Lighthouse by Mara Quinn. Thank you for listening."
     assert [p.key for p in parts] == sorted(p.key for p in parts)
+    loose = build_audio_sections(plan.info, plan.sections, extras=True)
+    assert [p.title for p in loose][-2:] == ["Acknowledgements", "Closing credits"]
     plain = build_audio_sections(plan.info, plan.sections, credits=False, extras=False)
     assert [p.title for p in plain] == ["Chapter 1: The Storm", "Chapter 2: The Keeper", "Chapter 3: The Tide"]
     some = build_audio_sections(plan.info, plan.sections, selected=[1], credits=False)
     assert [p.title for p in some] == ["Chapter 2: The Keeper"]
+
+
+def _book(*blocks: str) -> list[str]:
+    return "\n".join(blocks).split("\n")
+
+
+def _chapter_text(n: int, title: str, words: int = 120) -> str:
+    return f"Chapter {n}: {title}\n\n" + "\n\n".join(f"Paragraph {i} of {title} tells the story in plain sentences about people and their days. " * 2 for i in range(words // 30))
+
+
+def test_a_recap_of_earlier_chapters_after_the_last_one_is_not_made_into_new_chapters():
+    from services.audio_from_file import parse_sections
+
+    recap = "Chapter 1: Lesson 1\n\nA short reminder of the first lesson in two lines.\n\nChapter 3: Lesson 3\n\nA short reminder of the third lesson."
+    lines = _book("Introduction", "Why this book exists, told in a few plain sentences that a reader will enjoy hearing aloud. " * 6, "",
+                  *[_chapter_text(n, f"Lesson {n}") for n in range(1, 6)], "", "Conclusion", "Final thoughts for the reader who has reached the end of the book. " * 6, "", recap)  # fmt: skip
+    sections = parse_sections(lines)
+    chapters = [s.label for s in sections if s.kind == "chapter"]
+    assert chapters == [f"Chapter {n}: Lesson {n}" for n in range(1, 6)]
+    assert [s.label for s in sections if s.kind == "front"] == ["Introduction"]
+
+
+def test_an_introduction_heading_inside_the_book_is_text_not_a_new_section():
+    from services.audio_from_file import parse_sections
+
+    body = _chapter_text(2, "Second", 180).replace("Paragraph 3", "Introduction\n\nParagraph 3", 1)
+    lines = _book(_chapter_text(1, "First"), "", body, "", _chapter_text(3, "Third"))
+    sections = parse_sections(lines)
+    assert [s.label for s in sections] == ["Chapter 1: First", "Chapter 2: Second", "Chapter 3: Third"]
+    assert "Introduction" not in sections[1].text.split("\n\n")  # the stray heading line is not narrated
+
+
+def test_a_strict_audiobook_has_only_credits_introduction_and_chapters_and_parts_join_the_next_chapter():
+    from services.audio_from_file import BookSection
+
+    sections = [
+        BookSection("optional", "Dedication.", "For my family. " * 30, "Dedication"),
+        BookSection("front", "Preface.", "Why I wrote it. " * 30, "Preface"),
+        BookSection("front", "Introduction.", "Welcome to the book. " * 30, "Introduction"),
+        BookSection("chapter", "Part 1.", "", "Part 1", True),
+        BookSection("chapter", "Chapter 1. Start.", "The first chapter text goes here. " * 30, "Chapter 1: Start"),
+        BookSection("back", "Conclusion.", "Closing thoughts. " * 30, "Conclusion"),
+    ]
+    info = BookInfo("T", "A", "Horror", "English", "", "ai")
+    titles = [s.title for s in build_audio_sections(info, sections)]
+    assert titles == ["Opening credits", "Introduction", "Chapter 1: Start", "Closing credits"]
+    chapter = build_audio_sections(info, sections)[2]
+    assert chapter.text.startswith("Part 1. Chapter 1. Start.\n\n")
+    assert "Conclusion" in [s.title for s in build_audio_sections(info, sections, extras=True)]
 
 
 def test_genre_is_detected_by_the_model_and_gets_a_matching_voice():

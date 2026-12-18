@@ -37,7 +37,10 @@ from services.audio_book import (
     split_for_speech,
     voices_for,
     wav_to_mp3,
+    write_chapter_zip,
+    set_current_keys,
 )
+from services.speech_text import load_fixes, save_fixes
 from services.inaudio_export import write_lpf
 from services.audio_sample import (
     DEFAULT_SAMPLE_MINUTES,
@@ -61,6 +64,7 @@ from services.audio_from_file import (
     AudioBookPlan,
     BookInfo,
     build_audio_sections,
+    is_core,
     prepare_audiobook,
     speakable_text,
     voice_for_genre,
@@ -216,6 +220,36 @@ def _lpf_flow(key: str, filename: str, signature: str, build) -> None:
         )
 
 
+def _zip_flow(key: str, filename: str, signature: str, files: list) -> None:
+    """All chapters as separate numbered files in one ZIP: made on click with a progress bar, then offered for download."""
+    if st.button("📦 Prepare every chapter as a separate file", key=f"{key}_make", width="stretch"):
+        target = Path(tempfile.gettempdir()) / "ai_book_studio_lpf" / f"{abs(hash(key + signature))}_{filename}"
+        target.parent.mkdir(exist_ok=True)
+        bar = st.progress(0.0, text="Starting...")
+        st.session_state.pop(key, None)
+        with guarded("Preparing the chapter files"):
+            with target.open("wb") as out:
+                write_chapter_zip(out, files, lambda fraction, message: bar.progress(min(max(fraction, 0.0), 1.0), text=message))
+            st.session_state[key] = (signature, str(target))
+        bar.empty()
+    ready = st.session_state.get(key)
+    if ready and ready[0] == signature and Path(ready[1]).exists():
+        size = Path(ready[1]).stat().st_size / 1_048_576
+        st.success(f"{len(files)} chapter files are ready ({size:.0f} MB).")
+        st.download_button(
+            f"⬇️ Download all chapters ({filename})", data=lambda: Path(ready[1]).read_bytes(), file_name=filename, mime="application/zip",
+            on_click="ignore", key=f"{key}_dl", type="primary", width="stretch",
+        )
+
+
+def _fixes_box() -> None:
+    with st.expander("A word is said wrongly? Teach the narrator"):
+        st.caption("One per line, as  word = how to say it  (for example: project = prah-jekt). Applies to audio made from now on.")
+        text = st.text_area("Words", value="\n".join(f"{w} = {s}" for w, s in load_fixes().items()), key="ab_fixes", label_visibility="collapsed")
+        if st.button("Save the word list", key="ab_fixes_save"):
+            st.success(f"Saved {save_fixes(text)} words.")
+
+
 def _library_for(folder: Path, stem: str, markers: bool = False, title: str = "", author: str = "", language: str = "en") -> None:
     files = existing_audio(folder)
     if not files:
@@ -238,6 +272,7 @@ def _library_for(folder: Path, stem: str, markers: bool = False, title: str = ""
             type="secondary" if mp3 else "primary", on_click="ignore", key="ab_dl_full", width="stretch",
         )
     st.caption("The full file is joined at the moment you click, so on a long book the download starts after a short wait.")
+    _zip_flow("ab_zip", f"{name}_chapters.zip", repr([(f.key, f.path.stat().st_mtime_ns) for f in files]), files)
     if mp3_available():
         def build_book(out, progress):
             return write_lpf(out, [(item.title, item.path) for item in files], title, author, language, progress=progress)
@@ -264,6 +299,7 @@ def _library_for(folder: Path, stem: str, markers: bool = False, title: str = ""
     if is_wav:
         c2.download_button("⬇️ This section (WAV)", data=lambda p=chosen.path: _wav_bytes_of(p), file_name=f"{label}.wav", mime="audio/wav",
                            on_click="ignore", key=f"ab_dl_{chosen.key}", width="stretch")
+    _fixes_box()
 
 
 def _sample_card(
@@ -452,6 +488,8 @@ def _render_written_book(project: BookProject | None) -> None:
     include_front = c1.checkbox("Read the dedication, preface and introduction", value=True, key="au_front", disabled=running)
     include_back = c2.checkbox("Read the conclusion", value=True, key="au_back", disabled=running)
     sections = build_sections(project, include_front, include_back)
+    if sections and not running:
+        set_current_keys(_folder(project), [s.key for s in sections])
     words = sum(count_words(section.text) for section in sections)
     limit = 450 if settings.active_provider == "nvidia" else 800
     parts = sum(len(split_for_speech(section.text, limit)) for section in sections)
@@ -693,12 +731,15 @@ def _render_upload() -> None:
     c5, c6 = st.columns(2)
     credits = c5.checkbox("Add opening and closing credits (title and author)", value=True, key=f"af_credits_{sha}", disabled=running)
     has_extras = any(s.kind == "optional" for s in plan.sections)
-    extras = c6.checkbox("Read the dedication and acknowledgements", value=True, key=f"af_extras_{sha}", disabled=running or not has_extras)
+    extras = c6.checkbox("Also read other sections (preface, foreword, conclusion, dedication, appendices…)", value=False, key=f"af_extras_{sha}", disabled=running or not has_extras)
     labels = {i: f"{s.label or 'Part ' + str(i + 1)}  ·  {s.words:,} words" for i, s in enumerate(plan.sections)}
+    core = [i for i, s in enumerate(plan.sections) if is_core(s)]
     with st.expander(f"Sections to narrate ({len(plan.sections)})", expanded=False):
-        selected = st.multiselect("Narrate these sections", list(labels), default=list(labels), format_func=labels.get, key=f"af_sel_{sha}", disabled=running)
+        selected = st.multiselect("Narrate these sections", list(labels), default=core, format_func=labels.get, key=f"af_sel_{sha}", disabled=running)
     chosen = BookInfo(title=title.strip(), author=author.strip(), genre=genre, language=language, mood=info.mood, detected_by=info.detected_by)
     sections = build_audio_sections(chosen, plan.sections, selected, credits, extras) if selected else []
+    if sections and not running:
+        set_current_keys(folder / "audio", [s.key for s in sections])  # audio of older plans is hidden at once
     words = sum(count_words(section.text) for section in sections)
     parts = sum(len(split_for_speech(section.text, NVIDIA_MAX_CHARS)) for section in sections)
     m1, m2, m3 = st.columns(3)

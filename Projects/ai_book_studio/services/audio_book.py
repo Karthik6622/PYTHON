@@ -30,6 +30,7 @@ import requests
 from config import NVIDIA_TTS_SAMPLE_RATE, POLLINATIONS_TTS_URL, TTS_SAMPLE_RATE, TTSSettings
 from models.book_models import BookProject
 from services.keep_awake import keep_awake
+from services.speech_text import prepare
 from utils.retry_utils import AIBookError, call_with_retries, redact
 from utils.text_utils import chapter_label, label
 
@@ -134,9 +135,9 @@ def _break_long(sentence: str, limit: int) -> list[str]:
 
 
 def split_for_speech(text: str, limit: int = MAX_CHARS) -> list[str]:
-    """Cut text into pieces of at most ``limit`` characters, at paragraph and sentence boundaries."""
+    """Cut text into pieces of at most ``limit`` characters, at paragraph and sentence boundaries. The text is hardened for the voice first."""
     chunks: list[str] = []
-    for paragraph in re.split(r"\n\s*\n", text):
+    for paragraph in re.split(r"\n\s*\n", prepare(text)):
         lines = []
         for line in paragraph.splitlines():
             line = " ".join(line.split())
@@ -619,12 +620,40 @@ def _read_manifest(folder: Path) -> dict:
         return {}
 
 
+def _current_path(folder: Path) -> Path:
+    return folder / "current.json"
+
+
+def set_current_keys(folder: Path, keys: list[str]) -> None:
+    """Remember which sections belong to the book as it is planned NOW. Audio of older plans (sections that were removed, renumbered or
+    re-read from the file) stays on disk but is never listed, joined, packaged or downloaded."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = _current_path(folder)
+    try:
+        if json.loads(path.read_text(encoding="utf-8")).get("keys") == keys:
+            return
+    except (OSError, ValueError, AttributeError):
+        pass
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps({"keys": keys}), encoding="utf-8")
+    temp.replace(path)
+
+
+def _current_keys(folder: Path) -> list[str] | None:
+    try:
+        keys = json.loads(_current_path(folder).read_text(encoding="utf-8")).get("keys")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return [str(k) for k in keys] if isinstance(keys, list) else None
+
+
 def existing_audio(folder: Path) -> list[AudioFile]:
-    """Narrated sections that are saved on disk, in reading order."""
+    """Narrated sections of the current plan that are saved on disk, in reading order."""
     manifest = _read_manifest(folder)
+    current = _current_keys(folder)
     found = []
     for key, entry in sorted(manifest.items(), key=lambda item: item[0]):
-        if not isinstance(entry, dict):
+        if not isinstance(entry, dict) or (current is not None and key not in current):
             continue
         for path in (folder / f"{key}.wav", folder / f"{key}.mp3"):  # the MP3 alone is what comes back from the cloud copy
             if path.exists() and path.stat().st_size > 0:
@@ -716,6 +745,7 @@ class AudiobookBuilder:
     def build(self, progress: Callable[[float, str], None], should_stop: Callable[[], bool]) -> AudioSummary:
         """Narrate every section. One pool works through the pieces of ALL sections in reading order, so it is never idle at the end of a chapter."""
         self.folder.mkdir(parents=True, exist_ok=True)
+        set_current_keys(self.folder, [section.key for section in self.sections])
         limit = int(getattr(self.engine, "max_chars", MAX_CHARS))
         plan = [(section, split_for_speech(section.text, limit)) for section in self.sections]
         total = max(sum(len(chunks) for _, chunks in plan), 1)
@@ -1039,6 +1069,27 @@ def wav_to_mp3(wav_path: Path) -> Path | None:
     if target.exists() and target.stat().st_size > 0 and target.stat().st_mtime >= wav_path.stat().st_mtime and mp3_meets_spec(target):
         return target
     return _encode_wavs([wav_path], target)
+
+
+def write_chapter_zip(out, files: list[AudioFile], progress: Callable[[float, str], None] | None = None) -> int:
+    """Every section as its own numbered file ("01 - Title.mp3") in one uncompressed ZIP. MP3 where it can be made, else the WAV."""
+    import zipfile
+
+    used: set[str] = set()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as archive:
+        for index, item in enumerate(files, 1):
+            if progress:
+                progress((index - 1) / max(len(files), 1), f"Preparing {index} of {len(files)}: {item.title}")
+            source = (wav_to_mp3(item.path) if mp3_available() else None) or item.path
+            safe = re.sub(r'[\\/:*?"<>|\r\n]+', "", item.title).strip()[:80] or "section"
+            name = f"{index:02d} - {safe}{source.suffix.lower()}"
+            while name in used:
+                name = f"{index:02d} - {safe} ({len(used)}){source.suffix.lower()}"
+            used.add(name)
+            archive.write(source, name)
+    if progress:
+        progress(1.0, "Done")
+    return len(files)
 
 
 def merge_mp3(folder: Path, pause_seconds: float = 1.0) -> Path | None:

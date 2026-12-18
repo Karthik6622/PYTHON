@@ -415,6 +415,7 @@ def parse_sections(lines: list[str], docx_headings: set[str] | None = None) -> l
     chapter_hits = sum(1 for line in lines if len(line.strip()) <= 90 and _chapter_match(line))
     bare_ok = chapter_hits < 2 and sum(1 for line in lines if _BARE_NUMBER.match(line.strip())) >= 3
     docx_ok = chapter_hits < 2 and len(docx_headings) >= 2
+    first_chapter = next((i for i, line in enumerate(lines) if len(line.strip()) <= 90 and _chapter_match(line)), len(lines))
 
     def heading_at(index: int) -> tuple[str, str, int] | None:
         """(kind, raw heading, extra lines used by a title on the next line) when line ``index`` is a heading."""
@@ -430,6 +431,8 @@ def parse_sections(lines: list[str], docx_headings: set[str] | None = None) -> l
             return kind, line, 0
         if (match := _NAMED.match(line)) is not None:
             kind = _kind_of_named(match.group(1))
+            if kind == "front" and chapter_hits >= 2 and index > first_chapter:
+                return "stray", line, 0  # an "Introduction" or "Preface" heading after the chapters began is a sub-heading, never a new section
             if kind == "skip" and 0.1 < index / max(len(lines), 1) < 0.7:
                 return None  # "Notes" or "Index" in the middle of a book is an ordinary sub-heading, not back matter
             return kind, line, 0
@@ -444,6 +447,9 @@ def parse_sections(lines: list[str], docx_headings: set[str] | None = None) -> l
     i = 0
     while i < len(lines):
         found = heading_at(i)
+        if found and found[0] == "stray":
+            i += 1  # the heading line itself is not read out
+            continue
         if found:
             blocks.append((kind, head, title, body))
             kind, head, body = found[0], lines[i].strip(), []
@@ -477,6 +483,7 @@ def parse_sections(lines: list[str], docx_headings: set[str] | None = None) -> l
             continue
         keep.append(section)
     sections = keep
+    sections = drop_repeats(sections)
     if not any(s.kind == "chapter" and not s.is_part for s in sections) and not any(s.kind in ("front", "back") for s in sections):
         sections = _parts_from(pre_text or "\n\n".join(s.text for s in sections))
     elif pre_text and count_words(pre_text) > 800 and not sections:
@@ -484,6 +491,47 @@ def parse_sections(lines: list[str], docx_headings: set[str] | None = None) -> l
     if sections:
         sections[-1].text = re.sub(r"(?:\n\n)?(?:the end|end)\.?\s*$", "", sections[-1].text, flags=re.I).strip()
     return sections
+
+
+_WORD_NUMBERS = {w: n for n, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split())}
+
+
+def _chapter_number(label: str) -> int | None:
+    """The number in a label such as "Chapter 12: Title" or "Chapter Twelve" (``None`` when there is none to read)."""
+    match = re.match(r"^(?:chapter|part|book)\s+(\d{1,3}|[a-z-]+)\b", label.strip(), re.I)
+    if not match:
+        return None
+    token = match.group(1).lower()
+    return int(token) if token.isdigit() else _WORD_NUMBERS.get(token)
+
+
+def drop_repeats(sections: list[BookSection]) -> list[BookSection]:
+    """A chapter number appears once. When a book repeats one (a recap list, a preview of the chapters, a chapter quoted at the end) only
+    the occurrence with the most text is kept, so a 30-second stub of "Chapter 1" never ends up after Chapter 26. Numbering starts again
+    after each "Part", and only the first Introduction is kept."""
+    scope, best = 0, {}
+    scopes: list[int] = []
+    for index, section in enumerate(sections):
+        if section.is_part:
+            scope += 1
+        scopes.append(scope)
+        number = None if section.is_part or section.kind != "chapter" else _chapter_number(section.label)
+        if number is not None:
+            key = (scope, number)
+            if key not in best or section.words > sections[best[key]].words:
+                best[key] = index
+    kept, seen_intro = [], False
+    for index, section in enumerate(sections):
+        number = None if section.is_part or section.kind != "chapter" else _chapter_number(section.label)
+        if number is not None and best.get((scopes[index], number)) != index:
+            continue
+        if section.kind == "front" and section.label.lower().startswith("introduction"):
+            if seen_intro:
+                continue
+            seen_intro = True
+        kept.append(section)
+    return kept
 
 
 def _parts_from(text: str) -> list[BookSection]:
@@ -712,10 +760,23 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")[:28] or "section"
 
 
+def is_core(section: BookSection) -> bool:
+    """What a strict audiobook narrates: the chapters and the introduction. Everything else (dedication, preface, foreword, conclusion,
+    acknowledgements, appendices, notes, other headings) is read only when asked for."""
+    if section.kind == "chapter":
+        return True
+    return section.kind == "front" and section.label.lower().startswith("introduction")
+
+
+PART_ONLY_WORDS = 60  # a "Part One" heading with less text than this is announced at the start of the next chapter, not made a file of its own
+
+
 def build_audio_sections(
-    info: BookInfo, sections: list[BookSection], selected: list[int] | None = None, credits: bool = True, extras: bool = True
+    info: BookInfo, sections: list[BookSection], selected: list[int] | None = None, credits: bool = True, extras: bool = False
 ) -> list[AudioSection]:
-    """The parts that are narrated, in order: opening credits, front matter, chapters, back matter, closing credits."""
+    """The parts that are narrated, in order: opening credits, the introduction, the chapters, closing credits.
+
+    ``extras`` also adds the other parts of the book (preface, foreword, dedication, conclusion and so on)."""
     written, closing, by = _CREDITS.get(info.language, _CREDITS["English"])
     out: list[AudioSection] = []
 
@@ -727,15 +788,21 @@ def build_audio_sections(
     title = info.title.strip()
     if credits and title:
         add("opening", "Opening credits", f"{title}.\n\n{written.format(author=info.author)}" if info.author else f"{title}.")
+    carry = ""
     for index, section in enumerate(sections):
         if selected is not None and index not in selected:
             continue
-        if section.kind == "optional" and not extras:
+        if not extras and not is_core(section):
             continue
         body = speakable_text(section.text)
+        if section.is_part and count_words(body) < PART_ONLY_WORDS:
+            carry = " ".join(part for part in (carry, section.heading) if part)
+            continue
         if not body:
             continue
-        spoken = f"{section.heading}\n\n{body}" if section.heading else body
+        heading = " ".join(part for part in (carry, section.heading) if part)
+        carry = ""
+        spoken = f"{heading}\n\n{body}" if heading else body
         add(section.label or section.kind, section.label or f"Part {index + 1}", spoken)
     if credits and title and out:
         add("closing", "Closing credits", closing.format(title=title, by=by.format(author=info.author) if info.author else ""))
