@@ -40,12 +40,15 @@ from services.audio_book import (
 )
 from services.inaudio_export import write_lpf
 from services.audio_sample import (
-    SAMPLE_MAX_SECONDS,
+    DEFAULT_SAMPLE_MINUTES,
+    SAMPLE_MINUTES,
     build_script,
     default_source,
     excerpt_from,
+    prose_only,
     render_sample,
     sample_candidates,
+    sample_plan,
     saved_sample,
     write_teaser,
 )
@@ -268,10 +271,15 @@ def _sample_card(
     sections: list, engine_factory, settings,
 ) -> None:
     """The listening sample shoppers hear before buying: title and author, a short hook, the real opening of the book, a closing line."""
-    st.markdown("##### 🎧 Listening sample (under 6 minutes)")
+    st.markdown("##### 🎧 Listening sample")
+    minutes = st.selectbox(
+        "Sample length", list(SAMPLE_MINUTES), index=list(SAMPLE_MINUTES).index(DEFAULT_SAMPLE_MINUTES),
+        format_func=lambda m: f"{m} minute" + ("s" if m > 1 else ""), key=f"{key}_minutes",
+    )
+    limit, target_words = sample_plan(minutes)
     st.caption(
         "Most people decide to buy after hearing a sample. It plays the title and author, a short spoken hook, the real opening of your book "
-        f"and a closing line, and it is always under {SAMPLE_MAX_SECONDS // 60} minutes {SAMPLE_MAX_SECONDS % 60:02d} seconds."
+        f"(without the chapter heading) and a closing line, and it is always shorter than {minutes} minute{'s' if minutes > 1 else ''}."
     )
     options = sample_candidates(sections)
     if not options:
@@ -288,8 +296,8 @@ def _sample_card(
         st.session_state[hook_key] = pending_hook
 
     def write_hook() -> str:
-        excerpt = excerpt_from(sections[source].text, 450)
-        return write_teaser(NvidiaClient(), title, author, genre, language, style, excerpt)
+        excerpt = excerpt_from(prose_only(sections[source].text, sections[source].title) or sections[source].text, 450)
+        return write_teaser(NvidiaClient(), title, author, genre, language, style, excerpt, minutes)
 
     if use_hook:
         if st.button("✨ Write the hook with AI", key=f"{key}_write"):
@@ -309,15 +317,15 @@ def _sample_card(
                 bar.progress(0.02, text="Writing the hook…")
                 hook = write_hook()
                 st.session_state[f"{hook_key}_pending"] = hook
-            script = build_script(title, author, language, sections, source, hook)
+            script = build_script(title, author, language, sections, source, hook, target_words)
             render_sample(engine_factory(), code, script, folder, workers=settings.effective_workers,
-                          progress=lambda fraction, message: bar.progress(min(max(fraction, 0.0), 1.0), text=message))
+                          progress=lambda fraction, message: bar.progress(min(max(fraction, 0.0), 1.0), text=message), max_seconds=limit)
             done = True
         if done:
             st.rerun()
     saved = saved_sample(folder)
     if saved is not None:
-        st.success(f"Sample ready: {_clock(saved.seconds)} (under 6 minutes).")
+        st.success(f"Sample ready: {_clock(saved.seconds)}.")
         use_mp3 = saved.mp3_path is not None
         st.audio((saved.mp3_path or saved.wav_path).read_bytes(), format="audio/mpeg" if use_mp3 else "audio/wav")
         d1, d2 = st.columns(2) if (use_mp3 and saved.wav_path) else (st.container(), st.container())

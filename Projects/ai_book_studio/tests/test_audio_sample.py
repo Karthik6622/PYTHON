@@ -28,8 +28,10 @@ from services.audio_sample import (
     default_source,
     excerpt_from,
     fade_out,
+    prose_only,
     render_sample,
     sample_candidates,
+    sample_plan,
     saved_sample,
     write_teaser,
 )
@@ -207,7 +209,35 @@ def test_the_excerpt_fades_out_and_the_hook_comes_before_it(tmp_path):
     script = build_script("The Storm", "Mara Quinn", "English", _sections(), 2, "A storm is coming to the harbour, and someone is waiting.")
     render_sample(engine, "en-US", script, tmp_path, workers=1)
     spoken = " ".join(engine.spoken)
-    assert spoken.index("The Storm.") < spoken.index("A storm is coming") < spoken.index("Chapter 1") < spoken.index("That was a sample")
+    assert spoken.index("The Storm.") < spoken.index("A storm is coming") < spoken.index("She walked along") < spoken.index("That was a sample")
+    assert "Chapter 1" not in spoken and "Chapter one" not in spoken  # the heading is not read out in a sample
+
+
+def test_headings_and_subheadings_are_left_out_of_the_excerpt():
+    body = "He opened the door and the cold came in with him, and nobody in the room said a word."
+    text = f"Chapter 3. The Door.\n\nPart One\n\n{body}\n\nKey takeaways\n\n{body}"
+    assert prose_only(text, "Chapter 3: The Door") == f"{body}\n\n{body}"
+    assert prose_only("It was dark.\n\nShe waited and counted the steps again and again.", "Chapter 1").startswith("It was dark.")  # a real short sentence stays
+
+
+@pytest.mark.parametrize("minutes", [1, 2, 3, 6])
+def test_the_sample_follows_the_chosen_length(tmp_path, minutes):
+    limit, words = sample_plan(minutes)
+    script = build_script("The Storm", "Mara Quinn", "English", _sections(6000), 2, "A storm is coming to the harbour.", words)
+    result = render_sample(FakeEngine(), "en-US", script, tmp_path, workers=4, max_seconds=limit)
+    assert result.seconds <= limit < minutes * 60
+    assert result.seconds > limit * 0.5
+
+
+def test_a_one_minute_sample_is_cut_and_faded_when_one_piece_is_too_long(tmp_path):
+    class LongSpeaker(FakeEngine):
+        def synthesize(self, text, language_code):
+            return array.array("h", [1000] * int(len(text.split()) * 0.9 * RATE)).tobytes()
+
+    limit, words = sample_plan(1)
+    script = build_script("The Storm", "Mara Quinn", "English", _sections(), 2, "A storm is coming to the harbour.", words)
+    result = render_sample(LongSpeaker(), "en-US", script, tmp_path, workers=1, max_seconds=limit)
+    assert result.seconds <= limit
 
 
 def test_the_teaser_is_written_from_the_book_and_bad_answers_are_ignored():
