@@ -119,6 +119,7 @@ class LayerPage:
     layers: tuple[str, ...] = ()
     needs_project: bool = False
     default: bool = False
+    admin_only: bool = False  # shown only to administrators (each such page also checks this itself on the server)
 
     def visible(self, project: Project | None) -> bool:
         if self.needs_project and project is None:
@@ -146,11 +147,22 @@ def lazy_page(module: str, call: str = "render") -> Callable[[Services], Callabl
     return load
 
 
+def _viewer_is_admin() -> bool:
+    try:
+        from ats.ui.auth_session import current_user
+        from ats.ui.page_billing import is_admin
+
+        return is_admin(current_user())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def build_pages(svc: Services, project: Project | None, table: list[LayerPage]) -> list[Any]:
     """``st.Page`` objects for the rows of ``table`` that apply to the project."""
     pages = []
+    admin = _viewer_is_admin()
     for row in table:
-        if not row.visible(project):
+        if not row.visible(project) or (row.admin_only and not admin):
             continue
         render = row.load(svc)
         if render is None:

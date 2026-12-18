@@ -81,6 +81,9 @@ def view_facts(page: PageSnapshot, shared: set[tuple[str, str, bool]] | None = N
     }  # fmt: skip
     if page.outcomes:
         facts["observed_outcomes"] = page.outcomes
+    if page.insight:
+        facts["purpose"] = page.insight.get("purpose", "")
+        facts["user_journeys"] = page.insight.get("flows", [])[:8]
     if page.forms:
         facts["forms"] = [{"submit": f.get("submit", ""), "fields": len(f.get("fields", []))} for f in page.forms[:4]]
     return {k: v for k, v in facts.items() if v not in ("", [], None)}

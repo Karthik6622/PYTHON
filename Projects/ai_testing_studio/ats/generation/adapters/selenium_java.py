@@ -179,6 +179,12 @@ public class App {
         waiter().withMessage("Title does not contain '" + text + "'").until(d -> d.getTitle().contains(text));
     }
 
+    public void expectPageText(String text) {
+        String wanted = text.trim().replaceAll("\\s+", " ");
+        waiter().withMessage("The page does not show '" + text + "'")
+            .until(d -> d.findElement(By.tagName("body")).getText().replaceAll("\\s+", " ").contains(wanted));
+    }
+
     public void step(String description, String action, String element, Body body) throws Exception {
         Map<String, Object> record = new LinkedHashMap<>();
         record.put("index", steps.size() + 1);
@@ -566,6 +572,7 @@ class SeleniumJavaAdapter(FrameworkAdapter):
             "expect_disabled": f"{loc}.expectDisabled()",
             "expect_url_contains": f"app.expectUrlContains({v})",
             "expect_title_contains": f"app.expectTitleContains({v})",
+            "expect_page_text": f"app.expectPageText({v})",
         }
         return mapping[step.action]
 

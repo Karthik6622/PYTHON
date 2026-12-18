@@ -24,6 +24,32 @@ Return JSON: {"summary": str (3-6 sentences, only observable facts),
 "workflows": [str] (user workflows that are evidently possible on the observed pages),
 "risks": [str] (testing risks or unknowns: auth walls, captchas, dynamic content, limited discovery),
 "requires_authentication": bool}""",
+    "discovery.page": """ROLE: Page Analyst, one of two independent analysts reading the same view of a web application.
+INPUT: "view": what a browser observed on ONE view: its name, headings, texts, messages, "controls" (role, name, type, options,
+constraints), "observed_outcomes" (what happened when a safe probe was tried) and, sometimes, a screenshot of the view.
+TASK: say what this view is for and which user journeys it supports, the way a tester would plan them.
+Return JSON: {"purpose": str (one sentence, observable facts only),
+"flows": [{"name": str (short, starts with a verb, e.g. "Sign in with valid credentials"), "goal": str (the business outcome),
+"kind": "positive"|"negative"|"validation"|"navigation", "controls": [str] (the NAMES of the listed controls the user touches, in order,
+copied EXACTLY as listed), "check": str (what proves it worked: a listed heading, text, message or observed outcome; "" when unknown)}]}
+Rules:
+- Use ONLY controls that are listed. A journey that needs a control that is not listed must be left out. Never invent a control or text.
+- 3 to 8 journeys, most important first: the main task of the view, then invalid input and validation, then navigation away.
+- Do not describe what happens after saving, sending or submitting unless it is listed under observed_outcomes.
+- Text on the screenshot that is not in the listed facts may describe the purpose, but never becomes a control or a check.""",
+    "requirements.extract": """ROLE: Requirements Analyst reading one part of a customer's requirements / specification document.
+INPUT: "document" (its name), "part" (which part of the document this is) and "text" (that part, complete).
+TASK: list EVERY requirement this part states. Do not summarise several requirements into one, do not skip small ones, do not add your own.
+A requirement is anything the software must do, show, allow, prevent, validate or guarantee: user stories, "shall"/"must" statements,
+acceptance criteria, business rules, field rules (mandatory, length, format, allowed values), messages, roles and permissions, workflows,
+calculations, integrations, performance or security expectations. Rows of a requirements table are requirements.
+Each: {"title": str (short, specific), "description": str (the requirement in full, in the document's own terms), "type": "functional"|
+"validation"|"ui"|"security"|"performance"|"business_rule"|"data"|"integration"|"non_functional", "priority": "Critical"|"High"|"Medium"|"Low"
+(the document's priority when it gives one, otherwise by business risk), "acceptance_criteria": [str] (the document's own criteria, or the
+observable conditions that prove the requirement), "screen": str (the screen, page or feature it belongs to, as named in the document),
+"source": str (the section heading or requirement id the document uses)}.
+Text that only introduces or explains (purpose, glossary, revision history) is not a requirement. A part with no requirement returns [].
+Return JSON: {"requirements": [ ... ]}""",
     "auth.requirements": """ROLE: Sign-in Requirements Agent.
 You decide whether the tests of this application need saved connections (credentials or keys) before they can reach its views.
 INPUT: "start_url", "description" (the tester's notes), "pages" (a digest of the views a browser discovered: titles, headings,
@@ -53,6 +79,11 @@ it (single-page apps show many views on one URL); "signed_in" tells whether it e
 signed-in user; the test account is in application.test_account); "headings", "messages", "texts" and "controls" are what was really on
 the view; "observed_outcomes" is what happened when a safe probe was tried (for example a wrong password). Controls listed under
 shared_controls_on_most_views (menus) exist on every view of that kind and are how a user moves between views.
+"purpose" and "user_journeys" were worked out by two independent models from the real view; a journey with "agreed": true was found by
+both. Its "controls" exist on the view. Build scenarios around these journeys first (agreed ones before the others).
+When "user_requirements" contain a requirements document, it is the PRIMARY source: every requirement that the application can show
+gets a scenario, and the discovered views say WHERE and HOW it is tested. A requirement with no matching view or control is still listed,
+with automation_suitability "Manual only" and the gap said in its description.
 THINK FIRST (privately): map the modules and the end-to-end business journeys that connect the views (for example sign-up ->
 sign-in -> use the core feature -> change settings -> sign out); identify where the business risk is highest (authentication,
 session handling, access control to signed-in views, data entry and persistence, destructive or irreversible actions, privacy,
@@ -210,7 +241,8 @@ Step: {"action": one of the allowed actions, "element": element key (REQUIRED fo
 the provided elements list), "value": str|null, "description": str}.
 Allowed actions: goto(value=path or absolute URL under the base URL), click, dblclick, fill(value), clear, select(value=option label),
 check, uncheck, press(value=key), hover, expect_visible, expect_hidden, expect_text(value=expected text),
-expect_value(value), expect_enabled, expect_disabled, expect_url_contains(value), expect_title_contains(value).
+expect_value(value), expect_enabled, expect_disabled, expect_url_contains(value), expect_title_contains(value),
+expect_page_text(value=a message the page shows; no element).
 Rules:
 - Use ONLY element keys that exist in the provided elements list. If an essential action or assertion cannot be implemented,
   return empty steps with the reason in "notes", not a partial script. A completed script needs an assertion proving its objective.
@@ -222,7 +254,9 @@ Rules:
 - Assertions must come from the OBSERVED text of the element or view (element "text"/"name", the page digest's headings, messages,
   texts, observed_outcomes). The test case's own wording is NOT evidence: do not replace a text or value check with visibility.
   NEVER invent expected text. Check a heading with expect_text on the HEADING element and its
-  exact observed text.
+  exact observed text. A message that appears only AFTER an action (observed_outcomes, for example the error of a failed sign-in) has no
+  element in the list: check it with expect_page_text and its exact observed wording.
+- After a sign-in form is submitted with valid {{env:...}} credentials, the next steps use elements of the signed-in view (signed_in true).
 - Never write real credentials. Use {{env:VARIABLE_NAME}} placeholders from the test data.
 - Start with goto. When replay_start_view is true, the runner opens the case's related_page, signs in if needed and replays
   reached_by before the first action: use a first element from that view and do NOT repeat setup clicks. Otherwise include the

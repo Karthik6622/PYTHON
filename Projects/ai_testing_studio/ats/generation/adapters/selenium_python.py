@@ -179,6 +179,12 @@ class App:
     def expect_title_contains(self, text: str) -> None:
         WebDriverWait(self.driver, self.timeout).until(lambda d: text in d.title, f"Title does not contain {text!r}")
 
+    def expect_page_text(self, text: str) -> None:
+        wanted = " ".join(text.split())
+        WebDriverWait(self.driver, self.timeout).until(
+            lambda d: wanted in " ".join(d.find_element(By.TAG_NAME, "body").text.split()), f"The page does not show {text!r}"
+        )
+
     @contextmanager
     def step(self, description: str, action: str = "", element: str = ""):
         record = {"index": len(self.steps) + 1, "description": description, "action": action, "element": element, "status": "running"}
@@ -344,6 +350,7 @@ class SeleniumPythonAdapter(PlaywrightPythonAdapter):
             "expect_disabled": f"{loc}.expect_disabled()",
             "expect_url_contains": f"app.expect_url_contains({v})",
             "expect_title_contains": f"app.expect_title_contains({v})",
+            "expect_page_text": f"app.expect_page_text({v})",
         }
         return mapping[step.action]
 

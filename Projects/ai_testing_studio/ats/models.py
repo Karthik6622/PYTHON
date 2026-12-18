@@ -279,6 +279,8 @@ class PageSnapshot(_Model):
     texts: list[str] = Field(default_factory=list)
     messages: list[str] = Field(default_factory=list)
     outcomes: list[dict[str, Any]] = Field(default_factory=list)  # e.g. {"action": "Submit the sign-in form with a wrong password", "result": "Invalid email or password"}
+    # What two independent models understood the view is for: its purpose and the user journeys it supports (see discovery/page_insight.py).
+    insight: dict[str, Any] = Field(default_factory=dict)
 
 
 class DiscoveryResult(_Model):
@@ -572,9 +574,11 @@ STEP_ACTIONS = [
     "expect_disabled",
     "expect_url_contains",
     "expect_title_contains",
+    "expect_page_text",
 ]
-ELEMENT_ACTIONS = set(STEP_ACTIONS) - {"goto", "expect_url_contains", "expect_title_contains"}
-VALUE_ACTIONS = {"goto", "fill", "select", "press", "expect_text", "expect_value", "expect_url_contains", "expect_title_contains"}
+PAGE_ACTIONS = {"goto", "expect_url_contains", "expect_title_contains", "expect_page_text"}
+ELEMENT_ACTIONS = set(STEP_ACTIONS) - PAGE_ACTIONS
+VALUE_ACTIONS = {"goto", "fill", "select", "press", "expect_text", "expect_value", "expect_url_contains", "expect_title_contains", "expect_page_text"}
 
 
 class AutomationStep(_Model):

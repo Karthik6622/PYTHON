@@ -25,6 +25,7 @@ from ats.jobs import JobManager
 from ats.mobile.service import MobileService
 from ats.repository import Repository
 from ats.reporting import ReportService
+from ats.requirements_docs import RequirementService
 from ats.security import register_secret
 
 
@@ -69,6 +70,7 @@ class Services:
     api: ApiService
     mobile: MobileService
     tokens: TokenVault = field(default_factory=TokenVault)
+    requirements: RequirementService = field(default_factory=RequirementService)
 
     @property
     def healer(self) -> HealingEngine:
@@ -102,9 +104,11 @@ def build_services(repo: Repository | None = None, keep: Services | None = None)
     analysis = AnalysisService(repo, executor, analyzer, healer, DefectBuilder(repo), on_verified=on_verified, fixer=fixer)
     executor.post_run = analysis.post_run
     connections = ConnectionService(repo)
+    requirements = RequirementService(repo)
     jobs = keep.jobs if keep is not None else JobManager(repo)  # a new manager would mark the running jobs as interrupted
     return Services(
-        repo=repo, store=store, discovery=DiscoveryService(repo, connections=connections), scenarios=ScenarioService(repo, connections=connections),
-        testcases=TestCaseService(repo, connections=connections), scripts=ScriptService(repo, store, connections=connections), executor=executor, analysis=analysis,
+        repo=repo, store=store, discovery=DiscoveryService(repo, connections=connections), scenarios=ScenarioService(repo, connections=connections, requirements=requirements),
+        testcases=TestCaseService(repo, connections=connections, requirements=requirements), scripts=ScriptService(repo, store, connections=connections), executor=executor, analysis=analysis,
         github=github, reports=ReportService(repo), jobs=jobs, connections=connections, api=ApiService(repo), mobile=MobileService(repo), tokens=tokens,
+        requirements=requirements,
     )  # fmt: skip

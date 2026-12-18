@@ -140,6 +140,7 @@ class Agent:
         images: list[bytes] | None = None,
         on_event: EventCallback | None = None,
         thinking: bool | None = None,
+        models: list[str] | None = None,
     ) -> T:
         if input_model is not None:
             payload = input_model.model_validate(payload).model_dump(mode="json")
@@ -168,6 +169,7 @@ class Agent:
                     temperature=self.temperature,
                     on_event=on_event,
                     role=role,
+                    models=models,
                 )
                 prompt_tokens += usage.get("prompt_tokens", 0)
                 completion_tokens += usage.get("completion_tokens", 0)

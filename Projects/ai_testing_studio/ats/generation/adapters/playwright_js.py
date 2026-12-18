@@ -625,6 +625,7 @@ class PlaywrightJsAdapter(FrameworkAdapter):
             "expect_disabled": f"await expect({loc}).toBeDisabled();",
             "expect_url_contains": f"await expect(app.page).toHaveURL(new RegExp(escapeRegExp({v})));",
             "expect_title_contains": f"await expect(app.page).toHaveTitle(new RegExp(escapeRegExp({v})));",
+            "expect_page_text": f"await expect(app.page.getByText({v}).first()).toBeVisible();",
         }
         return mapping[step.action]
 

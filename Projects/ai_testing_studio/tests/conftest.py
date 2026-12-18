@@ -23,6 +23,7 @@ os.environ["EXECUTION_MODE"] = "local"
 os.environ["MODEL_API_KEY"] = "test-key-not-real"
 os.environ["NVIDIA_API_KEY"] = ""
 os.environ["MODEL_MAX_RETRIES"] = "2"
+os.environ.setdefault("BILLING_ENABLED", "false")  # usage limits have their own tests (test_billing.py) and must not stop the others
 
 SITE_DIR = Path(__file__).parent / "fixtures" / "site"
 

@@ -10,7 +10,7 @@ from ats.generation.adapters.common import BROWSERS, FRAMEWORKS, NO_BROWSER, bro
 from ats.services import Services
 from ats.ui import jobs_ui, theme
 from ats.ui.layers import guarded, layer_label, layer_switch, stop_if_unsupported
-from ats.ui.session import go_to, notify, require_project, safe, show_notices
+from ats.ui.session import go_to, notify, owner_id, require_project, safe, show_notices
 from ats.ui.widgets import chip
 from ats.workflow import compute_workflow
 
@@ -107,8 +107,22 @@ def render(svc: Services) -> None:
         with b.popover("Edit with AI"):
             instruction = st.text_area("What should change in this file?", key=f"ai_edit_{bundle_id}")
             if st.button("Apply AI edit"):
+                from uuid import uuid4
+
+                from ats import billing
+                from ats.jobs import billing_enabled
+
+                key = f"edit:{uuid4().hex}"
+                try:
+                    if billing_enabled():
+                        billing.charge(owner_id(), "ai_edit", key)
+                except billing.LimitReached as exc:
+                    st.warning(exc.user_message)
+                    st.stop()
                 with st.spinner("The AI is editing the file..."):
                     explanation = safe(lambda: svc.scripts.ai_edit_file(project.id, bundle_id, path, instruction))
+                if explanation is None and billing_enabled():
+                    billing.refund(key)
                 if explanation is not None:
                     notify(f"AI edit applied: {explanation}")
                     st.rerun()

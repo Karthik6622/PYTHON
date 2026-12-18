@@ -11,6 +11,7 @@ from ats.ui import (
     page_api,
     page_audit,
     page_automation,
+    page_billing,
     page_connections,
     page_discovery,
     page_execute,
@@ -30,7 +31,11 @@ from ats.ui.layers import LayerPage, build_pages, open_next_step, page_of
 from ats.ui.session import current_project, flush_cookie, get_services, owner_id, register_pages, resume_pending_navigation, select_project
 from ats.workflow import WorkflowState, compute_workflow, progress_fraction
 
-st.set_page_config(page_title="RK Testing Studio", page_icon=":material/bolt:", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(
+    page_title="AI Testing Studio | AI Test Case Generator & Automation Platform", page_icon=":material/bolt:", layout="wide",
+    initial_sidebar_state="expanded",
+    menu_items={"About": "AI Testing Studio helps QA engineers generate test cases, create automation scripts, and streamline software testing workflows using AI."},
+)
 
 
 def sidebar(svc, project, state: WorkflowState | None, pages) -> None:  # noqa: ANN001
@@ -72,7 +77,9 @@ PAGE_TABLE = [
     LayerPage("execute", "Execute", ":material/play_arrow:", page_of(page_execute.render)),
     LayerPage("results", "Results", ":material/fact_check:", page_of(page_results.render)),
     LayerPage("reports", "Reports", ":material/description:", page_of(page_reports.render)),
-    LayerPage("audit", "Status", ":material/shield:", page_of(page_audit.render)),
+    LayerPage("billing", "Plan & billing", ":material/workspace_premium:", page_of(page_billing.render)),
+    LayerPage("audit", "Status", ":material/shield:", page_of(page_audit.render), admin_only=True),
+    LayerPage("admin", "Admin", ":material/monitoring:", page_of(page_billing.render_admin), admin_only=True),
 ]
 
 
@@ -84,7 +91,11 @@ def main() -> None:
     theme.apply()
     if not require_login():
         return
-    storage_status.alert()
+    from ats.ui.auth_session import current_user
+    from ats.ui.page_billing import is_admin
+
+    if is_admin(current_user()):  # backup and storage health are for the site owner, not for customers
+        storage_status.alert()
 
     if not st.session_state.get("project_id"):  # a new session (reconnect, new tab) continues with the project used last
         recent = svc.repo.list_projects(owner_id())

@@ -6,6 +6,7 @@ import ast
 import json
 import re
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib.parse import urlparse
 
@@ -21,6 +22,7 @@ from ats.errors import GenerationError, ModelResponseError, NotFoundError
 from ats.generation.adapters import FRAMEWORKS, RenderContext, ScriptCase, browsers_for, get_adapter, is_api_framework, layer_of
 from ats.generation.adapters.common import NO_BROWSER, build_auth, build_views
 from ats.generation.scenarios import page_names, resolve_page
+from ats.logging_setup import get_logger
 from ats.mobile import design as mobile_design
 from ats.mobile.models import MOBILE_ACTIONS
 from ats.mobile.platforms import platform_for
@@ -29,6 +31,7 @@ from ats.models import ELEMENT_ACTIONS, STEP_ACTIONS, VALUE_ACTIONS, AutomationS
 from ats.repository import Project, Repository
 
 EventCallback = Callable[[str, str], None]
+LOGGER = get_logger("scripts")
 BATCH_SIZE = 5
 MAX_ELEMENTS = 200
 ENV_RE = re.compile(r"\{\{env:[A-Za-z_][A-Za-z0-9_]*\}\}")
@@ -104,6 +107,12 @@ def _check_script(
             if kept is None:
                 return None, walk.notes[-1]
             step = kept
+        if step.action == "expect_page_text":
+            kept, why = walk.ground_page_text(index, step)
+            if kept is None:
+                return None, why
+            steps.append(kept)
+            continue
         grounded, why = walk.check(index, step)
         if grounded is None:
             return None, why
@@ -256,45 +265,81 @@ class ScriptService:
         skipped: list[dict[str, str]] = []
         evidence, views = Evidence(discovery, locators), build_views(discovery)
         known_views, names = {p.page_key for p in discovery.pages}, page_names(discovery)
-        batches = -(-len(cases) // BATCH_SIZE)
-        for number, start in enumerate(range(0, len(cases), BATCH_SIZE)):
-            batch = cases[start : start + BATCH_SIZE]
-            report(
-                progress, f"Planning automation for test cases {start + 1}-{start + len(batch)} of {len(cases)}",
-                0.02 + 0.85 * number / batches, 0.02 + 0.85 * (number + 1) / batches,
-            )
+        replay = framework == "playwright_python"
+        second = settings.model.second_name if settings.model.second_name and settings.model.second_name != settings.model.name else ""
+
+        def payload_for(batch: list[TestCase], feedback: str = "") -> dict[str, Any]:
             batch_views = {resolve_page(c.related_page, known_views, names) for c in batch} & known_views
-            payload = {
+            data = {
                 "base_url": base_url, "test_cases": [t.model_dump() for t in batch], "elements": self._elements_payload(specs, batch, discovery),
                 "page_digest": facts_digest(discovery, only=batch_views or None, max_controls=30), "allowed_actions": STEP_ACTIONS,
+                "replay_start_view": replay,
             }  # fmt: skip
-            payload["replay_start_view"] = framework == "playwright_python"
-            try:
-                plan = self.agent.plan(payload, project_id=project.id, on_event=on_event)
-                planned = {s.test_case_id: s for s in plan.scripts}
-            except ModelResponseError:
-                planned = {}
-            for case in batch:
-                raw = planned.get(case.test_case_id)
-                def validate(candidate: TestScript | None) -> tuple[TestScript | None, str]:
-                    if candidate is None:
-                        return None, "The model returned no script for this case."
-                    checked, reason = _check_script(candidate, case, locators, build_corpus(case, discovery), base_url, hosts, evidence, views)
-                    if checked and payload["replay_start_view"] and case.related_page in known_views:
-                        first = next((locators[s.element].page_key for s in checked.steps if s.element), None)
-                        if first and first != case.related_page:
-                            return None, f"First control is on {first}, not the case's starting view {case.related_page}."
-                    return checked, reason
+            if feedback:
+                data["validation_feedback"] = feedback
+            return data
 
-                checked, reason = validate(raw)
+        def ask(payload: dict[str, Any], model: str | None) -> dict[str, TestScript]:
+            try:
+                plan = self.agent.plan(payload, project_id=project.id, on_event=on_event, models=[model] if model else None)
+                return {s.test_case_id: s for s in plan.scripts}
+            except ModelResponseError:
+                return {}
+            except Exception as exc:  # noqa: BLE001 - the other model may still answer
+                LOGGER.warning("Script planning with %s failed: %s", model or "the main model", type(exc).__name__)
+                return {}
+
+        def validate(case: TestCase, candidate: TestScript | None) -> tuple[TestScript | None, str]:
+            if candidate is None:
+                return None, "The model returned no script for this case."
+            checked, reason = _check_script(candidate, case, locators, build_corpus(case, discovery), base_url, hosts, evidence, views)
+            if checked and replay and case.related_page in known_views:
+                first = next((locators[s.element].page_key for s in checked.steps if s.element), None)
+                if first and first != case.related_page:
+                    return None, f"First control is on {first}, not the case's starting view {case.related_page}."
+            return checked, reason
+
+        def pick(case: TestCase, answers: list[dict[str, TestScript]]) -> tuple[TestScript | None, str]:
+            """The first answer (main model first) whose script survives grounding."""
+            reasons = []
+            for answer in answers:
+                checked, reason = validate(case, answer.get(case.test_case_id))
+                if checked is not None:
+                    return checked, ""
+                reasons.append(reason)
+            return None, next((r for r in reasons if r and not r.startswith("The model returned no")), reasons[0] if reasons else "No answer.")
+
+        # 1. every batch is planned by both models at the same time (independent requests)
+        batches = [cases[i : i + BATCH_SIZE] for i in range(0, len(cases), BATCH_SIZE)]
+        models: list[str | None] = [None, *([second] if second else [])]
+        report(progress, f"Planning automation for {len(cases)} test cases with {len(models)} model(s) in parallel ({len(batches)} batch(es))", 0.05)
+        jobs = [(index, model) for index in range(len(batches)) for model in models]
+        with ThreadPoolExecutor(max_workers=min(6, len(jobs))) as pool:
+            answers = list(pool.map(lambda job: ask(payload_for(batches[job[0]]), job[1]), jobs))
+        by_batch: dict[int, list[dict[str, TestScript]]] = {}
+        for (index, _), answer in zip(jobs, answers):
+            by_batch.setdefault(index, []).append(answer)
+        failed: list[tuple[TestCase, str]] = []
+        for index, batch in enumerate(batches):
+            for case in batch:
+                checked, reason = pick(case, by_batch.get(index, []))
                 if checked is None:
-                    retry = {**payload, "test_cases": [case.model_dump()], "elements": self._elements_payload(specs, [case], discovery),
-                             "validation_feedback": reason}
-                    try:
-                        replanned = self.agent.plan(retry, project_id=project.id, on_event=on_event)
-                        checked, reason = validate(next((s for s in replanned.scripts if s.test_case_id == case.test_case_id), None))
-                    except ModelResponseError as exc:
-                        reason = f"{reason} Replan failed: {exc.user_message}"
+                    failed.append((case, reason))
+                else:
+                    scripts[case.test_case_id] = checked
+        # 2. a case no model got right is planned again on its own, with the reason, by both models in parallel
+        report(progress, f"Re-planning {len(failed)} test case(s) with the validation feedback", 0.6, 0.85) if failed else None
+
+        def replan(item: tuple[TestCase, str]) -> tuple[TestCase, TestScript | None, str]:
+            case, reason = item
+            payload = payload_for([case], reason)
+            with ThreadPoolExecutor(max_workers=len(models)) as inner:
+                again = list(inner.map(lambda m: ask(payload, m), models))
+            checked, why = pick(case, again)
+            return case, checked, why or reason
+
+        with ThreadPoolExecutor(max_workers=min(4, len(failed) or 1)) as pool:
+            for case, checked, reason in pool.map(replan, failed):
                 if checked is None:
                     skipped.append({"test_case_id": case.test_case_id, "reason": reason})
                 else:

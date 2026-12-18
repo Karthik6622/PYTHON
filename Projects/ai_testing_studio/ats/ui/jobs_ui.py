@@ -15,7 +15,7 @@ from ats.ui.session import go_to, notify, owner_id
 
 KIND_PAGE = {
     "discovery": "discovery", "scenarios": "scenarios", "testcases": "test-cases", "automation": "automation", "github": "github",
-    "execution": "execute", "analysis": "results", "reports": "reports", "api_import": "api", "mobile_analysis": "mobile",
+    "execution": "execute", "analysis": "results", "reports": "reports", "api_import": "api", "mobile_analysis": "mobile", "requirements": "projects",
 }  # fmt: skip
 STATUS_LABEL = {"queued": "Queued", "running": "Running", "completed": "Done", "failed": "Failed", "cancelled": "Cancelled", "interrupted": "Interrupted"}
 
@@ -37,7 +37,13 @@ def start_job(
     svc: Services, project: Project, kind: str, title: str, work: Callable[[JobContext], dict[str, Any] | None], *, next_page: str = "", notice: str = ""
 ) -> None:
     """Run ``work`` in the background (it survives closing the browser) and show its progress."""
-    svc.jobs.submit(project.id, owner_id(), kind, title, work, next_page=next_page, notice=notice)
+    from ats.billing import LimitReached
+
+    try:
+        svc.jobs.submit(project.id, owner_id(), kind, title, work, next_page=next_page, notice=notice)
+    except LimitReached as exc:
+        notify(exc.user_message, "warning")
+        go_to("billing")
     st.rerun()
 
 

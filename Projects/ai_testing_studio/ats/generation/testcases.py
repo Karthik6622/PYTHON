@@ -33,13 +33,20 @@ MOBILE_BATCH_SIZE = 4
 class TestCaseService:
     __test__ = False
 
-    def __init__(self, repo: Repository, agent: TestCaseAgent | None = None, api_agent: ApiTestCaseAgent | None = None, connections: Any = None, mobile_agent: MobileTestCaseAgent | None = None) -> None:
+    def __init__(self, repo: Repository, agent: TestCaseAgent | None = None, api_agent: ApiTestCaseAgent | None = None, connections: Any = None, mobile_agent: MobileTestCaseAgent | None = None,
+                 requirements: Any = None) -> None:
         self.repo = repo
         self.agent = agent or TestCaseAgent(repository=repo)
         self._api_agent = api_agent
         self._mobile_agent = mobile_agent
         self.connections = connections  # supplies the saved connection NAMES for API test design
+        self.requirements = requirements  # the project's requirement documents (primary source when present)
         self.last_skipped: dict[str, list[str]] = {}  # project id -> scenarios the last generation could not design
+
+    def design_input(self, project: Project, typed: str = "") -> str:
+        catalogue = self.requirements.context(project.id, max_chars=30000) if self.requirements is not None else ""
+        extra = typed or project.test_data_notes
+        return "\n\n".join(part for part in (catalogue, f"Additional notes from the tester: {extra}" if extra and catalogue else extra) if part)
 
     @property
     def api_agent(self) -> ApiTestCaseAgent:
@@ -96,7 +103,7 @@ class TestCaseService:
                 "scenarios": [s.model_dump() for s in batch], "application": _application(project, discovery),
                 "discovery": facts_digest(discovery, only=self._views_of(batch, discovery), max_controls=40),
                 "elements": self._elements_for(project.id, discovery, batch),
-                "user_requirements": requirements or project.test_data_notes, "existing_test_case_ids": sorted(taken),
+                "user_requirements": self.design_input(project, requirements), "existing_test_case_ids": sorted(taken),
             }  # fmt: skip
             try:
                 cases, partial = self.agent.design(payload, project_id=project.id, on_event=on_event)

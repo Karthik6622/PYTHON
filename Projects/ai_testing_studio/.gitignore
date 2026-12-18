@@ -10,3 +10,6 @@ node_modules/
 
 # a Python interpreter that the Windows 'py' launcher unpacked next to the project; never part of the repository
 Python/
+
+marketing/site/
+bench/e2e_*.json

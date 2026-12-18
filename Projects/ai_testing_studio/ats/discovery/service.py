@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from ats.ai.agents import AuthRequirementAgent, LocatorIntelligenceAgent, WebDis
 from ats.config import ROOT_DIR, get_settings
 from ats.discovery.authcheck import auth_signals, build_authentication
 from ats.discovery.diagnostics import explain_launch_failure
+from ats.discovery.page_insight import understand_pages
 from ats.discovery.preflight import preflight
 from ats.errors import DiscoveryError
 from ats.locators.builder import build_locators
@@ -29,6 +31,7 @@ from ats.repository import Project, Repository
 from ats.security import mask
 
 LOGGER = get_logger("discovery")
+_ANALYSIS_LOCK = threading.Lock()
 Progress = Callable[[str], None]
 
 INSTALL_HINT = "Install the browser tooling with: pip install playwright  and  python -m playwright install chromium"
@@ -259,9 +262,14 @@ class DiscoveryService:
                 raise DiscoveryError("; ".join(result.warnings) or "No pages could be analysed.")
             say(f"Building the locator repository from {sum(len(p.elements) for p in result.pages)} elements", 0.82)
             specs = build_locators(result)
-            self._ai_understanding(project, result, say)
-            self._auth_check(project, result, say)
-            specs = self._enrich(project, specs, say, result)
+            # The AI steps read the finished crawl and write different parts of the result, so they run at the same time.
+            with ThreadPoolExecutor(max_workers=4, thread_name_prefix="discovery-ai") as pool:
+                understanding = pool.submit(self._ai_understanding, project, result, say)
+                insight = pool.submit(self._page_insight, project, result, say)
+                auth = pool.submit(self._auth_check, project, result, say)
+                enriched = pool.submit(self._enrich, project, specs, say, result)
+                understanding.result(), insight.result(), auth.result()
+                specs = enriched.result()
             self.repo.replace_locators(project.id, specs)
             self.repo.finish_discovery(discovery_id, "completed", result)
             self.repo.audit(project.id, "agent:web_discovery", "discovery.completed", "discovery", {"pages": len(result.pages), "locators": len(specs)})
@@ -277,6 +285,16 @@ class DiscoveryService:
             raise DiscoveryError(f"Unexpected error during discovery: {mask(str(exc))[:200]}") from exc
 
     # ------------------------------------------------------------------ AI helpers (best effort: discovery data stays valid without them)
+    def _page_insight(self, project: Project, result: DiscoveryResult, say: Progress) -> None:
+        if not get_settings().model.configured:
+            return
+        say(f"Two AI models are reading each of the {min(len(result.pages), 12)} views in parallel", 0.86, 0.9)
+        try:
+            understood = understand_pages(result, project.id, repository=self.repo)
+            LOGGER.info("Page insight: %s of %s views understood", understood, len(result.pages))
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("Page insight skipped: %s", mask(str(exc)))
+
     def _ai_understanding(self, project: Project, result: DiscoveryResult, say: Progress) -> None:
         if not get_settings().model.configured:
             result.warnings.append("The AI model is not configured, so the application summary was skipped.")
@@ -288,7 +306,8 @@ class DiscoveryService:
                 project.url, project.description, build_digest(result), screenshots, project_id=project.id
             )
             result.summary = analysis.summary
-            result.analysis = analysis.model_dump(mode="json")
+            with _ANALYSIS_LOCK:  # the sign-in check writes its part of the analysis at the same time
+                result.analysis = {**analysis.model_dump(mode="json"), **{k: v for k, v in result.analysis.items() if k == "authentication"}}
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("Discovery analysis skipped: %s", mask(str(exc)))
             result.warnings.append("The AI application summary could not be produced; discovery data is still complete.")
@@ -304,7 +323,8 @@ class DiscoveryService:
             except Exception as exc:  # noqa: BLE001
                 LOGGER.warning("Sign-in check skipped: %s", mask(str(exc)))
                 result.warnings.append("The AI sign-in check could not be produced; the sign-in evidence from the pages is still shown.")
-        result.analysis = {**result.analysis, "authentication": build_authentication(signals, check)}
+        with _ANALYSIS_LOCK:
+            result.analysis = {**result.analysis, "authentication": build_authentication(signals, check)}
 
     def _enrich(self, project: Project, specs: list[LocatorSpec], say: Progress, result: DiscoveryResult) -> list[LocatorSpec]:
         if not specs or not get_settings().model.configured:

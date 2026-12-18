@@ -302,3 +302,39 @@ def test_typescript_tests_are_found_and_repaired_like_python_ones(world):
     weaker = RepairResult(verdict="fixed", explanation="x", edits=[RepairEdit(path=spec_path, find='toContainText("Settngs")', replace="toBeVisible()")])
     with pytest.raises(RepairRejected):
         apply_repair({spec_path: single}, weaker)  # a text check is never weakened to a visibility check
+
+
+# ------------------------------------------------------------------ failures seen on a real site (saucedemo)
+def test_a_message_shown_after_a_failed_sign_in_is_checked_on_the_page(world):
+    _, specs, *_ = world
+    email, password, login = key(specs, "get_started", "textbox", "Email"), key(specs, "get_started", "textbox", "Password"), key(specs, "get_started", "button", "Log in")
+    out = check(world, ("goto", None, "/"), ("fill", email, "x@y.z"), ("fill", password, "bad"), ("click", login, None), ("expect_text", email, "Invalid email or password"))
+    # no element held the message before the click (it appears afterwards), so the page as a whole is checked for it
+    assert out is not None and out.steps[-1].action == "expect_page_text" and out.steps[-1].element is None
+
+
+def test_an_accessible_name_is_checked_as_visibility_not_as_text(world):
+    discovery, specs, evidence, views = world
+    login = key(specs, "get_started", "button", "Log in")
+    specs[login].evidence.pop("text", None)  # an icon button named by aria-label: it renders no text
+    out = check(world, ("goto", None, "/"), ("expect_text", login, "Log in"))
+    assert out.steps[-1].action == "expect_visible" and out.steps[-1].value is None
+
+
+def test_after_signing_in_the_script_continues_on_the_signed_in_view(world):
+    _, specs, *_ = world
+    email, password, login = key(specs, "get_started", "textbox", "Email"), key(specs, "get_started", "textbox", "Password"), key(specs, "get_started", "button", "Log in")
+    send = key(specs, "home", "button", "Send")
+    out = check(world, ("goto", None, "/"), ("fill", email, "{{env:TEST_APP_USERNAME}}"), ("fill", password, "{{env:TEST_APP_PASSWORD}}"), ("click", login, None), ("expect_visible", send, None))
+    assert out is not None and out.steps[-1].element == send
+
+
+def test_a_dropdown_is_checked_for_one_option_not_the_whole_list():
+    page = PageSnapshot(url="https://app.test/", page_key="shop", view_name="Shop",
+                        elements=[el("combobox", "Sort", "select", text="Name (A to Z)Name (Z to A)", options=["Name (A to Z)", "Name (Z to A)"])])  # fmt: skip
+    discovery = DiscoveryResult(start_url="https://app.test/", pages=[page])
+    specs = {s.element_key: s for s in build_locators(discovery)}
+    world = (discovery, specs, Evidence(discovery, specs), build_views(discovery))
+    sort = next(iter(specs))
+    out = check(world, ("goto", None, "/"), ("expect_text", sort, "Name (A to Z) Name (Z to A)"))
+    assert out.steps[-1].value == "Name (A to Z)"

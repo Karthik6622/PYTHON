@@ -24,7 +24,10 @@ APP_ICON = "🧪"
 DEFAULT_MAIN_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
 DEFAULT_VISION_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 DEFAULT_FAST_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
-DEFAULT_FALLBACKS = ("nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3.5-lightning-30b-a3b", "poolside/laguna-xs-2.1")
+# A second, independent model for work done by two models in parallel (page analysis, script planning): a different model family makes
+# different mistakes, so what both agree on (or what one gets right when the other does not) is more reliable.
+DEFAULT_SECOND_MODEL = "poolside/laguna-xs-2.1"
+DEFAULT_FALLBACKS = ("nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3.5-lightning-30b-a3b", "poolside/laguna-xs-2.1", "minimaxai/minimax-m3.1-flash")
 
 
 def _secret(name: str) -> str | None:
@@ -90,6 +93,7 @@ class ModelSettings:
     vision_name: str = ""
     fast_name: str = ""
     fallbacks: tuple[str, ...] = ()
+    second_name: str = ""  # the independent second model of two-model work (empty = that work runs with one model)
 
     @property
     def configured(self) -> bool:
@@ -191,6 +195,7 @@ def load_settings() -> Settings:
         use_vision=_bool("MODEL_USE_VISION", True),
         vision_name=_str("MODEL_VISION_NAME", DEFAULT_VISION_MODEL),
         fast_name=_str("MODEL_FAST_NAME", DEFAULT_FAST_MODEL),
+        second_name=_str("MODEL_SECOND_NAME", DEFAULT_SECOND_MODEL),
         fallbacks=tuple(m.strip() for m in _str("MODEL_FALLBACKS", ",".join(DEFAULT_FALLBACKS)).split(",") if m.strip()),
     )
     execution = ExecutionSettings(

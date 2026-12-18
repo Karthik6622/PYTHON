@@ -12,7 +12,7 @@ from ats.models import COVERAGE_GUIDE, CUSTOM_CATEGORIES, SCOPE_CHOICES, AuthCon
 from ats.repository import Project
 from ats.security import UnsafeURLError, validate_target_url
 from ats.services import Services
-from ats.ui import storage_status, theme
+from ats.ui import theme
 from ats.ui.layers import open_next_step
 from ats.ui.session import current_project, go_to, notify, owner_id, safe, select_project, show_notices
 from ats.workflow import compute_workflow, next_page
@@ -203,10 +203,67 @@ def settings_panel(svc: Services, active: Project) -> None:
         st.rerun()
 
 
+def requirements_panel(svc: Services, active: Project) -> None:
+    """Requirement documents: the primary source of scenarios and test cases; the website only says where and how each is tested."""
+    from ats.requirements_docs import ACCEPTED_TYPES, MAX_FILE_MB, MAX_FILES, DocumentError
+    from ats.ui import jobs_ui
+
+    st.markdown("#### Requirement documents")
+    st.caption(
+        "Upload your requirements, user stories or specification. The AI reads every part of each document and lists every requirement. "
+        "Scenarios and test cases are then designed from these requirements first, and the website discovery supplies the screens and controls."
+    )
+    if jobs_ui.running_panel(svc, active, ("requirements",), "Reading the requirement documents"):
+        return
+    jobs_ui.last_problem(svc, active, ("requirements",))
+    docs = svc.requirements.store.documents(active.id)
+    items = svc.requirements.store.requirements(active.id)
+    if docs:
+        for doc in docs:
+            a, b = st.columns([6, 1], vertical_alignment="center")
+            a.markdown(f"📄 **{escape(doc['name'])}** <span class='ats-card-meta'>{doc.get('words', 0):,} words</span>", unsafe_allow_html=True)
+            if b.button("Remove", key=f"rq_del_{doc['name']}", width="stretch"):
+                name = doc["name"]
+
+                def remove(ctx):  # noqa: ANN001, ANN202
+                    return {"count": svc.requirements.remove_document(active.id, name, ctx.reporter)}
+
+                jobs_ui.start_job(svc, active, "requirements", f"Removing {name}", remove, notice="Document removed. {count} requirements remain.")
+        if items:
+            with st.expander(f"{len(items)} requirements found", expanded=False):
+                st.dataframe(
+                    [{"ID": r.req_id, "Screen": r.screen, "Requirement": r.title, "Type": r.type, "Priority": r.priority,
+                      "Acceptance criteria": "; ".join(r.acceptance_criteria)} for r in items],  # fmt: skip
+                    hide_index=True, width="stretch",
+                )
+        elif get_settings().model.configured:
+            st.info("The documents are stored. Click **Read again** to list their requirements.")
+            if st.button("Read again", key="rq_rebuild"):
+                jobs_ui.start_job(svc, active, "requirements", "Reading the requirement documents",
+                                  lambda ctx: {"count": svc.requirements.rebuild(active.id, ctx.reporter)}, notice="{count} requirements found.")  # fmt: skip
+    files = st.file_uploader(
+        f"Add documents (PDF, Word, Excel, text, Markdown or images; up to {MAX_FILE_MB} MB each, {MAX_FILES} per project)",
+        type=ACCEPTED_TYPES, accept_multiple_files=True, key=f"rq_upload_{active.id}",
+    )
+    if files and st.button("Read and add these documents", type="primary", key="rq_add"):
+        payload = [(f.name, f.getvalue()) for f in files]
+
+        def work(ctx):  # noqa: ANN001, ANN202
+            result = svc.requirements.add_documents(active.id, payload, ctx.reporter)
+            if result["errors"] and not result["added"]:
+                raise DocumentError(" ".join(result["errors"]))
+            return {"count": result["requirements"], "problems": (" Not read: " + " ".join(result["errors"])) if result["errors"] else ""}
+
+        try:
+            jobs_ui.start_job(svc, active, "requirements", f"Reading {len(payload)} requirement document(s)", work,
+                              notice="{count} requirements found in your documents.{problems}")  # fmt: skip
+        except DocumentError as exc:
+            st.error(str(exc))
+
+
 def render(svc: Services) -> None:
     theme.page_header("Projects", "Create a project and the studio carries it from discovery to a finished test report.", "STEP 00 // SETUP")
     show_notices()
-    storage_status.panel(compact=True)
     owner = owner_id()
     projects = svc.repo.list_projects(owner)
     active = current_project(svc)
@@ -216,7 +273,7 @@ def render(svc: Services) -> None:
         create_project_panel(svc, owner)
         return
 
-    tabs = ["Your projects", "New project"] + (["Settings"] if active else [])
+    tabs = ["Your projects", "New project"] + (["Requirements", "Settings"] if active else [])
     views = st.tabs(tabs)
     with views[0]:
         for project in projects:
@@ -225,5 +282,8 @@ def render(svc: Services) -> None:
         create_project_panel(svc, owner)
     if active:
         with views[2]:
+            st.markdown(f"### {active.name}")
+            requirements_panel(svc, active)
+        with views[3]:
             st.markdown(f"### {active.name}")
             settings_panel(svc, active)

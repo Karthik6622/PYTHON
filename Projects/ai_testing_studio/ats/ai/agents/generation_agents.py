@@ -137,9 +137,9 @@ class ScriptGenerationAgent(Agent):
     thinking = False
     temperature = 0.2
 
-    def plan(self, payload: dict[str, Any], project_id: str = "", on_event: EventCallback | None = None) -> AutomationPlan:
+    def plan(self, payload: dict[str, Any], project_id: str = "", on_event: EventCallback | None = None, models: list[str] | None = None) -> AutomationPlan:
         return self.invoke(
-            "script.plan", payload, AutomationPlan, input_model=ScriptPlanInput, project_id=project_id, on_event=on_event
+            "script.plan", payload, AutomationPlan, input_model=ScriptPlanInput, project_id=project_id, on_event=on_event, models=models
         )
 
     def repair(self, payload: dict[str, Any], project_id: str = "") -> RepairResult:

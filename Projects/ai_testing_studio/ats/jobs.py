@@ -13,6 +13,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from ats import billing
+from ats.config import _secret
 from ats.errors import StudioError
 from ats.logging_setup import get_logger
 from ats.models import utc_now
@@ -24,6 +26,11 @@ LOGGER = get_logger("jobs")
 LOG_LINES = 60
 TERMINAL = {"completed", "failed", "cancelled", "interrupted"}
 FLUSH_SECONDS = 0.6
+
+
+def billing_enabled() -> bool:
+    """Usage limits apply to every AI action unless the owner turns them off (BILLING_ENABLED=false, e.g. a private installation)."""
+    return (_secret("BILLING_ENABLED") or "true").strip().lower() != "false"
 
 
 class JobCancelled(Exception):
@@ -132,12 +139,20 @@ class JobManager:
                 if job["kind"] == kind and self.alive(job["id"]):
                     return job["id"]
         job_id = self.repo.create_job(project_id, owner_id, kind, title, next_page, notice)
+        charged = False
+        if kind in billing.AI_JOB_KINDS and billing_enabled():
+            try:
+                billing.charge(owner_id, kind, f"job:{job_id}")  # server side, before any model is called; LimitReached stops it here
+                charged = True
+            except billing.LimitReached as exc:
+                self.repo.update_job(job_id, status="failed", error=exc.user_message, message="Limit reached", finished_at=utc_now())
+                raise
         if project_id:
             self.repo.touch(project_id)  # the project in use is the one a new session opens with
         cancel = threading.Event()
         with self._lock:
             self._cancel[job_id] = cancel
-        threading.Thread(target=self._run, args=(job_id, work, cancel), name=f"job-{job_id}", daemon=True).start()
+        threading.Thread(target=self._run, args=(job_id, work, cancel, charged), name=f"job-{job_id}", daemon=True).start()
         return job_id
 
     def alive(self, job_id: str) -> bool:
@@ -153,9 +168,10 @@ class JobManager:
         self.repo.update_job(job_id, message="Cancelling after the current step...")
         return True
 
-    def _run(self, job_id: str, work: Work, cancel: threading.Event) -> None:
+    def _run(self, job_id: str, work: Work, cancel: threading.Event, charged: bool = False) -> None:
         context = JobContext(self.repo, job_id, cancel)
         self.repo.update_job(job_id, status="running", started_at=utc_now())
+        ok = False
         try:
             result = work(context) or {}
             if cancel.is_set():
@@ -163,6 +179,7 @@ class JobManager:
             context.say("Done", 1.0)
             context.fraction = 1.0
             self.repo.update_job(job_id, status="completed", progress=1.0, result=result, finished_at=utc_now(), message="Done")
+            ok = True
         except JobCancelled:
             self.repo.update_job(job_id, status="cancelled", message="Cancelled.", finished_at=utc_now())
         except StudioError as exc:
@@ -171,6 +188,11 @@ class JobManager:
             LOGGER.exception("Job %s crashed", job_id)
             self.repo.update_job(job_id, status="failed", error=f"Unexpected error: {mask(str(exc))[:200]}", message="Failed", finished_at=utc_now())
         finally:
+            if charged and not ok:  # a failed or cancelled AI action does not use up the user's allowance
+                try:
+                    billing.refund(f"job:{job_id}")
+                except Exception:  # noqa: BLE001
+                    LOGGER.warning("Could not give back the AI generation of job %s", job_id, exc_info=True)
             try:  # keep the final log and activity; status and message were already stored above
                 self.repo.update_job(job_id, log=list(context.log))
             except Exception:  # noqa: BLE001

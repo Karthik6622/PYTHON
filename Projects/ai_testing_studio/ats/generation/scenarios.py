@@ -55,12 +55,20 @@ def _application(project: Project, discovery: Any) -> dict[str, Any]:
 
 
 class ScenarioService:
-    def __init__(self, repo: Repository, agent: ScenarioAgent | None = None, api_agent: ApiScenarioAgent | None = None, connections: Any = None, mobile_agent: MobileScenarioAgent | None = None) -> None:
+    def __init__(self, repo: Repository, agent: ScenarioAgent | None = None, api_agent: ApiScenarioAgent | None = None, connections: Any = None, mobile_agent: MobileScenarioAgent | None = None,
+                 requirements: Any = None) -> None:
         self.repo = repo
         self.agent = agent or ScenarioAgent(repository=repo)
         self._api_agent = api_agent
         self._mobile_agent = mobile_agent
         self.connections = connections  # supplies the saved connection NAMES for API scenario design
+        self.requirements = requirements  # the project's requirement documents (primary source when present)
+
+    def design_input(self, project: Project, typed: str = "") -> str:
+        """What the models design from: the requirement catalogue of the uploaded documents first, then what the user typed or noted."""
+        catalogue = self.requirements.context(project.id) if self.requirements is not None else ""
+        extra = typed or project.test_data_notes
+        return "\n\n".join(part for part in (catalogue, f"Additional notes from the tester: {extra}" if extra and catalogue else extra) if part)
 
     @property
     def api_agent(self) -> ApiScenarioAgent:
@@ -92,7 +100,7 @@ class ScenarioService:
         payload = {
             "coverage": project.coverage, "coverage_guide": COVERAGE_GUIDE.get(project.coverage, ""),
             "custom_categories": project.custom_categories if project.coverage == "CUSTOM" else [],
-            "application": _application(project, discovery), "user_requirements": requirements or project.test_data_notes,
+            "application": _application(project, discovery), "user_requirements": self.design_input(project, requirements),
             "discovery": facts_digest(discovery, max_controls=25), "allowed_test_types": allowed,
         }  # fmt: skip
         report(progress, "Designing enterprise-level scenarios for every discovered view", 0.05, 0.9)

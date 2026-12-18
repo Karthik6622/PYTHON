@@ -190,6 +190,7 @@ class PlaywrightPythonAdapter(FrameworkAdapter):
             "expect_disabled": f"expect({loc}).to_be_disabled()",
             "expect_url_contains": f"expect(app.page).to_have_url(re.compile(re.escape({v})))",
             "expect_title_contains": f"expect(app.page).to_have_title(re.compile(re.escape({v})))",
+            "expect_page_text": f"expect(app.page.get_by_text({v}).first).to_be_visible()",
         }
         return mapping[step.action]
 

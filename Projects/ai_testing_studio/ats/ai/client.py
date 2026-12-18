@@ -95,13 +95,17 @@ class ModelClient:
         max_tokens: int | None = None,
         on_event: Callable[[str, str], None] | None = None,
         role: str = "main",
+        models: list[str] | None = None,
     ) -> tuple[str, dict[str, int]]:
-        """Stream a completion. Returns ``(content, usage)``. ``on_event('reasoning'|'content', text)`` is optional."""
+        """Stream a completion. Returns ``(content, usage)``. ``on_event('reasoning'|'content', text)`` is optional.
+
+        ``models`` asks specific models first (then the configured fallbacks), for work that wants an independent second opinion."""
         import openai
 
         settings = self.settings
         failures: list[str] = []
-        for position, model in enumerate(settings.chain(role)):
+        chain = settings.chain(role) if not models else [m for i, m in enumerate([*models, *settings.fallbacks]) if m and m not in [*models, *settings.fallbacks][:i]]
+        for position, model in enumerate(chain):
             # Only the vision model receives screenshots; fallbacks get the same request as text.
             sendable = messages if position == 0 and role == "vision" else _without_images(messages)
             for attempt in range(1, settings.max_retries + 1):
