@@ -105,6 +105,36 @@ def link_identity(user_id: str, provider: str, subject: str) -> None:
         db.execute("INSERT OR IGNORE INTO identities (provider, subject, user_id) VALUES (?, ?, ?)", (provider, subject, user_id))
 
 
+def has_identity(user_id: str) -> bool:
+    """True when the account is linked to a Google or GitHub identity (the provider confirmed the email)."""
+    with closing(_connect()) as db:
+        return db.execute("SELECT 1 FROM identities WHERE user_id = ? LIMIT 1", (user_id,)).fetchone() is not None
+
+
+def list_users() -> list[dict[str, Any]]:
+    with closing(_connect()) as db:
+        rows = db.execute(
+            "SELECT users.id, users.email, users.name, users.created_at, (users.password_hash != '') AS has_password, "
+            "(SELECT group_concat(provider) FROM identities WHERE identities.user_id = users.id) AS providers "
+            "FROM users ORDER BY users.created_at DESC"
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def delete_user(user_id: str) -> None:
+    """Remove the account; its identities, sessions and reset codes go with it (foreign keys)."""
+    with closing(_connect()) as db, db:
+        db.execute("DELETE FROM users WHERE id = ?", (user_id,))
+
+
+def revoke_access(user_id: str) -> None:
+    """Remove the password and every login of an account (used when an administrator's email is claimed through Google or GitHub)."""
+    with closing(_connect()) as db, db:
+        db.execute("UPDATE users SET password_hash = '' WHERE id = ?", (user_id,))
+        db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM resets WHERE user_id = ?", (user_id,))
+
+
 def record_failure(user_id: str, limit: int, lock_seconds: int) -> None:
     with closing(_connect()) as db, db:
         db.execute("UPDATE users SET failed_logins = failed_logins + 1 WHERE id = ?", (user_id,))

@@ -157,8 +157,8 @@ def page(site: str, path: str, title: str, description: str, body: str, crumbs: 
 """
 
 
-def start_button(campaign: str, label: str = "Start Testing for Free") -> str:
-    return f'<a class="btn btn-primary" data-event="start_free" href="{APP_URL}?utm_source=website&amp;utm_medium=cta&amp;utm_campaign={campaign}">{label}</a>'
+def start_button(campaign: str, label: str = "Start Testing for Free", page: str = "") -> str:
+    return f'<a class="btn btn-primary" data-event="start_free" href="{APP_URL}{page}?utm_source=website&amp;utm_medium=cta&amp;utm_campaign={campaign}">{label}</a>'
 
 
 def build(site: str, contact: str, gsc: str = "", plausible: str = "") -> list[str]:
@@ -212,13 +212,13 @@ def build(site: str, contact: str, gsc: str = "", plausible: str = "") -> list[s
     plans, free_daily = packs()
     rows = "".join(f'<div class="card"><h3>{escape(p["name"])}</h3><div class="price">₹{p["price"]}</div><p class="muted">one-time · {p["credits"]} AI generations · '
                    f'valid {p.get("valid_days", 365)} days</p><ul>{"".join(f"<li>{escape(f)}</li>" for f in p.get("features", []))}</ul>'
-                   f'<a class="btn btn-primary" data-event="upgrade_click" href="{APP_URL}?utm_source=website&amp;utm_medium=pricing&amp;utm_campaign={p["id"]}">Buy in the app</a></div>'
+                   f'<a class="btn btn-primary" data-event="upgrade_click" href="{APP_URL}billing?utm_source=website&amp;utm_medium=pricing&amp;utm_campaign={p["id"]}">Buy in the app</a></div>'
                    for p in plans)  # fmt: skip
     pages["pricing/"] = page(site, "pricing/", f"Pricing | {NAME}", f"Start free with {free_daily} AI generations a day. Buy one-time credit packs when you need more. No subscription.", f"""
 <section><div class="wrap"><h1>Pricing</h1><p>Every account gets <b>{free_daily} free AI generations every day</b>. Credit packs add more, are used after the free ones and are
 <b>one-time payments, not subscriptions</b>. Prices are in Indian rupees and are taken by Razorpay.</p>
 <div class="grid"><div class="card"><h3>Free</h3><div class="price">₹0</div><p class="muted">{free_daily} AI generations per day</p><ul><li>Discovery, scenarios, test cases and scripts</li>
-<li>Playwright, Selenium and API automation</li><li>Run tests and view results</li><li>GitHub publishing and reports</li></ul>{start_button("pricing_free", "Start free")}</div>{rows}</div>
+<li>Playwright, Selenium and API automation</li><li>Run tests and view results</li><li>GitHub publishing and reports</li></ul>{start_button("pricing_free", "Start free", "billing")}</div>{rows}</div>
 <p class="muted" style="margin-top:20px">One AI generation = one discovery, one requirement-document reading, one round of scenarios, test cases or scripts, or one AI file edit.
 Running tests, reviewing, exporting and publishing are free. Team workspaces are not available yet.</p></div></section>""", [("Home", ""), ("Pricing", "pricing/")])
 

@@ -8,17 +8,12 @@ from datetime import datetime, timedelta, timezone
 
 import streamlit as st
 
-from ats import billing, payments
-from ats.config import _secret
+from ats import admin_users, billing, payments
+from ats.accounts.admin import is_admin
 from ats.services import Services
 from ats.ui import theme
 from ats.ui.auth_session import current_user
 from ats.ui.session import notify, show_notices
-
-
-def is_admin(user: dict | None) -> bool:
-    admins = {e.strip().lower() for e in (_secret("ADMIN_EMAILS") or "").split(",") if e.strip()}
-    return bool(user and str(user.get("email", "")).lower() in admins)
 
 
 def _when(ts: float) -> str:
@@ -88,12 +83,63 @@ def render(svc: Services) -> None:  # noqa: ARG001 - same signature as every pag
     st.caption("Packs are one-time payments, not subscriptions: nothing renews or is charged again. See the refund and cancellation policy on our website.")
 
 
+def render_users(svc: Services, user: dict) -> None:
+    """Every account: search, add credits, delete. The actions check the administrator again on the server (ats/admin_users.py)."""
+    st.markdown("#### Users")
+    try:
+        users = admin_users.list_users(user, svc.repo)
+    except admin_users.NotAllowed as exc:
+        st.error(exc.user_message)
+        return
+    search = st.text_input("Search users by email or name", key="adm_search").strip().lower()
+    shown = [u for u in users if not search or search in u["email"].lower() or search in u["name"].lower()]
+    st.dataframe(
+        [{"Email": u["email"], "Name": u["name"], "Joined": _when(u["joined"]), "Sign-in": u["sign_in"], "Projects": u["projects"], "Credits": u["credits"],
+          "AI today": u["ai_today"], "AI total": u["ai_total"], "Paid (₹)": u["paid_inr"], "Admin": "yes" if u["is_admin"] else ""} for u in shown],  # fmt: skip
+        hide_index=True, width="stretch",
+    )
+    st.caption(f"{len(shown)} of {len(users)} users.")
+    if not shown:
+        return
+    by_email = {u["email"]: u for u in shown}
+    chosen = by_email[st.selectbox("Choose a user", list(by_email), key="adm_user")]
+    add, remove = st.columns(2)
+    with add.container(border=True):
+        st.markdown("**Add credits**")
+        amount = st.number_input("Credits to add", min_value=1, max_value=100000, value=5, key="adm_credits")
+        days = st.number_input("Valid for (days)", min_value=1, max_value=3650, value=365, key="adm_days")
+        if st.button("Add credits", type="primary", key="adm_add"):
+            try:
+                admin_users.grant_credits(user, chosen["id"], int(amount), int(days))
+                notify(f"Added {int(amount)} credits to {chosen['email']}.")
+                st.rerun()
+            except admin_users.NotAllowed as exc:
+                st.error(exc.user_message)
+    with remove.container(border=True):
+        st.markdown("**Delete user**")
+        st.caption("Deletes the account with all its projects, requirement documents, files, credits and usage. Payment records are kept for accounting. This cannot be undone.")
+        if chosen["is_admin"]:
+            st.info("An administrator account cannot be deleted here.")
+        else:
+            typed = st.text_input(f"Type the email to confirm: {chosen['email']}", key="adm_confirm")
+            if st.button("Delete this user permanently", key="adm_delete", disabled=typed.strip().lower() != chosen["email"].lower()):
+                try:
+                    gone = admin_users.delete_user(user, chosen["id"], svc.repo)
+                    notify(f"Deleted {gone}.")
+                    st.rerun()
+                except admin_users.NotAllowed as exc:
+                    st.error(exc.user_message)
+
+
 def render_admin(svc: Services) -> None:  # noqa: ARG001
     user = current_user()
     if not is_admin(user):  # checked here on the server: the page is also hidden from the menu, but hiding is not the protection
         st.error("This page is for administrators only.")
         return
     theme.page_header("Admin dashboard", "Users, AI usage and revenue.", "ADMIN")
+    show_notices()
+    render_users(svc, user)
+    st.divider()
     days = st.selectbox("Period", [7, 30, 90, 365, 3650], index=1, format_func=lambda d: "All time" if d == 3650 else f"Last {d} days")
     since = (datetime.now(timezone.utc) - timedelta(days=days)).timestamp()
     data = billing.admin_summary(since)

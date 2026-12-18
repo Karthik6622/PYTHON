@@ -89,7 +89,7 @@ def main() -> None:
     owner_id()
     flush_cookie()
     theme.apply()
-    if not require_login():
+    if not require_login(before_render=lambda: st.navigation(build_pages(svc, None, PAGE_TABLE), position="hidden")):
         return
     from ats.ui.auth_session import current_user
     from ats.ui.page_billing import is_admin

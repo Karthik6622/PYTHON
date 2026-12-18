@@ -10,6 +10,7 @@ only copy and a leaked database cannot be used to sign in.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from html import escape
 
 import streamlit as st
@@ -151,8 +152,11 @@ def sign_out() -> None:
     st.rerun()
 
 
-def require_login() -> bool:
-    """``True`` when someone is signed in. Otherwise the sign-in page is shown and the caller should stop."""
+def require_login(before_render: Callable[[], None] | None = None) -> bool:
+    """``True`` when someone is signed in. Otherwise the sign-in page is shown and the caller should stop.
+
+    ``before_render`` runs just before the sign-in page is drawn: the app registers its pages there, so the address the visitor opened
+    (for example /billing) is remembered through the sign-in and opens right after it instead of the home page."""
     handle_github_callback()
     restore_login()
     if current_user():
@@ -161,6 +165,8 @@ def require_login() -> bool:
     from ats.ui.auth_page import render_auth_page
 
     sync_cookie()  # removes a stale cookie right after signing out
+    if before_render is not None:
+        before_render()
     render_auth_page()
     return False
 

@@ -13,6 +13,7 @@ from typing import Any
 
 import bcrypt
 
+from ats.accounts import admin as admin_access
 from ats.accounts import mailer, store
 from ats.logging_setup import get_logger
 
@@ -100,6 +101,8 @@ def public_user(user: dict[str, Any]) -> dict[str, str]:
 # ------------------------------------------------------------------ password accounts
 def create_account(name: str, email: str, password: str, confirm: str) -> dict[str, str]:
     name, email = validate_name(name), validate_email(email)
+    if admin_access.is_admin_email(email):
+        raise AuthError("This email signs in with Google or GitHub. Use the Continue with Google or GitHub button.")
     validate_password(password)
     if password != confirm:
         raise AuthError("The two passwords do not match.")
@@ -114,6 +117,8 @@ def create_account(name: str, email: str, password: str, confirm: str) -> dict[s
 def authenticate(email: str, password: str) -> dict[str, str]:
     """Check an email and password. Every failure says the same thing, so accounts cannot be guessed."""
     generic = AuthError("That email and password do not match.")
+    if admin_access.is_admin_email(email):
+        raise AuthError("This account signs in with Google or GitHub. Use that button to log in.")
     user = store.find_by_email(normalize_email(email))
     if user and float(user["locked_until"]) > time.time():
         minutes = int((float(user["locked_until"]) - time.time()) // 60) + 1
@@ -195,6 +200,10 @@ def social_sign_in(provider: str, subject: str, email: str, name: str) -> dict[s
         if user is None:
             raise AuthError("Could not create your account. Please try again.")
         store.link_identity(user["id"], provider, subject)
+        if admin_access.is_admin_email(user["email"]):
+            # an account that existed before the owner claimed it (somebody may have registered this address with a password):
+            # that password and every login of it stop working now
+            store.revoke_access(user["id"])
         LOGGER.info("social sign-in linked provider=%s id=%s", provider, user["id"])
     return public_user(user)
 
