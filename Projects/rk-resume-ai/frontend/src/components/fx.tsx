@@ -7,7 +7,8 @@ export function Stage() {
   useEffect(() => {
     const cv = ref.current;
     if (!cv) return;
-    const ctx = cv.getContext("2d")!;
+    const ctx = cv.getContext("2d");
+    if (!ctx) return; // Keep the static backdrop when canvas rendering is unavailable.
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let w = 0, h = 0, raf = 0, running = true;
     const mouse = { x: -999, y: -999 };

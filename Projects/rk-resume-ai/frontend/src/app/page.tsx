@@ -83,11 +83,11 @@ export default function Home() {
           <nav className="hidden gap-7 text-sm md:flex">{nav.map(([n, h]) => <a key={n} href={h} className="muted transition hover:text-white">{n}</a>)}</nav>
           <div className="flex items-center gap-2">
             <CountryPicker value={country} onChange={pick} />
-            {signedIn ? <Link className="btn btn-primary hidden sm:inline-flex" href="/dashboard/">Open my dashboard</Link> : <><Link className="btn hidden sm:inline-flex" href="/login/">Log in</Link><Link className="btn btn-primary hidden sm:inline-flex" href="/signup/">Start free</Link></>}
+            {signedIn ? <Link className="btn btn-primary hidden sm:inline-flex" href="/dashboard/">Open my dashboard</Link> : <><a className="btn hidden sm:inline-flex" href="/login/">Log in</a><Link className="btn btn-primary hidden sm:inline-flex" href="/signup/">Start free</Link></>}
             <button className="md:hidden" aria-label="Menu" onClick={() => setOpen(!open)}>{open ? <X /> : <Menu />}</button>
           </div>
         </div>
-        {open && <div className="flex flex-col gap-3 px-5 pb-4 md:hidden">{nav.map(([n, h]) => <a key={n} href={h} onClick={() => setOpen(false)}>{n}</a>)}{signedIn ? <Link className="btn btn-primary" href="/dashboard/">Open my dashboard</Link> : <><Link className="btn btn-primary" href="/signup/">Start free</Link><Link className="btn" href="/login/">Log in</Link></>}</div>}
+        {open && <div className="flex flex-col gap-3 px-5 pb-4 md:hidden">{nav.map(([n, h]) => <a key={n} href={h} onClick={() => setOpen(false)}>{n}</a>)}{signedIn ? <Link className="btn btn-primary" href="/dashboard/">Open my dashboard</Link> : <><Link className="btn btn-primary" href="/signup/">Start free</Link><a className="btn" href="/login/">Log in</a></>}</div>}
       </header>
 
       {/* HERO */}
