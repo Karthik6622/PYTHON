@@ -60,9 +60,25 @@ def project_form(existing: Project | None, key: str, saved_username: str = "", s
     channels = parse_scope(scope_choice)
     has_web = "web" in channels
     with st.form(key):
-        tab_names = ["Essentials", "Discovery limits", "Authentication", "Notes"] if has_web else ["Essentials", "Notes"]
+        tab_names = ["Essentials", "Requirement documents", "Discovery limits", "Authentication", "Notes"] if has_web else ["Essentials", "Requirement documents", "Notes"]
         tabs = st.tabs(tab_names)
-        basics, extras = tabs[0], tabs[-1]
+        basics, extras, docs_tab = tabs[0], tabs[-1], tabs[1]
+        requirement_files = []
+        with docs_tab:
+            from ats.requirements_docs import ACCEPTED_TYPES, MAX_FILE_MB, MAX_FILES
+
+            st.markdown("**Requirement documents (optional)**")
+            st.caption("Optional. If you add your requirements, user stories or specification, the AI designs the scenarios and test cases from them first, "
+                       "and the website only tells it where and how each requirement is tested. Every part of each document is read. "
+                       "If you add nothing, everything is designed from the website URL alone.")
+            if p is None:
+                requirement_files = st.file_uploader(
+                    f"Add documents (PDF, Word, Excel, text, Markdown or images; up to {MAX_FILE_MB} MB each, {MAX_FILES} per project)",
+                    type=ACCEPTED_TYPES, accept_multiple_files=True, key=f"{key}_req_files",
+                ) or []
+            else:
+                st.info("Add or remove documents on the **Requirements** tab of this page (next to *Settings*).")
+        tabs = [tabs[0], *tabs[2:]]  # the other tabs keep their original positions
         with basics:
             left, right = st.columns(2)
             name = left.text_input("Project name", value=p.name if p else "", max_chars=80, placeholder="Personal Partner")
@@ -135,7 +151,7 @@ def project_form(existing: Project | None, key: str, saved_username: str = "", s
             return None
         credentials = (typed_user.strip(), typed_pass)
     return {
-        "credentials": credentials,
+        "credentials": credentials, "requirement_files": [(f.name, f.getvalue()) for f in requirement_files],
         "name": name.strip(), "url": clean_url, "base_url": clean_base, "environment": environment, "description": description.strip(),
         "coverage": coverage, "custom_categories": custom, "test_data_notes": notes.strip(), "test_scope": scope_text(channels),
         "limits": DiscoveryLimits(max_pages=int(max_pages), max_depth=int(max_depth), allowed_domains=lines(domains), excluded_paths=lines(excluded), include_screenshots=shots, ignore_https_errors=insecure),
@@ -180,9 +196,20 @@ def create_project_panel(svc: Services, owner: str) -> None:
     if not values:
         return
     credentials = values.pop("credentials")
+    documents = values.pop("requirement_files", [])
     project = safe(lambda: svc.repo.create_project(owner, **values))
     if project:
         save_credentials(svc, project, owner, credentials)
+        if documents:  # read in the background right away, so the requirements are ready by the time scenarios are generated
+            def read_documents(ctx):  # noqa: ANN001, ANN202
+                result = svc.requirements.add_documents(project.id, documents, ctx.reporter)
+                return {"count": result["requirements"]}
+
+            try:
+                svc.jobs.submit(project.id, owner, "requirements", f"Reading {len(documents)} requirement document(s)", read_documents,
+                                notice="{count} requirements found in your documents.")  # fmt: skip
+            except Exception:  # noqa: BLE001 - the limit message is shown when the job is started again from the Requirements tab
+                notify("The project was created, but its documents could not be read yet. Add them again on the Requirements tab.", "warning")
         select_project(project.id)
         target = next_page(compute_workflow(svc.repo, project))
         notify(f"Project '{project.name}' created. {FIRST_STEP.get(target, 'Continue with the next step.')}")
@@ -196,7 +223,7 @@ def settings_panel(svc: Services, active: Project) -> None:
     values = project_form(active, "edit_project", parts["username"].value if "username" in parts else "", bool("password" in parts and parts["password"].configured))
     if values:
         credentials = values.pop("credentials")
-        svc.repo.update_project(active.id, **values)
+        values.pop("requirement_files", None)
         save_credentials(svc, svc.repo.get_project(active.id, owner_id()), owner_id(), credentials)
         svc.repo.audit(active.id, "user", "project.updated", "project", {"name": values["name"]})
         notify("Project settings saved.")
