@@ -291,6 +291,9 @@ if __name__ == "__main__":
     parser.add_argument("--contact", required=True, help="the public contact email shown on Contact, Privacy, Terms and Refund pages")
     parser.add_argument("--google-verification", default="", help="Search Console HTML-tag verification code (optional)")
     parser.add_argument("--plausible-domain", default="", help="enable cookie-less Plausible analytics for this domain (optional)")
+    parser.add_argument("--out", default="", help="output folder (default marketing/site)")
     args = parser.parse_args()
+    if args.out:
+        OUT = Path(args.out).resolve()
     built = build(args.site_url, args.contact, args.google_verification, args.plausible_domain)
     print(f"{len(built)} pages written to {OUT}")
