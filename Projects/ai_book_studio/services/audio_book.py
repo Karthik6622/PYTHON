@@ -954,7 +954,7 @@ class AudioJob:
 # --------------------------------------------------------------------------------------
 # MP3 (about ten times smaller than WAV: quick to play and download, and the format audiobook stores expect)
 # --------------------------------------------------------------------------------------
-MP3_KBPS = 128  # audiobook stores (Spotify, Audible, ...) require at least 128 kbps
+MP3_KBPS = 192  # INaudio requires at least 192 kbps, identical across the project (Spotify and others need only 128)
 MP3_RATE = 44100  # ... and at least 44.1 kHz, whatever rate the speech service answers with (the encoder resamples)
 
 
