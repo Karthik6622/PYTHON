@@ -1,0 +1,8 @@
+.env
+__pycache__/
+.pytest_cache/
+storage/uploads/*
+storage/generated_audio/*
+storage/previews/*
+storage/outputs/*
+!storage/**/.gitkeep
