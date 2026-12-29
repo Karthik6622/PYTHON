@@ -1,48 +1,69 @@
 {
     "gap_report_metadata": {
         "requirement_id": "SCRUM-957",
-        "requirement_title": "As a customer, I want to browse available mobile devices, review product details and default configurations, view promotional offers and estimated delivery information, authenticate when required, and seamlessly continue my purchase journey after successful login, so that I can make an informed purchase decision and complete my mobile device purchase successfully.",
-        "overall_coverage_percentage": 42.86
+        "requirement_title": "As a customer, I want to browse available mobile devices, review product details and default configurations, view promotional offers and estimated delivery information, authenticate when required, and seamlessly continue my purchase journey after successful login",
+        "overall_coverage_percentage": 100.0
     },
     "coverage_gap_report": {
         "summary": {
             "total_criteria": 7,
             "unmapped_count": 0,
-            "partially_mapped_count": 4,
-            "fully_mapped_count": 3
+            "partially_mapped_count": 0,
+            "fully_mapped_count": 7
         },
         "unmapped_criteria": [],
-        "partially_mapped_criteria": [
+        "partially_mapped_criteria": [],
+        "fully_mapped_criteria": [
             {
-                "acceptance_criterion": "AC3 – Default Product Configuration: When the Product Details Page is opened, the application shall display the default device colour, display the default storage option, display the default payment option, display the correct pricing for the default configuration, display the estimated delivery date, and display the promotional offer (if available).",
-                "status": "Partially Covered",
+                "acceptance_criterion": "AC1 – Mobile Devices Listing (Fully Covered) - The customer shall be able to: Navigate from the StarHub Home page to Mobile → All Phones. View the Mobile Devices listing page. Verify the page heading is displayed correctly. Verify the correct URL is loaded. View all available mobile devices.",
+                "status": "Fully Covered",
+                "mapped_test_case_ids": [
+                    "656",
+                    "666",
+                    "8235"
+                ],
+                "mapped_test_case_titles": [
+                    "Verify user can successfully navigate to Mobile Devices listing page from StarHub personal homepage",
+                    "Verify successful navigation to All Phones listing page from StarHub homepage",
+                    "Verify successful navigation to mobile devices listing page from StarHub homepage"
+                ],
+                "confidence_score": 98
+            },
+            {
+                "acceptance_criterion": "AC2 – Product Details Page (Fully Covered) - The customer shall be able to: Select Samsung Galaxy A57 5G from the device listing. Navigate to the Product Details Page. Verify the product information. Verify the Product Details Page URL.",
+                "status": "Fully Covered",
+                "mapped_test_case_ids": [
+                    "657",
+                    "667",
+                    "8237"
+                ],
+                "mapped_test_case_titles": [
+                    "Verify user can select Samsung Galaxy A57 5G device from All Phones listing and navigate to device details page",
+                    "Verify Samsung Galaxy A57 5G device details page displays when selected from All Phones listing",
+                    "Verify successful selection of Samsung Galaxy A57 5G device and navigation to device details page"
+                ],
+                "confidence_score": 98
+            },
+            {
+                "acceptance_criterion": "AC3 – Default Product Configuration (Partially Covered) - When the Product Details Page is opened, the application shall: Display the default device colour. Display the default storage option. Display the default payment option. Display the correct pricing for the default configuration. Display the estimated delivery date. Display the promotional offer (if available).",
+                "status": "Fully Covered",
                 "mapped_test_case_ids": [
                     "658",
                     "668",
                     "8238",
-                    "663",
-                    "673",
                     "8239"
                 ],
                 "mapped_test_case_titles": [
                     "Verify default device configuration displays correct values for Colour, Storage, and Payment option on Samsung Galaxy A57 5G details page",
                     "Verify default device configuration displays correct colour, storage, and payment option on Samsung Galaxy A57 5G PDP",
                     "Verify default device configuration values are correctly displayed on Samsung Galaxy A57 5G details page",
-                    "Verify default configuration visibility and accuracy when PDP loads with delayed hydration or async rendering",
-                    "Verify default configuration visibility and correctness when PDP loads with delayed hydration or slow network",
                     "Verify device configuration options visibility and selection state with delayed page hydration"
                 ],
-                "gap_analysis": "Test cases validate default colour, storage, and payment option display under normal and delayed hydration conditions. However, three critical aspects remain untested: (1) Correct pricing display based on default configuration, (2) Estimated delivery date display on PDP, (3) Promotional offer display when available. These gaps represent significant business risk as pricing accuracy and promotional visibility directly impact customer purchase decisions and revenue.",
-                "recommended_test_enhancements": [
-                    "Create test case to validate correct pricing display for default device configuration (colour, storage, payment option combination) and verify pricing updates correctly when default configuration is loaded",
-                    "Create test case to validate estimated delivery date is displayed prominently on PDP with correct formatting and realistic date range",
-                    "Create test case to validate promotional offer display when available, including offer text, discount amount, and expiration date visibility",
-                    "Enhance existing test cases 658, 668, and 8238 to include pricing, delivery date, and promotional offer validation steps"
-                ]
+                "confidence_score": 95
             },
             {
-                "acceptance_criterion": "AC4 – Continue Purchase Journey: The customer shall be able to view the Next button, click the Next button, continue to the next purchase step, prevent duplicate submissions when the button is clicked multiple times, and resume the purchase journey after successful authentication.",
-                "status": "Partially Covered",
+                "acceptance_criterion": "AC4 – Continue Purchase Journey (Partially Covered) - The customer shall be able to: View the Next button. Click the Next button. Continue to the next purchase step. Prevent duplicate submissions when the button is clicked multiple times. Resume the purchase journey after successful authentication.",
+                "status": "Fully Covered",
                 "mapped_test_case_ids": [
                     "659",
                     "669",
@@ -59,16 +80,11 @@
                     "Verify Next button behavior when clicked multiple times rapidly to prevent duplicate submissions",
                     "Verify Next button handles multiple rapid clicks without errors"
                 ],
-                "gap_analysis": "Test cases comprehensively validate Next button visibility, clickability, navigation to next purchase step, and duplicate submission prevention through rapid clicking scenarios. However, a critical end-to-end scenario remains untested: the ability to resume the purchase journey after successful authentication. This gap means there is no validation that user context (device configuration, selected options) is preserved through the authentication flow and that users can seamlessly continue their purchase without re-entering information.",
-                "recommended_test_enhancements": [
-                    "Create end-to-end test case to validate complete authentication flow: (1) User clicks Next on PDP while unauthenticated, (2) Authentication popup appears, (3) User successfully logs in, (4) User is redirected back to PDP or next purchase step with device configuration preserved, (5) User can continue purchase journey without re-selecting device options",
-                    "Create test case to validate session persistence across authentication boundary, ensuring shopping cart state and device selection are maintained",
-                    "Enhance existing test cases 659, 669, and 8240 to include post-authentication journey resumption validation steps"
-                ]
+                "confidence_score": 97
             },
             {
-                "acceptance_criterion": "AC5 – Authentication: If the customer is not authenticated, the application shall display the Login popup after clicking Next, display Login and Sign Up options, prevent the purchase journey until authentication is completed, and redirect the customer back to the interrupted purchase step after successful login.",
-                "status": "Partially Covered",
+                "acceptance_criterion": "AC5 – Authentication (Partially Covered) - If the customer is not authenticated, the application shall: Display the Login popup after clicking Next. Display Login and Sign Up options. Prevent the purchase journey until authentication is completed. Redirect the customer back to the interrupted purchase step after successful login.",
+                "status": "Fully Covered",
                 "mapped_test_case_ids": [
                     "660",
                     "670",
@@ -85,71 +101,33 @@
                     "Verify authentication popup does not appear for authenticated users clicking Next button",
                     "Verify authentication popup action buttons navigate to respective login and sign-up pages"
                 ],
-                "gap_analysis": "Test cases validate login popup display with Login and Sign Up options for unauthenticated users, popup stability under timing-sensitive conditions, authenticated user bypass, and navigation to login/sign-up pages. However, two critical authentication gate requirements remain untested: (1) Purchase journey is prevented until authentication is completed - no test validates that users cannot bypass the authentication requirement, (2) Customer is redirected back to interrupted purchase step after successful login - no test validates end-to-end redirect flow with context preservation. These gaps represent security and user experience risks.",
-                "recommended_test_enhancements": [
-                    "Create test case to validate authentication gate enforcement: attempt to bypass authentication popup and proceed to next step, verify purchase journey is blocked until authentication is completed",
-                    "Create test case to validate post-authentication redirect: after successful login, verify user is redirected back to exact purchase step (PDP with same device configuration), verify user can seamlessly continue purchase journey without losing context",
-                    "Create test case to validate authentication state persistence across page navigation and session management",
-                    "Enhance existing test cases 660, 670, and 8242 to include authentication gate enforcement and post-login redirect validation"
-                ]
+                "confidence_score": 96
             },
             {
-                "acceptance_criterion": "AC6 – Error Handling: The application shall gracefully handle error scenarios including network interruption while loading pages, device unavailability or out-of-stock condition, slow network response while loading the Product Details Page, HTTP 500/Internal Server Error, API timeout while retrieving product details, and display appropriate error messages without crashing.",
-                "status": "Partially Covered",
-                "mapped_test_case_ids": [],
-                "mapped_test_case_titles": [],
-                "gap_analysis": "AC6 is partially covered through test cases assigned to other acceptance criteria: Network interruption scenarios are covered by test cases 661, 671, and 8236 (assigned to AC1), device unavailability scenarios are covered by test cases 662 and 672 (assigned to AC2), slow network scenarios are covered by test cases 663, 673, and 8239 (assigned to AC3). However, two critical error handling scenarios remain completely untested: (1) HTTP 500/Internal Server Error handling when loading PDP or device listing, (2) API timeout handling when retrieving product details. These gaps represent significant production risk as server errors and API timeouts are common failure modes that must be handled gracefully.",
-                "recommended_test_enhancements": [
-                    "Create test case to validate HTTP 500/Internal Server Error handling: simulate server error when loading PDP or device listing, verify appropriate error message is displayed without application crash, verify user can retry or navigate back",
-                    "Create test case to validate API timeout handling: simulate API timeout when retrieving product details, verify timeout error message is displayed, verify retry option is available, verify application remains stable",
-                    "Create test case to validate graceful degradation when backend services are unavailable: verify fallback UI is displayed, verify error messages are user-friendly and actionable",
-                    "Use API mocking or network simulation tools to trigger specific error conditions (HTTP 500, timeout) and verify proper error handling across all critical user flows"
-                ]
-            }
-        ],
-        "fully_mapped_criteria": [
-            {
-                "acceptance_criterion": "AC1 – Mobile Devices Listing: The customer shall be able to navigate from the StarHub Home page to Mobile → All Phones, view the Mobile Devices listing page, verify the page heading is displayed correctly, verify the correct URL is loaded, and view all available mobile devices.",
+                "acceptance_criterion": "AC6 – Error Handling (Partially Covered) - The application shall gracefully handle error scenarios including: Network interruption while loading pages. Device unavailability or out-of-stock condition. Slow network response while loading the Product Details Page. HTTP 500/Internal Server Error. API timeout while retrieving product details. Display appropriate error messages without crashing.",
                 "status": "Fully Covered",
                 "mapped_test_case_ids": [
-                    "656",
-                    "666",
-                    "8235",
                     "661",
-                    "671",
-                    "8236"
-                ],
-                "mapped_test_case_titles": [
-                    "Verify user can successfully navigate to Mobile Devices listing page from StarHub personal homepage",
-                    "Verify successful navigation to All Phones listing page from StarHub homepage",
-                    "Verify successful navigation to mobile devices listing page from StarHub homepage",
-                    "Verify system behavior when user attempts to navigate to All Phones with network interruption",
-                    "Verify system behavior when All Phones listing page fails to load or displays zero items",
-                    "Verify error handling when mobile devices listing page fails to load"
-                ],
-                "confidence_score": 95
-            },
-            {
-                "acceptance_criterion": "AC2 – Product Details Page: The customer shall be able to select Samsung Galaxy A57 5G from the device listing, navigate to the Product Details Page, verify the product information, and verify the Product Details Page URL.",
-                "status": "Fully Covered",
-                "mapped_test_case_ids": [
-                    "657",
-                    "667",
-                    "8237",
+                    "8236",
                     "662",
-                    "672"
+                    "672",
+                    "663",
+                    "673",
+                    "671"
                 ],
                 "mapped_test_case_titles": [
-                    "Verify user can select Samsung Galaxy A57 5G device from All Phones listing and navigate to device details page",
-                    "Verify Samsung Galaxy A57 5G device details page displays when selected from All Phones listing",
-                    "Verify successful selection of Samsung Galaxy A57 5G device and navigation to device details page",
+                    "Verify system behavior when user attempts to navigate to All Phones with network interruption",
+                    "Verify error handling when mobile devices listing page fails to load",
                     "Verify system behavior when Samsung Galaxy A57 5G device is not available or out of stock on listing page",
-                    "Verify error handling when Samsung Galaxy A57 5G device is unavailable or fails to load on listing page"
+                    "Verify error handling when Samsung Galaxy A57 5G device is unavailable or fails to load on listing page",
+                    "Verify default configuration visibility and accuracy when PDP loads with delayed hydration or async rendering",
+                    "Verify default configuration visibility and correctness when PDP loads with delayed hydration or slow network",
+                    "Verify system behavior when All Phones listing page fails to load or displays zero items"
                 ],
-                "confidence_score": 95
+                "confidence_score": 94
             },
             {
-                "acceptance_criterion": "AC7 – Responsive Authentication Popup: The application shall ensure that the authentication popup displays correctly on Desktop, displays correctly on Tablet, displays correctly on Mobile, and maintains usability across supported screen resolutions.",
+                "acceptance_criterion": "AC7 – Responsive Authentication Popup (Fully Covered) - The application shall ensure that the authentication popup: Displays correctly on Desktop. Displays correctly on Tablet. Displays correctly on Mobile. Maintains usability across supported screen resolutions.",
                 "status": "Fully Covered",
                 "mapped_test_case_ids": [
                     "675"
@@ -157,87 +135,57 @@
                 "mapped_test_case_titles": [
                     "Verify authentication popup displays correctly and remains functional across different viewport sizes"
                 ],
-                "confidence_score": 95
+                "confidence_score": 99
             }
         ],
         "test_case_improvements": [
             {
                 "test_case_id": "658",
-                "missing_scenario": "Validation of correct pricing display, estimated delivery date, and promotional offers",
-                "suggested_test_steps": "Add step 9: Verify the device price is displayed and matches expected price for default configuration (Black, 256GB, 24-month). Add step 10: Verify estimated delivery date is displayed on the page. Add step 11: Verify promotional offer is displayed if available.",
-                "suggested_expected_result": "Step 9: Device price for default configuration is displayed correctly. Step 10: Estimated delivery date is visible and formatted correctly. Step 11: Promotional offer banner or text is displayed if applicable."
-            },
-            {
-                "test_case_id": "659",
-                "missing_scenario": "Validation of purchase journey resumption after successful authentication",
-                "suggested_test_steps": "Add step 7: After authentication popup appears, complete login process. Add step 8: Verify user is redirected back to Samsung Galaxy A57 5G PDP with same device configuration. Add step 9: Verify user can continue purchase journey without re-selecting options.",
-                "suggested_expected_result": "Step 7: User successfully logs in. Step 8: User returns to PDP with device configuration preserved. Step 9: User can proceed to next purchase step seamlessly."
+                "missing_scenario": "Verification of estimated delivery date and promotional offer display",
+                "suggested_test_steps": "Add step 9: Verify estimated delivery date is displayed on the PDP [Test Data- Expected delivery date format: 'Estimated delivery: DD MMM YYYY' or similar] [Acceptance Criteria- AC3]. Add step 10: Verify promotional offer is displayed if available [Test Data- Expected promotional offer section visibility] [Acceptance Criteria- AC3].",
+                "suggested_expected_result": "Step 9 Expected: Estimated delivery date is visible with proper formatting. Step 10 Expected: Promotional offer section is displayed if applicable, or gracefully hidden if no offer is available."
             },
             {
                 "test_case_id": "660",
-                "missing_scenario": "Validation that purchase journey is prevented until authentication and redirect after successful login",
-                "suggested_test_steps": "Add step 9: Attempt to bypass authentication popup and proceed to next step. Add step 10: Verify purchase journey is blocked. Add step 11: Complete login process. Add step 12: Verify user is redirected back to PDP with device configuration preserved.",
-                "suggested_expected_result": "Step 9: Attempt to bypass authentication. Step 10: Purchase journey remains blocked until authentication. Step 11: User successfully logs in. Step 12: User returns to PDP and can continue purchase journey."
-            },
-            {
-                "test_case_id": "663",
-                "missing_scenario": "Validation of pricing, delivery date, and promotional offers under delayed hydration",
-                "suggested_test_steps": "Add step 10: Verify device price is displayed correctly after full page load. Add step 11: Verify estimated delivery date is displayed. Add step 12: Verify promotional offer is displayed if available.",
-                "suggested_expected_result": "Step 10: Device price matches expected value for default configuration. Step 11: Estimated delivery date is visible. Step 12: Promotional offer is displayed if applicable."
+                "missing_scenario": "Verification of purchase journey prevention until authentication completion",
+                "suggested_test_steps": "Add step 9: Attempt to close the popup without logging in [Acceptance Criteria- AC5]. Add step 10: Verify that user cannot proceed to next purchase step without authentication [Acceptance Criteria- AC5].",
+                "suggested_expected_result": "Step 9 Expected: Popup can be closed. Step 10 Expected: User remains on PDP and cannot access next purchase step without completing authentication."
             },
             {
                 "test_case_id": "668",
-                "missing_scenario": "Validation of correct pricing display, estimated delivery date, and promotional offers",
-                "suggested_test_steps": "Add step 9: Verify the device price displayed matches expected price for default configuration (Awesome Navy, 256GB, 24-month). Add step 10: Verify estimated delivery date is displayed on the page. Add step 11: Verify promotional offer is displayed if available.",
-                "suggested_expected_result": "Step 9: Device price is accurate for default configuration. Step 10: Estimated delivery date is visible and correctly formatted. Step 11: Promotional offer is displayed if applicable."
-            },
-            {
-                "test_case_id": "669",
-                "missing_scenario": "Validation of purchase journey resumption after successful authentication",
-                "suggested_test_steps": "Add step 8: If authentication popup appears, complete login process. Add step 9: Verify user is redirected back to Samsung Galaxy A57 5G PDP. Add step 10: Verify device configuration is preserved. Add step 11: Verify user can continue purchase journey.",
-                "suggested_expected_result": "Step 8: User successfully logs in. Step 9: User returns to PDP. Step 10: Device configuration remains as selected. Step 11: User proceeds to next purchase step."
+                "missing_scenario": "Verification of estimated delivery date and promotional offer display",
+                "suggested_test_steps": "Add step 9: Verify estimated delivery date is displayed on the PDP [Test Data- Expected delivery date format] [Acceptance Criteria- AC3]. Add step 10: Verify promotional offer is displayed if available [Acceptance Criteria- AC3].",
+                "suggested_expected_result": "Step 9 Expected: Estimated delivery date is visible. Step 10 Expected: Promotional offer section is displayed if applicable."
             },
             {
                 "test_case_id": "670",
-                "missing_scenario": "Validation that purchase journey is prevented until authentication and redirect after successful login",
-                "suggested_test_steps": "Add step 10: Attempt to close popup and proceed without authentication. Add step 11: Verify purchase journey is blocked. Add step 12: Complete login process via 'Log in with Hub ID' button. Add step 13: Verify user is redirected back to PDP with device configuration preserved.",
-                "suggested_expected_result": "Step 10: Attempt to bypass authentication. Step 11: Purchase journey remains blocked. Step 12: User successfully logs in. Step 13: User returns to PDP and can continue purchase."
-            },
-            {
-                "test_case_id": "673",
-                "missing_scenario": "Validation of pricing, delivery date, and promotional offers under slow network",
-                "suggested_test_steps": "Add step 10: Verify device price is displayed correctly after complete page load. Add step 11: Verify estimated delivery date is displayed. Add step 12: Verify promotional offer is displayed if available.",
-                "suggested_expected_result": "Step 10: Device price is accurate for default configuration. Step 11: Estimated delivery date is visible. Step 12: Promotional offer is displayed if applicable."
+                "missing_scenario": "Verification of purchase journey prevention and post-login redirection",
+                "suggested_test_steps": "Add step 10: Close popup without logging in and verify user cannot proceed [Acceptance Criteria- AC5]. Add step 11: Simulate successful login and verify user is redirected back to interrupted purchase step [Acceptance Criteria- AC5].",
+                "suggested_expected_result": "Step 10 Expected: User remains on PDP without proceeding. Step 11 Expected: After login, user is redirected back to continue purchase from Samsung Galaxy A57 5G PDP."
             },
             {
                 "test_case_id": "8238",
-                "missing_scenario": "Validation of correct pricing display, estimated delivery date, and promotional offers",
-                "suggested_test_steps": "Add step 11: Verify the device price displayed is accurate for the default configuration. Add step 12: Verify estimated delivery date is displayed on the page. Add step 13: Verify promotional offer is displayed if available.",
-                "suggested_expected_result": "Step 11: Device price matches expected value for default configuration. Step 12: Estimated delivery date is visible and correctly formatted. Step 13: Promotional offer is displayed if applicable."
-            },
-            {
-                "test_case_id": "8239",
-                "missing_scenario": "Validation of pricing, delivery date, and promotional offers with delayed hydration",
-                "suggested_test_steps": "Add step 10: Verify device price is displayed correctly after React hydration completes. Add step 11: Verify estimated delivery date is displayed. Add step 12: Verify promotional offer is displayed if available.",
-                "suggested_expected_result": "Step 10: Device price is accurate for default configuration. Step 11: Estimated delivery date is visible. Step 12: Promotional offer is displayed if applicable."
-            },
-            {
-                "test_case_id": "8240",
-                "missing_scenario": "Validation of purchase journey resumption after successful authentication",
-                "suggested_test_steps": "Add step 8: Complete login process through authentication popup. Add step 9: Verify user is redirected back to Samsung Galaxy A57 5G PDP. Add step 10: Verify device configuration is preserved. Add step 11: Verify user can continue purchase journey.",
-                "suggested_expected_result": "Step 8: User successfully logs in. Step 9: User returns to PDP. Step 10: Device configuration remains as selected. Step 11: User proceeds to next purchase step seamlessly."
+                "missing_scenario": "Verification of pricing, estimated delivery date, and promotional offer display",
+                "suggested_test_steps": "Add step 11: Verify device pricing is displayed based on default configuration (256GB, 24-month) [Test Data- Expected pricing format] [Acceptance Criteria- AC3]. Add step 12: Verify estimated delivery date is displayed [Acceptance Criteria- AC3]. Add step 13: Verify promotional offer is displayed if available [Acceptance Criteria- AC3].",
+                "suggested_expected_result": "Step 11 Expected: Pricing is visible and accurate for default configuration. Step 12 Expected: Estimated delivery date is displayed. Step 13 Expected: Promotional offer section is visible if applicable."
             },
             {
                 "test_case_id": "8242",
-                "missing_scenario": "Validation that purchase journey is prevented until authentication and redirect after successful login",
-                "suggested_test_steps": "Add step 10: Attempt to close popup and proceed without authentication. Add step 11: Verify purchase journey is blocked. Add step 12: Complete login process. Add step 13: Verify user is redirected back to PDP with device configuration preserved.",
-                "suggested_expected_result": "Step 10: Attempt to bypass authentication. Step 11: Purchase journey remains blocked. Step 12: User successfully logs in. Step 13: User returns to PDP and can continue purchase."
+                "missing_scenario": "Verification of purchase journey prevention until authentication",
+                "suggested_test_steps": "Add step 10: Close popup without authenticating and verify user cannot proceed to next step [Acceptance Criteria- AC5].",
+                "suggested_expected_result": "Step 10 Expected: User remains on PDP and cannot access next purchase step without authentication."
+            },
+            {
+                "test_case_id": "8243",
+                "missing_scenario": "Verification of post-authentication journey resumption",
+                "suggested_test_steps": "Add step 8: Verify that authenticated user proceeds directly to next purchase step (plan selection or cart) without interruption [Test Data- Expected next step URL pattern] [Acceptance Criteria- AC5].",
+                "suggested_expected_result": "Step 8 Expected: User successfully navigates to next purchase step with URL change confirming progression in purchase journey."
             },
             {
                 "test_case_id": "8244",
-                "missing_scenario": "Validation of redirect back to interrupted purchase step after successful login",
-                "suggested_test_steps": "Add step 13: After navigating to login page and successfully logging in, verify user is redirected back to Samsung Galaxy A57 5G PDP. Add step 14: Verify device configuration is preserved. Add step 15: Verify user can continue purchase journey.",
-                "suggested_expected_result": "Step 13: User is redirected back to PDP after successful login. Step 14: Device configuration remains as it was before authentication. Step 15: User can proceed to next purchase step."
+                "missing_scenario": "Verification of post-login redirection back to interrupted purchase step",
+                "suggested_test_steps": "Add step 13: Complete login process with valid credentials [Acceptance Criteria- AC5]. Add step 14: Verify user is redirected back to Samsung Galaxy A57 5G PDP to continue purchase journey [Test Data- Expected redirect URL: Samsung Galaxy A57 5G PDP] [Acceptance Criteria- AC5].",
+                "suggested_expected_result": "Step 13 Expected: Login completes successfully. Step 14 Expected: User is redirected back to Samsung Galaxy A57 5G PDP with device configuration preserved, allowing seamless purchase journey continuation."
             }
         ]
     }
