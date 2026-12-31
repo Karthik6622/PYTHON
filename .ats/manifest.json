@@ -3,7 +3,7 @@
     "web": {
       "files": {
         "config/auth.json": "5c89097a82f78c9da09dd9c4133ae829672a227e",
-        "config/locators.json": "f5d53d19499323a7428aa53cc70d8bb6c6011bd0",
+        "config/locators.json": "410ce7d0e918fc0aa8d7a1cfddcb41d43f229536",
         "config/views.json": "306b8d217b83958e79f12ae2fd921f0dd5af1ed4",
         "package.json": "c640e6d3d9eb1cef87f6a0785b11c71917fee7ef",
         "pages/base.page.ts": "cdee1ef8fe506ddac32dee6690f7969fdba6a973",
