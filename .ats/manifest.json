@@ -1,0 +1,35 @@
+{
+  "channels": {
+    "web": {
+      "files": {
+        "config/auth.json": "5c89097a82f78c9da09dd9c4133ae829672a227e",
+        "config/locators.json": "f5d53d19499323a7428aa53cc70d8bb6c6011bd0",
+        "config/views.json": "306b8d217b83958e79f12ae2fd921f0dd5af1ed4",
+        "package.json": "c640e6d3d9eb1cef87f6a0785b11c71917fee7ef",
+        "pages/base.page.ts": "cdee1ef8fe506ddac32dee6690f7969fdba6a973",
+        "pages/create_account.page.ts": "84de5385c3c2cddaa3dc82a00872165903733bb4",
+        "pages/get_started.page.ts": "f721ef8b60ff9fd2ef83c03cf7ebadbe19d3ad36",
+        "pages/home.page.ts": "07d1635ed22e424705aeea58711cfdbfebbdb53c",
+        "pages/index.ts": "e9933301042d18079bd7e996b74baae862fad316",
+        "pages/landing.page.ts": "427289ed8b24e6a9873b416222368777f7adc963",
+        "pages/my_profile.page.ts": "70bb8eb3bfc697aafc261aa6ac0c1cf4d6c09c51",
+        "pages/settings.page.ts": "0cd16228f88703321eb29d2cc6d8cdefdbaf1d3e",
+        "playwright.config.ts": "3fa6b0f867e6645c3aee9d4e13ce1960200cd092",
+        "tests/authentication.spec.ts": "a95e30e7a18c1841b61d64d6f4c3877063456f0a",
+        "tests/chat.spec.ts": "1d67e8deda1744e06556007dce22248e85925830",
+        "tests/general.spec.ts": "fb2b846cca333af85dbae89759fb40566935e08d",
+        "tests/my_profile.spec.ts": "2470ef478deb2847a6c8e7a5615726b5aed493ee",
+        "tests/settings.spec.ts": "16f474d1e40c4c648a8ef29085c14b7946b97c57",
+        "tsconfig.json": "c912a302172a26c5e347f787e81a1223e80773fe",
+        "utils/actions.js": "e53eb891f5375e13514a617486cea9ddb86b25c8",
+        "utils/app.ts": "d3705a0f6eca53c84087775d5d8a2ca393e62b1e",
+        "utils/fixtures.ts": "34c7feaa6581f92b8036f06b39432705822dc2c8",
+        "utils/locators.ts": "5c85a10a0293011eccdf930b0850931f2a30c895",
+        "utils/runtime.js": "d8323f536a960bf6de19fecccc788cc087e6c233"
+      },
+      "framework": "playwright_typescript"
+    }
+  },
+  "generator": "ai-testing-studio",
+  "version": 1
+}
