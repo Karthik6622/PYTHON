@@ -14,8 +14,10 @@ import time
 import traceback
 import urllib.request
 
+import cv2
 import edge_tts
 import imageio_ffmpeg
+import numpy as np
 import pyautogui
 import websocket
 from pywinauto import Desktop
@@ -505,22 +507,27 @@ def install_vscode(edge):
     with say("vs_open"):
         open_download(installer)
     vscode_wizard()
+    time.sleep(4)
+    # safety net: "code ." must start the first VS Code window, so close one the installer may have launched
+    log(ps("$p = Get-Process Code -ErrorAction SilentlyContinue; \"running Code processes: $($p.Count)\"; $p | Stop-Process -Force").stdout)
 
 
 def untick_launch(wizard):
-    """Finds the blue ticked box on the last installer page and clicks it."""
+    """Finds the solid blue ticked box on the last installer page and clicks it."""
     r = wizard.rectangle()
     left, top = r.left + r.width() // 3, r.top + r.height() // 4
-    image = pyautogui.screenshot(region=(left, top, r.width() // 2, r.height() // 3)).convert("RGB")
-    blue = [(x, y) for y in range(image.height) for x in range(image.width)
-            if (lambda p: p[2] > 140 and p[0] < 70 and p[1] < 150)(image.getpixel((x, y)))]
-    if not blue:
-        log("no ticked box found")
-        return
-    first_row = min(y for _, y in blue)
-    box_pixels = [(x, y) for x, y in blue if y < first_row + 30]
-    x = left + (min(p[0] for p in box_pixels) + max(p[0] for p in box_pixels)) // 2
-    stage.click(x, top + (first_row + max(p[1] for p in box_pixels)) // 2)
+    image = np.array(pyautogui.screenshot(region=(left, top, r.width() // 2, r.height() // 3)).convert("RGB")).astype(int)
+    red, green, blue = image[..., 0], image[..., 1], image[..., 2]
+    mask = ((blue > 140) & (red < 70) & (green < 150)).astype(np.uint8)
+    solid = cv2.erode(mask, np.ones((4, 4), np.uint8))  # removes coloured fringes around text
+    count, _, stats, centres = cv2.connectedComponentsWithStats(cv2.dilate(solid, np.ones((9, 9), np.uint8)))
+    boxes = [i for i in range(1, count) if 12 <= stats[i][2] <= 40 and 12 <= stats[i][3] <= 40]
+    if boxes:
+        x, y = centres[boxes[0]]
+    else:
+        log("ticked box not detected, using its usual position")
+        x, y = r.left + r.width() * 0.372 - left, r.top + r.height() * 0.415 - top
+    stage.click(left + x, top + y)
 
 
 def vscode_wizard():
@@ -753,7 +760,11 @@ def vscode_front():
 
 def report_window():
     """The browser window Playwright opened for the HTML report, maximized so it can be read."""
-    win = stage.window(r".*Playwright Test Report.*", timeout=30)
+    try:
+        win = stage.window(r".*Playwright Test Report.*", timeout=30)
+    except Exception as error:
+        log("report window not found", error, stage.windows())
+        return None
     stage.maximize(win)
     time.sleep(1)
     return win
@@ -816,7 +827,8 @@ def run_and_fix():
     with say("report_ok"):
         time.sleep(2)
         for _ in range(5):
-            found = [e for e in report_window().descendants()
+            report = report_window()
+            found = [e for e in (report.descendants() if report else [])
                      if e.window_text().startswith("get started link") and e.rectangle().height() < 120]
             if found:
                 stage.click_element(found[0])
