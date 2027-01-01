@@ -217,6 +217,7 @@ def main():
     open_code()
     r.code.click(ROW, "tests")
     open_file("first.spec.ts")
+    r.focus_terminal()
     r.term("npx playwright test")  # so the report and results folders exist, as after lesson 3
     r.code.wait("passed (", 180)
     r.term("cls")
