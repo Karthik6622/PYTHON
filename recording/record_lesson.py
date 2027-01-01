@@ -268,13 +268,14 @@ def trust_folder():
 
 
 # ----------------------------------------------------------------- off-camera preparation
-def prepare():
+def prepare(keep_node=False, extra_settings=None):
     stage.set_resolution()
     remove = ("Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | Where-Object DisplayName -eq 'Node.js' | "
               "ForEach-Object { Start-Process msiexec -ArgumentList '/x', $_.PSChildName, '/qn' -Wait }")
-    ps(remove)
-    shutil.rmtree(r"C:\Program Files\nodejs", ignore_errors=True)
-    shutil.rmtree(os.path.join(os.environ["APPDATA"], "npm"), ignore_errors=True)
+    if not keep_node:
+        ps(remove)
+        shutil.rmtree(r"C:\Program Files\nodejs", ignore_errors=True)
+        shutil.rmtree(os.path.join(os.environ["APPDATA"], "npm"), ignore_errors=True)
     for folder in (os.path.join(HOME, "Desktop"), r"C:\Users\Public\Desktop"):
         for link in glob.glob(os.path.join(folder, "*.lnk")):
             with contextlib.suppress(OSError):
@@ -301,6 +302,7 @@ def prepare():
             "workbench.secondarySideBar.defaultVisibility": "hidden", "git.openRepositoryInParentFolders": "never",
             "terminal.integrated.defaultProfile.windows": "Windows PowerShell",
             "workbench.colorTheme": "Default Dark Modern", "window.restoreWindows": "none",
+            **(extra_settings or {}),
         }, handle, indent=1)
     # the cloud image shows a one-off "System Properties" notice on the desktop
     user32 = ctypes.windll.user32
