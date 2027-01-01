@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import ctypes
 import faulthandler
 import glob
 import json
@@ -300,15 +301,19 @@ def prepare():
             "workbench.colorTheme": "Default Dark Modern", "window.restoreWindows": "none",
         }, handle, indent=1)
     # the cloud image shows a one-off "System Properties" notice on the desktop
-    ps("Get-Process | Where-Object MainWindowTitle -eq 'System Properties' | Stop-Process -Force")
-    for win in Desktop(backend="win32").windows():
-        if win.window_text() == "System Properties":
-            with contextlib.suppress(Exception):
-                ok = [c for c in win.descendants() if c.window_text() == "OK"]
-                if ok:
-                    ok[0].click()
-                else:
-                    win.close()
+    user32 = ctypes.windll.user32
+    for _ in range(3):
+        handle = user32.FindWindowW(None, "System Properties")
+        if not handle:
+            break
+        pid = ctypes.c_ulong()
+        user32.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+        log("closing notice:", ps(f"(Get-Process -Id {pid.value}).ProcessName").stdout.strip())
+        user32.PostMessageW(handle, 0x0010, 0, 0)  # WM_CLOSE
+        time.sleep(1)
+        if user32.IsWindow(handle):
+            log(ps(f"Stop-Process -Id {pid.value} -Force").stderr[:300])
+            time.sleep(1)
     for win in Desktop(backend="uia").windows():
         if win.window_text() and win.window_text() not in ("Taskbar", "Program Manager"):
             with contextlib.suppress(Exception):

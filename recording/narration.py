@@ -56,7 +56,7 @@ LINES = {
     "folder_window": "Open a new PowerShell window, so that it knows about VS Code.",
     "mkdir": "Make a folder for the course, with mkdir, playwright course. Then move into it with c d.",
     "code_open": "Now type code, space, dot. The dot means, open the current folder.",
-    "trust": "VS Code asks whether you trust the authors of this folder. We just created it ourselves, so click Yes.",
+    "trust": "VS Code asks whether you trust this folder. We just created it ourselves, so click the trust button.",
     "vs_ready_ui": "This is VS Code. On the left is the Explorer, which shows the files in our folder. It is empty for now. "
                    "I made the font a little larger, so that you can read it easily.",
     "terminal": "Open the built in terminal. Hold Control, and press the backtick key, which is just under the Escape key.",
