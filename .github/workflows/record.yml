@@ -1,0 +1,27 @@
+name: RK Tech Learning recording
+
+on:
+  push:
+    branches: [rk-tech-learning]
+
+jobs:
+  record:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyautogui pywinauto websocket-client edge-tts imageio-ffmpeg opencv-python-headless numpy pillow
+      - run: python ../recording/${{ vars.RK_SCRIPT || 'job.py' }}
+        working-directory: lesson01
+        shell: powershell
+        env:
+          PYTHONIOENCODING: utf-8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recording
+          path: lesson01/out
+          retention-days: 7
