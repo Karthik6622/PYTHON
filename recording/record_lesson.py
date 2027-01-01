@@ -2,11 +2,13 @@
 
 import asyncio
 import contextlib
+import faulthandler
 import glob
 import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 import traceback
 import urllib.request
@@ -276,6 +278,23 @@ def start_recording():
 
 
 # ----------------------------------------------------------------- lesson
+def open_download(installer):
+    """Clicks "Open file" in Edge's downloads list, as a student would."""
+    for _ in range(10):
+        with contextlib.suppress(Exception):
+            links = [e for e in Desktop(backend="uia").window(title_re=".*Edge.*", found_index=0).descendants()
+                     if e.window_text() == "Open file"]
+            if links:
+                stage.click_element(links[0])  # the newest download is listed first
+                return
+        time.sleep(1)
+        with contextlib.suppress(Exception):
+            stage.window(r".*Edge.*", timeout=3).set_focus()
+        stage.press("ctrl", "j")
+    log("no Open file link; starting the installer directly", installer)
+    os.startfile(installer)
+
+
 def install_node():
     chapter("Check for Node.js")
     with say("precheck_open"):
@@ -315,13 +334,7 @@ def install_node():
             time.sleep(1)
     time.sleep(1)
     with say("openfile"):
-        opened = [e for e in Desktop(backend="uia").window(title_re=".*Edge.*", found_index=0).descendants()
-                  if e.window_text() == "Open file"]
-        if opened:
-            stage.click_element(opened[0])
-        else:
-            log("no Open file link; starting the installer directly")
-            os.startfile(installer)
+        open_download(installer)
     return old, edge
 
 
@@ -437,12 +450,7 @@ def install_vscode(edge):
             time.sleep(1)
     time.sleep(2)
     with say("vs_open"):
-        links = [e for e in Desktop(backend="uia").window(title_re=".*Edge.*", found_index=0).descendants() if e.window_text() == "Open file"]
-        if links:
-            stage.click_element(links[0])
-        else:
-            log("no Open file link; starting the installer directly", installer)
-            os.startfile(installer)
+        open_download(installer)
     vscode_wizard()
 
 
@@ -467,7 +475,7 @@ def vscode_wizard():
             def button(label):
                 return next((c for c, t in zip(items, texts) if t == label and c.is_enabled()), None)
 
-            if "not meant to be run as administrator" in low:
+            if "not meant to be run as" in low:
                 with say("vs_admin", box(top, 120)):
                     time.sleep(2)
                 stage.click_element(button("OK"))
@@ -787,11 +795,35 @@ def verify_off_camera():
         json.dump(results, handle, indent=1)
 
 
+def watchdog(recorder, seconds):
+    """If something hangs, keep the evidence: screenshot, stack of the stuck line, events and the recording."""
+    def abort():
+        log("WATCHDOG: taking too long")
+        faulthandler.dump_traceback(all_threads=True)
+        with contextlib.suppress(Exception):
+            shot("failure")
+        with contextlib.suppress(Exception):
+            recorder.communicate(b"q", timeout=90)
+        save_events()
+        os._exit(1)
+
+    timer = threading.Timer(seconds, abort)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def save_events():
+    with open(os.path.join(OUT, "events.json"), "w", encoding="utf-8") as handle:
+        json.dump({"record_end": time.time(), "events": EVENTS, "clicks": stage.CLICKS, "durations": DURATIONS}, handle)
+
+
 def main():
     asyncio.run(speak_all())
     log("narration seconds", round(sum(DURATIONS.values())))
     prepare()
     recorder = start_recording()
+    timer = watchdog(recorder, 32 * 60)
     failed = None
     try:
         lesson()
@@ -800,15 +832,12 @@ def main():
         log(failed)
         shot("failure")
         log("windows", stage.windows())
+    timer.cancel()
     mark("end")
-    end = time.time()
     recorder.communicate(b"q", timeout=120)
-    with open(os.path.join(OUT, "events.json"), "w", encoding="utf-8") as handle:
-        json.dump({"record_end": end, "events": EVENTS, "clicks": stage.CLICKS, "durations": DURATIONS}, handle)
+    save_events()
     if failed:
         raise SystemExit(1)
     verify_off_camera()
-    log("LESSON RECORDED")
-
-
-main()
+if __name__ == "__main__":
+    main()

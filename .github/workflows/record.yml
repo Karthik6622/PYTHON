@@ -15,6 +15,7 @@ jobs:
           python-version: "3.12"
       - run: pip install pyautogui pywinauto websocket-client edge-tts imageio-ffmpeg opencv-python-headless numpy pillow
       - run: python ../recording/${{ vars.RK_SCRIPT || 'job.py' }}
+        timeout-minutes: 45
         working-directory: lesson01
         shell: powershell
         env:
