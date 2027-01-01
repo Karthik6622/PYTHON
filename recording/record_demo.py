@@ -132,8 +132,9 @@ def lesson03():
 
 
 def lesson04():
-    open_file("playwright.config.ts")
     r.code.click(ROW, "tests")
+    if "first.spec.ts" not in (r.code.run("document.querySelector('.explorer-folders-view').textContent") or ""):
+        r.code.click(ROW, "tests")
     open_file("first.spec.ts")
     step("r_open", 3)
     command("npx playwright test", "passed (", "r_all")
@@ -159,9 +160,16 @@ def lesson04():
     stage.maximize(window)
     time.sleep(5)
     step("r_ui_open", 3)
-    stage.press("f5")
+    buttons = [b for b in window.descendants(control_type="Button") if b.window_text().lower().startswith("run all")]
+    r.log("run buttons", [b.window_text() for b in buttons])
+    if buttons:
+        stage.click_element(buttons[0])
+    else:
+        stage.click(135, 117)
     time.sleep(2)
     step("r_ui_run", 25)
+    stage.click(190, 214)  # select a finished test so its steps are shown
+    step("r_ui_trace", 6)
     window.close()
     time.sleep(2)
     r.vscode_front()
@@ -207,14 +215,13 @@ def main():
     setup()
     r.DURATIONS.update({"trust": 1})
     open_code()
-    results = [record("lesson03", lesson03)]
-    stage.press("ctrl", "k")
-    stage.press("ctrl", "w")
-    subprocess.run("taskkill /F /IM msedge.exe", shell=True, capture_output=True)
     r.code.click(ROW, "tests")
-    results.append(record("lesson04", lesson04))
-    r.log("RESULTS", results)
-    if not all(results):
+    open_file("first.spec.ts")
+    r.term("npx playwright test")  # so the report and results folders exist, as after lesson 3
+    r.code.wait("passed (", 180)
+    r.term("cls")
+    r.code.click(ROW, "tests")
+    if not record("lesson04", lesson04):
         raise SystemExit(1)
 
 
