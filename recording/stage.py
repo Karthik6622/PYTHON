@@ -130,6 +130,11 @@ class Edge:
         type_text(address, 0.09)
         press("enter")
         time.sleep(5)
+        for _ in range(3):
+            if not str(self.run("location.href")).startswith("chrome-error"):
+                break
+            press("f5")
+            time.sleep(6)
 
     def locate(self, text, tag="a,button", scroll=True):
         """Screen position of the first visible link or button whose text contains `text`."""

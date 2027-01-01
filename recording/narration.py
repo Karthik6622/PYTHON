@@ -64,7 +64,8 @@ LINES = {
     "p_proceed": "N P M asks permission to download the Playwright setup tool. Type Y, or just press Enter.",
     "p_language": "Choose the language. TypeScript is already selected. Press Enter.",
     "p_folder": "The tests will live in a folder called tests. Press Enter to accept it.",
-    "p_actions": "It asks about a GitHub Actions workflow. That is for running tests automatically later in the course. Keep the answer No, and press Enter.",
+    "p_actions": "It asks about a GitHub Actions workflow, for running tests automatically on GitHub. We will cover that later. "
+                 "The default is yes, so type N, and press Enter.",
     "p_browsers": "Finally, install the browsers. Answer Yes. Playwright downloads its own versions of Chromium, Firefox and WebKit.",
     "installing": "The download can take a few minutes, depending on your internet. I have speeded up the waiting.",
     "init_done": "The words Happy hacking mean the project is ready.",

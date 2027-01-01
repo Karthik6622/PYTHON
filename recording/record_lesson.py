@@ -507,6 +507,22 @@ def install_vscode(edge):
     vscode_wizard()
 
 
+def untick_launch(wizard):
+    """Finds the blue ticked box on the last installer page and clicks it."""
+    r = wizard.rectangle()
+    left, top = r.left + r.width() // 3, r.top + r.height() // 4
+    image = pyautogui.screenshot(region=(left, top, r.width() // 2, r.height() // 3)).convert("RGB")
+    blue = [(x, y) for y in range(image.height) for x in range(image.width)
+            if (lambda p: p[2] > 140 and p[0] < 70 and p[1] < 150)(image.getpixel((x, y)))]
+    if not blue:
+        log("no ticked box found")
+        return
+    first_row = min(y for _, y in blue)
+    box_pixels = [(x, y) for x, y in blue if y < first_row + 30]
+    x = left + (min(p[0] for p in box_pixels) + max(p[0] for p in box_pixels)) // 2
+    stage.click(x, top + (first_row + max(p[1] for p in box_pixels)) // 2)
+
+
 def vscode_wizard():
     def controls():
         found = []
@@ -540,10 +556,7 @@ def vscode_wizard():
             if finish:
                 with say("vs_finish", zoom):
                     time.sleep(1.5)
-                    lists = [c for c in items if c.class_name() == "TNewCheckListBox"]
-                    if lists:
-                        r = lists[0].rectangle()
-                        stage.click(r.left + 10, r.top + 11)
+                    untick_launch(top)
                 stage.click_element(finish)
                 time.sleep(3)
                 return
@@ -631,6 +644,8 @@ def answer_prompts():
                     time.sleep(max(1.5, DURATIONS[key] - 1))
                     if key == "p_proceed":
                         command("y")
+                    elif key == "p_actions":
+                        command("n")
                     else:
                         stage.press("enter")
                 if key == "p_browsers":
@@ -736,6 +751,14 @@ def vscode_front():
     time.sleep(1.5)
 
 
+def report_window():
+    """The browser window Playwright opened for the HTML report, maximized so it can be read."""
+    win = stage.window(r".*Playwright Test Report.*", timeout=30)
+    stage.maximize(win)
+    time.sleep(1)
+    return win
+
+
 def run_and_fix():
     chapter("Run the test")
     with say("run"):
@@ -753,12 +776,15 @@ def run_and_fix():
     with say("run_fail"):
         run_test("failed")
     code.wait("Serving HTML report", 60)
+    time.sleep(2)
+    report_window()
     with say("failed"):
         pass
     shot("failed")
     log(code.terminal()[-2000:])
     with say("report_fail"):
         time.sleep(3)
+        stage.glide(960, 600)
         pyautogui.scroll(-500)
         time.sleep(4)
         pyautogui.scroll(-500)
@@ -786,12 +812,18 @@ def run_and_fix():
         term("npx playwright show-report")
         code.wait("Serving HTML report", 40)
     time.sleep(3)
+    report_window()
     with say("report_ok"):
         time.sleep(2)
-        title = [e for e in Desktop(backend="uia").window(title_re=".*Playwright Test Report.*", found_index=0).descendants(control_type="Hyperlink")
-                 if "get started link" in e.window_text()]
-        if title:
-            stage.click_element(title[0])
+        for _ in range(5):
+            found = [e for e in report_window().descendants()
+                     if e.window_text().startswith("get started link") and e.rectangle().height() < 120]
+            if found:
+                stage.click_element(found[0])
+                break
+            time.sleep(1.5)
+        else:
+            log("test name not found in the report")
     shot("report_ok")
     chapter("Recap and practice task")
     with say("recap"):
