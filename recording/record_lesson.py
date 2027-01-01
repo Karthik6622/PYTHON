@@ -227,6 +227,43 @@ def focus_terminal():
     code.click(".terminal-wrapper .xterm-screen")
 
 
+def term(text):
+    """Types a command in the VS Code terminal and presses Enter only once the screen shows it correctly."""
+    for _ in range(3):
+        stage.type_text(text, 0.08)
+        time.sleep(0.9)
+        rows = [row for row in code.terminal().split("\n") if row.strip()]
+        if rows and text in "".join(rows[-2:]):
+            stage.press("enter")
+            return
+        log("terminal shows", rows[-2:], "instead of", text)
+        stage.press("escape")
+        time.sleep(1)
+    raise RuntimeError("could not type: " + text)
+
+
+def trust_folder():
+    """Answers VS Code's workspace trust question, if it is on screen."""
+    script = """(() => {
+      const el = [...document.querySelectorAll('.monaco-dialog-box .monaco-button')].find(e => {
+        const t = e.textContent.toLowerCase(); return t.includes('trust') && !t.includes("don't") && !t.startsWith('no'); });
+      if (!el) return null;
+      const r = el.getBoundingClientRect(), z = window.devicePixelRatio;
+      return {x: window.screenX + (r.left + r.width / 2) * z, y: window.screenY + (r.top + r.height / 2) * z, text: el.textContent};
+    })()"""
+    for _ in range(8):
+        with contextlib.suppress(Exception):
+            found = code.run(script)
+            if found:
+                log("trust button", found["text"])
+                with say("trust"):
+                    stage.click(found["x"], found["y"])
+                time.sleep(2)
+                return True
+        time.sleep(0.8)
+    return False
+
+
 # ----------------------------------------------------------------- off-camera preparation
 def prepare():
     stage.set_resolution()
@@ -259,8 +296,19 @@ def prepare():
             "editor.quickSuggestions": False, "editor.suggestOnTriggerCharacters": False, "editor.parameterHints.enabled": False,
             "editor.acceptSuggestionOnEnter": "off", "editor.hover.enabled": False, "terminal.integrated.gpuAcceleration": "off",
             "workbench.secondarySideBar.defaultVisibility": "hidden", "git.openRepositoryInParentFolders": "never",
+            "terminal.integrated.defaultProfile.windows": "Windows PowerShell",
             "workbench.colorTheme": "Default Dark Modern", "window.restoreWindows": "none",
         }, handle, indent=1)
+    # the cloud image shows a one-off "System Properties" notice on the desktop
+    ps("Get-Process | Where-Object MainWindowTitle -eq 'System Properties' | Stop-Process -Force")
+    for win in Desktop(backend="win32").windows():
+        if win.window_text() == "System Properties":
+            with contextlib.suppress(Exception):
+                ok = [c for c in win.descendants() if c.window_text() == "OK"]
+                if ok:
+                    ok[0].click()
+                else:
+                    win.close()
     for win in Desktop(backend="uia").windows():
         if win.window_text() and win.window_text() not in ("Taskbar", "Program Manager"):
             with contextlib.suppress(Exception):
@@ -540,12 +588,9 @@ def create_project():
     time.sleep(1)
     shot("vscode_open")
     with contextlib.suppress(Exception):
-        trust = code.spot(".monaco-dialog-box .monaco-button", "trust the authors", timeout=8)
-        with say("trust"):
-            stage.click(trust["x"], trust["y"])
-    time.sleep(2)
-    with contextlib.suppress(Exception):
         win.minimize()
+    stage.press("escape")  # closes the "updates disabled for administrators" popup of the test machine
+    asked = trust_folder()
     with say("vs_ready_ui"):
         stage.glide(200, 300, 1.5)
 
@@ -553,10 +598,14 @@ def create_project():
     with say("terminal"):
         time.sleep(3)
         stage.press("ctrl", "`")
+    if not asked and trust_folder():
+        if not code.terminal():
+            stage.press("ctrl", "`")
     code.wait("PS ", 40)
-    time.sleep(2)
+    time.sleep(4)
+    focus_terminal()
     with say("init"):
-        command("npm init playwright@latest")
+        term("npm init playwright@latest")
     answer_prompts()
 
 
@@ -568,6 +617,8 @@ def answer_prompts():
         screen = code.terminal().lower()
         if "happy hacking" in screen:
             break
+        if "is not recognized" in screen or "npm error" in screen:
+            raise RuntimeError("project setup failed: " + screen[-600:])
         for needle, key in prompts:
             if needle in screen and key not in done:
                 done.add(key)
@@ -593,8 +644,8 @@ def answer_prompts():
     with say("init_done"):
         pass
     with say("version"):
-        command("cls")
-        command("npx playwright --version")
+        term("cls")
+        term("npx playwright --version")
         code.wait("Version ", 40)
     with say("version_ok"):
         pass
@@ -654,8 +705,8 @@ def write_test():
 
 def run_test(wait_for):
     focus_terminal()
-    command("cls")
-    command("npx playwright test first --project=chromium --headed")
+    term("cls")
+    term("npx playwright test first --project=chromium --headed")
     return code.wait(wait_for, 120)
 
 
@@ -727,7 +778,7 @@ def run_and_fix():
 
     chapter("Open the HTML report")
     with say("report"):
-        command("npx playwright show-report")
+        term("npx playwright show-report")
         code.wait("Serving HTML report", 40)
     time.sleep(3)
     with say("report_ok"):
