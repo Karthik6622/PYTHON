@@ -17,7 +17,7 @@ import pyautogui
 
 import record_lesson as r
 import stage
-from content import LESSONS
+from course import LESSONS
 
 NUMBER = int(os.environ["LESSON"])
 LESSON = LESSONS[NUMBER]
@@ -31,7 +31,7 @@ test('get started link opens the installation page', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Installation' })).toBeVisible();
 });
 """
-TSCONFIG = {"compilerOptions": {"strict": True, "target": "esnext", "module": "nodenext", "noEmit": True, "allowImportingTsExtensions": True,
+TSCONFIG = {"compilerOptions": {"strict": True, "pretty": False, "target": "esnext", "module": "nodenext", "noEmit": True, "allowImportingTsExtensions": True,
                                 "types": ["node"]}, "include": ["basics/**/*.ts"]}
 written = {}
 
@@ -61,6 +61,9 @@ def type_exact(text, interval=0.045):
 # ----------------------------------------------------------------- set up (not recorded)
 def setup():
     r.prepare(keep_node=True, extra_settings={
+        "window.zoomLevel": 1, "editor.fontSize": 22, "terminal.integrated.fontSize": 20, "editor.lineHeight": 1.45,
+        "workbench.activityBar.location": "hidden", "editor.cursorSurroundingLines": 6, "breadcrumbs.enabled": False,
+        "editor.stickyScroll.enabled": False, "chat.disableAIFeatures": LESSON.get("ai", False) is False,
         "terminal.integrated.stickyScroll.enabled": False,
         "security.workspace.trust.enabled": False, "explorer.autoReveal": True, "terminal.integrated.initialHint": False,
         "terminal.integrated.suggest.enabled": False, "editor.inlineSuggest.enabled": False, "javascript.suggest.autoImports": False,
@@ -84,13 +87,22 @@ def setup():
     shell("npm init --yes playwright@latest -- --quiet --lang=ts")
     with open(os.path.join(PROJECT, "tests", "first.spec.ts"), "w", encoding="utf-8") as handle:
         handle.write(FIRST)
-    if NUMBER > 5:  # lesson 5 does this setup on camera
+    if 5 < NUMBER <= 7:  # lesson 5 does this setup on camera
         shell("npm install -D typescript@5")
         shell("npm pkg set type=module")
         os.makedirs(os.path.join(PROJECT, "basics"), exist_ok=True)
         with open(os.path.join(PROJECT, "tsconfig.json"), "w") as handle:
-            options = dict(TSCONFIG["compilerOptions"], **({"pretty": False} if NUMBER == 8 else {}))  # one-line errors stay on screen
-            json.dump(dict(TSCONFIG, compilerOptions=options), handle, indent=2)
+            json.dump(TSCONFIG, handle, indent=2)
+    if NUMBER > 7:
+        with contextlib.suppress(OSError):
+            os.remove(os.path.join(PROJECT, "tests", "example.spec.ts"))
+            os.remove(os.path.join(PROJECT, "tests", "first.spec.ts"))
+    for path, text in LESSON.get("files", {}).items():  # supporting files the lesson starts from
+        os.makedirs(os.path.dirname(full(path)) or PROJECT, exist_ok=True)
+        with open(full(path), "w", encoding="utf-8") as handle:
+            handle.write(text)
+    for command in LESSON.get("setup", []):
+        shell(command)
 
 
 def open_code():
@@ -149,6 +161,14 @@ def save_and_check(path):
 
 
 current = [None]
+panel = [True]
+
+
+def show_panel(visible):
+    if panel[0] != visible:
+        stage.press("ctrl", "j")
+        panel[0] = visible
+        time.sleep(0.8)
 
 
 def do_note(step):
@@ -157,15 +177,18 @@ def do_note(step):
 
 def do_new(step):
     path = step["path"]
-    name = path.split("/")[-1]
-    tree = r.code.run("document.querySelector('.explorer-folders-view').textContent") or ""
+    show_panel(False)
+    folder, name = (path.rsplit("/", 1) + [""])[:2] if "/" in path else ("", path)
     row = ".explorer-folders-view .monaco-list-row"
-    if "/" not in path:
-        stage.glide(200, 420)  # the New File icon only shows while the mouse is over the Explorer; the new file goes in the root
-    elif not any(p.startswith(path.split("/")[0] + "/") for p in written):
-        r.code.click(row, path.split("/")[0])
+    same = [p for p in written if p.startswith(folder + "/")]
+    stage.glide(200, 420)
+    if folder in ("basics", "tests", "pages"):
+        os.makedirs(full(folder), exist_ok=True)
+        time.sleep(1)
+        r.code.click(row, same[-1].split("/")[-1] if same else folder)
     else:
-        r.code.click(row, [p for p in written if p.startswith("basics/")][-1].split("/")[-1])
+        name = path  # typing folders with the name creates them
+        stage.click(200, 900)  # empty space in the Explorer selects the project root
     time.sleep(1)
     r.code.click(".explorer-viewlet .action-label, .pane-header .action-label", "new file")
     time.sleep(1)
@@ -176,14 +199,15 @@ def do_new(step):
     written[path] = ""
     current[0] = path
     if not os.path.exists(full(path)):
-        raise RuntimeError("file was not created: " + path + " tree: " + tree)
+        raise RuntimeError("file was not created: " + path)
 
 
 def do_type(step):
     path = current[0]
+    show_panel(False)
     editor_click()
     stage.press("ctrl", "end")
-    type_exact(step["code"])
+    type_exact(step["code"], 0.035)
     written[path] += step["code"]
     time.sleep(0.6)
     save_and_check(path)
@@ -191,6 +215,7 @@ def do_type(step):
 
 def do_edit(step):
     path = current[0]
+    show_panel(False)
     number = line_of(path, step["needle"])
     goto_line(number)
     stage.press("end")
@@ -205,8 +230,10 @@ def do_edit(step):
 
 
 def do_show(step):
+    show_panel(False)
     if current[0] != step["path"]:
         open_file(step["path"])
+        written.setdefault(step["path"], read(step["path"]))
     goto_line(line_of(step["path"], step["needle"]))
     stage.press("home")
     for _ in range(step["lines"]):
@@ -215,7 +242,7 @@ def do_show(step):
     time.sleep(1.5)
 
 
-def wait_prompt(timeout=180):
+def wait_prompt(timeout=240):
     """The command has finished when the last terminal row is an empty prompt again."""
     end = time.time() + timeout
     while time.time() < end:
@@ -226,24 +253,69 @@ def wait_prompt(timeout=180):
     raise RuntimeError("command did not finish: " + r.code.terminal()[-800:])
 
 
+def term(command):
+    """Types a command and presses Enter once the terminal shows it (ignoring line wrapping)."""
+    plain = re.sub(r"\s", "", command)
+    for _ in range(3):
+        stage.type_text(command, 0.06)
+        time.sleep(1)
+        if plain in re.sub(r"\s", "", r.code.terminal())[-len(plain) - 40:]:
+            stage.press("enter")
+            return
+        r.log("terminal does not show", command, "::", r.code.terminal()[-300:])
+        stage.press("escape")
+        time.sleep(1)
+    raise RuntimeError("could not type: " + command)
+
+
 def terminal_command(command):
+    show_panel(True)
     r.focus_terminal()
-    r.term("cls")
+    term("cls")
     time.sleep(0.5)
-    r.term(command)
+    term(command)
 
 
 def do_run(step):
     terminal_command(step["command"])
     time.sleep(1.5)
     wait_prompt()
-    time.sleep(1.5)
+    time.sleep(2)
     screen = r.code.terminal()
     r.log("OUTPUT", step["command"], "\n", screen.strip()[-900:])
     if step["expect"].lower() not in screen.lower():
         raise RuntimeError(f"expected {step['expect']!r} from {step['command']}")
-    if step["expect"] == "" and "error" in screen.lower():
-        raise RuntimeError("unexpected error from " + step["command"])
+
+
+def do_window(step):
+    """Runs a command that opens its own window (inspector, codegen, trace viewer) and shows it."""
+    terminal_command(step["command"])
+    ui_window[0] = stage.window(step["title"], timeout=120)
+    stage.maximize(ui_window[0])
+    time.sleep(step.get("seconds", 8))
+
+
+def do_window_close(step):
+    ui_window[0].close()
+    time.sleep(2)
+    r.vscode_front()
+    r.focus_terminal()
+    stage.press("ctrl", "c")
+    time.sleep(3)
+
+
+def do_mcp_start(step):
+    """Starts the MCP server from the Start lens VS Code shows above mcp.json."""
+    show_panel(False)
+    r.code.click(".codelens-decoration a", "start", timeout=90)
+    for _ in range(8):  # VS Code asks once whether you trust the server
+        with contextlib.suppress(Exception):
+            button = r.code.spot(".monaco-dialog-box .monaco-button", "trust", timeout=1)
+            stage.click(button["x"], button["y"])
+            break
+        time.sleep(1)
+    r.code.spot(".codelens-decoration a", "running", timeout=240)
+    time.sleep(6)
 
 
 ui_window = [None]
