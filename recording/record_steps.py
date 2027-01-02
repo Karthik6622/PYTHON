@@ -84,7 +84,7 @@ def setup():
     shell("npm init --yes playwright@latest -- --quiet --lang=ts")
     with open(os.path.join(PROJECT, "tests", "first.spec.ts"), "w", encoding="utf-8") as handle:
         handle.write(FIRST)
-    if NUMBER > 4:
+    if NUMBER > 5:  # lesson 5 does this setup on camera
         shell("npm install -D typescript@5")
         shell("npm pkg set type=module")
         os.makedirs(os.path.join(PROJECT, "basics"), exist_ok=True)
@@ -160,7 +160,9 @@ def do_new(step):
     name = path.split("/")[-1]
     tree = r.code.run("document.querySelector('.explorer-folders-view').textContent") or ""
     row = ".explorer-folders-view .monaco-list-row"
-    if not any(p.startswith(path.split("/")[0] + "/") for p in written):
+    if "/" not in path:
+        pass  # nothing is selected yet, so the new file is created in the project root
+    elif not any(p.startswith(path.split("/")[0] + "/") for p in written):
         r.code.click(row, path.split("/")[0])
     else:
         r.code.click(row, [p for p in written if p.startswith("basics/")][-1].split("/")[-1])
