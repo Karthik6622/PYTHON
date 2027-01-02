@@ -127,7 +127,7 @@ def segments(number, spec, recording, spoken):
             end -= 0.8  # the recording clock is a little late; never show the next window early
         if step.get("chapter"):
             chapters.append((clock, step["chapter"]))
-        length = say(step["say"], clock) + 0.45
+        length = say(step["say"], clock) + 0.9
         pieces.append(("voice", step["say"], clock))
         span = max(end - start, 0.2)
         if step["do"] == "note":  # hold the finished screen while talking
@@ -143,6 +143,9 @@ def segments(number, spec, recording, spoken):
                 pieces.append(("video", start, end, span, index, zoom, False))
             pieces.append(("video", end, end, play - span, index, zoom, False))
         clock += play
+        if step["do"] == "run":  # time to read the result
+            pieces.append(("video", end, end, 3.0, index, zoom, False))
+            clock += 3.0
         previous_end = end
     slideshow(spec["outro"])
     return pieces, cues, chapters, clock
@@ -251,7 +254,7 @@ def upload_sheet(number, spec, out, chapters):
             lines.append(f"{int(at) // 60}:{int(at) % 60:02d} {title}")
             last = at
     commands = list(dict.fromkeys(s["command"] for s in spec["steps"] if s["do"] == "run"))
-    setup = ["Uses the TypeScript setup shown in video 7.", ""] if spec.get("ts") else []
+    setup = ["Uses the TypeScript setup shown in the first TypeScript video.", ""] if spec.get("ts") else []
     description = "\n".join([spec["about"], "", *setup, "CHAPTERS", *lines, "", "COMMANDS USED", *commands, "",
                              "Subscribe to RK Tech Learning for the next lesson.", "",
                              "Recorded on a Windows Server 2025 test machine. Playwright supports Windows 11 or later.", "#Playwright #TypeScript #AutomationTesting"])

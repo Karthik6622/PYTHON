@@ -252,7 +252,7 @@ def do_show(step):
     if current[0] != step["path"]:
         open_file(step["path"])
         written.setdefault(step["path"], read(step["path"]))
-    goto_line(line_of(step["path"], step["needle"]))
+    goto_line(step.get("line") or line_of(step["path"], step["needle"]))
     stage.press("home")
     for _ in range(step["lines"]):
         pyautogui.hotkey("shift", "down")
