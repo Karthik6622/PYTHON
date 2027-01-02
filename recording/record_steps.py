@@ -34,6 +34,7 @@ test('get started link opens the installation page', async ({ page }) => {
 TSCONFIG = {"compilerOptions": {"strict": True, "pretty": False, "target": "esnext", "module": "nodenext", "noEmit": True, "allowImportingTsExtensions": True,
                                 "types": ["node"]}, "include": ["basics/**/*.ts"]}
 written = {}
+STEP, skipped, facts = [None], set(), {}
 
 
 # ----------------------------------------------------------------- exact typing
@@ -311,6 +312,73 @@ def do_run(step):
     raise RuntimeError(f"expected {step['expect']!r} from {step['command']}")
 
 
+def do_web_open(step):
+    import browser
+    browser.open_(step["source"], PROJECT, step.get("login", False))
+
+
+def do_web_show(step):
+    import browser
+    if not browser.show(step["how"], step["args"]):
+        skipped.add(step["target"])
+        r.mark("skip", key=STEP[0])
+
+
+def do_web_inspect(step):
+    import browser
+    if step["target"] in skipped:
+        r.mark("skip", key=STEP[0])
+        return
+    facts[step["target"]] = browser.inspect()
+
+
+def do_web_prove(step):
+    import browser
+    if step["target"] in skipped:
+        r.mark("skip", key=STEP[0])
+        return
+    css, xpath = browser.selectors(facts[step["target"]])
+    query = css if step["kind"] == "css" else xpath
+    browser.prove(query)
+    r.mark("card", key=STEP[0], pairs=[[step["kind"].upper().replace("XPATH", "XPath"), query], ["We use", step["chosen"]]])
+
+
+def do_web_click(step):
+    import browser
+    if not browser.click(step["text"]):
+        r.mark("skip", key=STEP[0])
+
+
+def do_web_scroll(step):
+    import browser
+    browser.scroll(step.get("amount", 600))
+
+
+def do_web_close(step):
+    import browser
+    browser.close()
+    r.vscode_front()
+
+
+def do_serve(step):
+    """Starts the Trace Viewer or report server behind the scenes, so the browser can open it."""
+    subprocess.Popen(["powershell", "-NoProfile", "-Command", step["command"]], cwd=PROJECT, env=stage.fresh_env())
+    time.sleep(12)
+
+
+def do_view(step):
+    """Opens a produced file, such as a screenshot, inside VS Code."""
+    r.vscode_front()
+    show_panel(False)
+    stage.press("ctrl", "p")
+    time.sleep(1)
+    type_exact(step["name"], 0.08)
+    time.sleep(1.5)
+    stage.press("enter")
+    time.sleep(3)
+    current[0] = None
+
+
 def do_slides(step):
     pass  # slides are drawn by the renderer
 
@@ -421,6 +489,7 @@ def main():
     try:
         for index, step in enumerate(LESSON["steps"]):
             key = f"s{index:02d}"
+            STEP[0] = key
             r.log("STEP", key, step["do"], step["say"][:60])
             r.mark("line", key=key)
             globals()["do_" + step["do"]](step)

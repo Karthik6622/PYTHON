@@ -11,13 +11,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lesson: [46]
+        lesson: [20, 33, 45]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pyautogui pywinauto websocket-client edge-tts imageio-ffmpeg opencv-python-headless numpy pillow python-pptx truststore
+      - run: pip install pyautogui pywinauto websocket-client edge-tts imageio-ffmpeg opencv-python-headless numpy pillow python-pptx truststore playwright
       - run: python ../recording/job.py
         timeout-minutes: 180
         working-directory: lesson01

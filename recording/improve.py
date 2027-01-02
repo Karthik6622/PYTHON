@@ -3,6 +3,7 @@ import re
 
 from content import edit, new, note, run, show, type_
 from content_more_a import IMPORT, SLOW, cmd, watch
+from detailed import SECTIONS
 from extras import EXTRAS
 from more import FINAL_COURSE, HEAD, OPEN, ORDER, enrich
 
@@ -269,3 +270,12 @@ def build(n):
 
 
 COURSE = {n: build(n) for n in range(5, 47)}
+
+for n, part in SECTIONS.items():  # these two videos are taught again from the start, in more depth
+    old = COURSE[n]
+    steps = enrich(dict(files={}, steps=[dict(s) for s in part["steps"]]))
+    recap = [(r, r) for r in part["recap"]]
+    outro = [("bullets", "What you learned", [old["outro"][0][2][0]] + recap + [("Your practice task. " + part["practice"], "Practice: " + part["practice"])])] + old["outro"][1:]
+    steps += [s for s in old["steps"] if s["do"] == "slides" and any(slide[1] in ("Common mistakes", "Interview question") for slide in s["deck"])][-1:]
+    COURSE[n] = dict(old, intro=part["intro"], outro=outro, steps=steps, files={}, setup=[], clean=True)
+    COURSE[n].pop("use", None)

@@ -1,5 +1,7 @@
 """Draws the teaching slides (video frames) and writes the matching PowerPoint file."""
 
+import re
+
 from PIL import Image, ImageDraw, ImageFont
 from pptx import Presentation
 from pptx.dml.color import RGBColor
@@ -62,7 +64,59 @@ def fit_line(draw, text, x, y, width, height):
         draw.text((x, y + (i - (len(lines) - 1) / 2) * size * 1.2), line, font=font(size), fill=WHITE, anchor="lm")
 
 
-def slide(lesson, kind, heading, items, shown, code=FIRST_TEST):
+BAND = 940
+
+
+def band(chapter, pairs):
+    """The strip under the screen: what this part is about, and what the words on screen mean. Nothing is covered."""
+    image = Image.new("RGB", (W, H - BAND), NAVY)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([0, 0, W, 4], fill=GREEN)
+    draw.text((30, 28), chapter or "Follow along", font=font(30, "seguisb.ttf"), fill=GREEN, anchor="lm")
+    for size in (32, 28, 24, 20):
+        mono, plain = font(size, "consolab.ttf"), font(size)
+        rows, x = [[]], 30
+        for term, meaning in pairs:
+            width = draw.textlength(term, font=mono) + 14 + draw.textlength(meaning, font=plain)
+            if x + width > W - 30 and rows[-1]:
+                rows.append([])
+                x = 30
+            rows[-1].append((x, term, meaning))
+            x += width + 60
+        if len(rows) <= 2 and x <= W:
+            break
+    for row, entries in enumerate(rows[:2]):
+        y = 72 + row * 44
+        for x, term, meaning in entries:
+            draw.text((x, y), term, font=mono, fill=YELLOW, anchor="lm")
+            draw.text((x + draw.textlength(term, font=mono) + 14, y), meaning, font=plain, fill=WHITE, anchor="lm")
+    return image
+
+
+def bullet(draw, title, detail, y, height):
+    """A heading with its explanation underneath, both kept inside the card."""
+    if re.sub(r"\W", "", detail).lower() == re.sub(r"\W", "", title).lower():
+        detail = ""
+    if not detail:
+        fit_line(draw, title, 205, y + height // 2, 1560, height)
+        return
+    for big, small in ((38, 28), (34, 26), (30, 24), (26, 21), (23, 19), (20, 17)):
+        head = wrap(draw, title, font(big, "seguisb.ttf"), 1560)
+        body = wrap(draw, detail, font(small), 1560)
+        total = len(head) * big * 1.25 + len(body) * small * 1.3 + 4
+        if total <= height - 12:
+            break
+    top = y + (height - total) / 2
+    for line in head:
+        draw.text((205, top), line, font=font(big, "seguisb.ttf"), fill=WHITE)
+        top += big * 1.25
+    top += 4
+    for line in body:
+        draw.text((205, top), line, font=font(small), fill=GREY)
+        top += small * 1.3
+
+
+def slide(lesson, kind, heading, items, shown, code=FIRST_TEST, details=None):
     """The slide as it looks while step number `shown` (0-based) is being explained."""
     if kind == "title":
         image, draw = base(lesson)
@@ -74,13 +128,14 @@ def slide(lesson, kind, heading, items, shown, code=FIRST_TEST):
     image, draw = base(lesson, heading)
     visible = [x for x in items[:shown + 1] if x]
     if kind == "bullets":
-        step = min(130, 700 // max(1, sum(1 for x in items if x)))
+        step = min(172, 760 // max(1, sum(1 for x in items if x)))
+        shown_details = [d for d, x in zip(details or items, items) if x]
         for i, text in enumerate(visible):
-            y = 290 + i * step
+            y = 250 + i * step
             newest = i == len(visible) - 1
-            draw.rounded_rectangle([110, y, 1810, y + step - 22], 18, fill=CARD, outline=GREEN if newest else None, width=4)
+            draw.rounded_rectangle([110, y, 1810, y + step - 18], 18, fill=CARD, outline=GREEN if newest else None, width=4)
             draw.ellipse([145, y + (step - 22) // 2 - 12, 169, y + (step - 22) // 2 + 12], fill=GREEN)
-            fit_line(draw, text, 205, y + (step - 22) // 2, 1580, step - 22)
+            bullet(draw, text, shown_details[i], y, step - 22)
     elif kind == "flow":
         total = sum(1 for x in items if x)
         step = 760 // total

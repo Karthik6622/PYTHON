@@ -37,6 +37,7 @@ class Recording(produce.Recording):
 
     def __init__(self, parts):
         self.sources, self.clicks, self.spans, offset = [], [], {}, 0.0
+        self.skips, self.cards = set(), {}
         for part in parts:
             folder = ROOT / "work" / f"lesson{part:02d}"
             raw = folder / "raw30.mp4"
@@ -52,6 +53,11 @@ class Recording(produce.Recording):
             for e in data["events"]:
                 if e["kind"] == "line_end":
                     self.spans[(part, int(e["key"][1:]))] = (offset + starts[e["key"]], offset + e["time"] - origin)
+            for e in data["events"]:
+                if e["kind"] == "skip":
+                    self.skips.add((part, int(e["key"][1:])))
+                elif e["kind"] == "card":
+                    self.cards[(part, int(e["key"][1:]))] = e["pairs"]
             self.sources.append(dict(offset=offset, length=length, capture=capture, position=-1, frame=None))
             offset += length
         self.length = offset
@@ -71,30 +77,6 @@ class Recording(produce.Recording):
         return source["frame"]
 
 
-def zooms(spec):
-    editor, terminal, screen = [0, 0, 1600, 900], [0, 130, 1600, 900], None  # keep the file sidebar in view
-    result, current = [], editor
-    for step in spec["steps"]:
-        do = step["do"]
-        if do == "slides":
-            result.append(None)
-            continue
-        if do in ("type", "edit", "show", "new", "ui_close", "report_close", "window_close", "mcp_start"):
-            current = editor
-        elif do in ("run", "report_open"):
-            current = terminal
-        elif do in ("ui_open", "ui_run"):
-            current = [0, 0, 960, 540]
-        elif do in ("ui_one", "window", "command"):
-            current = screen
-        if step.get("zoom") == "screen":
-            current = screen
-        elif step.get("zoom") == "full":
-            current = [360, 70, 1200, 675]
-        result.append(current)
-    return result
-
-
 def segments(number, spec, recording, spoken):
     pieces, cues, chapters = [], [], []
     clock = 0.0
@@ -109,25 +91,29 @@ def segments(number, spec, recording, spoken):
         for kind, heading, steps, *extra in deck:
             chapters.append((clock, heading.replace("\n", " ")))
             items = [item for _, item in steps]
+            extras = dict(details=[say_ for say_, _ in steps]) if kind == "bullets" else {}
             for i, (text, _) in enumerate(steps):
                 length = say(text, clock) + (0.8 if i == len(steps) - 1 else 0.15)
-                image = slides.slide(number, kind, heading, items, i, *extra)
+                image = slides.slide(number, kind, heading, items, i, *extra, **extras)
                 pieces.append(("slide", image, length, text, clock))
                 clock += length
 
     slideshow(spec["intro"])
     previous_end = None
-    for index, (step, zoom) in enumerate(zip(spec["steps"], zooms(spec))):
+    for index, step in enumerate(spec["steps"]):
         if step["do"] == "slides":
             slideshow(step["deck"])
             previous_end = None
             continue
+        if step["key"] in recording.skips:
+            continue
         start, end = recording.spans[step["key"]]
+        zoom = None
         if step["do"] in ("ui_run", "ui_one", "window"):
             end -= 0.8  # the recording clock is a little late; never show the next window early
         if step.get("chapter"):
             chapters.append((clock, step["chapter"]))
-        length = say(step["say"], clock) + 0.9
+        length = say(step["say"], clock) + 1.2
         pieces.append(("voice", step["say"], clock))
         span = max(end - start, 0.2)
         if step["do"] == "note":  # hold the finished screen while talking
@@ -136,6 +122,8 @@ def segments(number, spec, recording, spoken):
         else:
             longest = length * 1.2 + 1.5  # waiting beyond this is compressed
             play = max(length, span if span <= longest else max(longest, span / 3))
+            if step["do"] in ("type", "edit", "new", "show"):
+                play = max(length, span)  # typing is never speeded up
         if span >= play:
             pieces.append(("video", start, end, play, index, zoom, span > play * 1.3))
         else:
@@ -160,7 +148,13 @@ def render(number):
     recording = Recording(spec["parts"])
     spoken = asyncio.run(voice.batch(texts(spec)))
     pieces, cues, chapters, total = segments(number, spec, recording, spoken)
-    cards = {i: produce.overlay(slides.term_card(s["card"])) for i, s in enumerate(spec["steps"]) if s.get("card")}
+    cards, chapter = {}, ""
+    for i, s in enumerate(spec["steps"]):
+        if s["do"] == "slides":
+            continue
+        chapter = s.get("chapter") or chapter
+        pairs = recording.cards.get(s["key"]) or s.get("card") or []
+        cards[i] = cv2.cvtColor(np.array(slides.band(chapter, pairs)), cv2.COLOR_RGB2BGR)
     mark = np.array(Image.open(ROOT / "channel" / "video_watermark.png").resize((84, 84)))
     mark_colour, mark_alpha = mark[..., 2::-1].astype(np.float32), mark[..., 3:].astype(np.float32) / 255 * 0.75
 
@@ -202,19 +196,12 @@ def render(number):
                 if np.abs(target - view).max() < 0.5:
                     view = target.copy()
                 rings = [(x, y, (s - t) / 0.55) for t, x, y in recording.clicks if 0 <= s - t < 0.55] if b > a else []
-                since = written + i - began
-                fade = min(1.0, (since - 20) / 10) if index in cards and since > 20 else 0
-                state = (int(s * FPS), tuple(view.round(1)), round(fade, 1), quick, tuple(rings), index)
+                state = (int(s * FPS), tuple(view.round(1)), tuple(rings), index)
                 if state != cache[0]:
                     frame = recording.read(s).copy()
                     for x, y, age in rings:
                         cv2.circle(frame, (x, y), int(14 + 34 * age), (0, 200, 255), max(2, int(7 * (1 - age))), cv2.LINE_AA)
-                    left, top, width, height = view
-                    if width < W - 2:
-                        matrix = np.float32([[W / width, 0, -left * W / width], [0, H / height, -top * H / height]])
-                        frame = cv2.warpAffine(frame, matrix, (W, H), flags=cv2.INTER_CUBIC)
-                    if fade > 0:
-                        produce.stamp(frame, cards[index], fade)
+                    frame[slides.BAND:] = cards[index]
                     area = frame[40:124, W - 120:W - 36]
                     area[:] = (area * (1 - mark_alpha) + mark_colour * mark_alpha).astype(np.uint8)
                     cache = (state, frame.tobytes())

@@ -29,7 +29,7 @@ def seed(text, n):
 
 async def sentence(text):
     """PCM and word timings of one sentence, with the engine's silent padding cut off."""
-    pace = f"{seed(text, 7) - 13:+d}%"  # a calm teaching pace
+    pace = f"{seed(text, 7) - 16:+d}%"  # a calm teaching pace
     key = hashlib.md5(f"{VOICE}{pace}{text}".encode()).hexdigest()
     audio, meta = CACHE / f"{key}.mp3", CACHE / f"{key}.json"
     if not meta.exists():

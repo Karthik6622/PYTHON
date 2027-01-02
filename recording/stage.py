@@ -57,9 +57,11 @@ def windows():
 
 
 def maximize(win):
+    """Fills the top 940 pixels. The strip below stays free for the on-screen explanation."""
     try:
         win.set_focus()
-        win.maximize()
+        ctypes.windll.user32.ShowWindow(win.handle, 9)
+        ctypes.windll.user32.SetWindowPos(win.handle, 0, -7, 0, 1934, 947, 0x0040)
     except Exception as error:
         print("maximize failed", error)
 

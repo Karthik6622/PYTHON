@@ -7,6 +7,7 @@ from content import edit, new, note, run, show, type_
 from content_more_a import IMPORT, LESSONS as A, SLOW, close, cmd, watch, window
 from extras import COMMENT, EXTRAS
 from plan import PLAN, part, video
+from teach import teach
 
 
 # ------------------------------------------------------------ plain-language reading of one line
@@ -87,8 +88,8 @@ def explain(line):
 
 # ------------------------------------------------------------ add the read-through and the break-and-fix exercise
 def enrich(spec):
-    files, current, out, read_before = dict(spec.get("files", {})), None, [], False
-    for step in spec["steps"]:
+    files, current, out = dict(spec.get("files", {})), None, []
+    for step in teach(spec["steps"], explain, "https://demo.playwright.dev", spec.get("files")):
         out.append(step)
         do = step["do"]
         if do == "new":
@@ -101,19 +102,7 @@ def enrich(spec):
             lines[i] = lines[i][:len(lines[i]) - len(lines[i].lstrip())] + step["text"]
             files[current] = "\n".join(lines)
         elif do == "type" and current:
-            start = files.get(current, "").count("\n")
             files[current] = files.get(current, "") + step["code"]
-            if not current.endswith(".ts"):
-                continue
-            found = [(n, explain(line)) for n, line in enumerate(files[current].split("\n")[start:], start + 1)]
-            found = [(n, text) for n, text in found if text]
-            if len(found) < 2:
-                continue
-            for i, (n, text) in enumerate(found[:9]):
-                if not i:
-                    text = ("Let's read it back slowly, line by line. " if not read_before else "Reading it back. ") + text
-                out.append(dict(do="show", say=text, path=current, needle=None, line=n, lines=1, card=None, chapter=None))
-            read_before = True
     if not any(s.get("expect") == "1 failed" or "failed" in s.get("expect", "") for s in out):
         out = break_and_fix(out, files)
     return out
