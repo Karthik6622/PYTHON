@@ -207,7 +207,7 @@ def do_new(step):
         click_row(same[-1].split("/")[-1] if same else folder)
     else:
         name = path  # typing folders with the name creates them
-        stage.click(200, 900)  # empty space in the Explorer selects the project root
+        stage.click(200, 805)  # empty space in the Explorer selects the project root
     time.sleep(1)
     r.code.click(".explorer-viewlet .action-label, .pane-header .action-label", "new file")
     time.sleep(1)

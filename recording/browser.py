@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 import record_lesson as r
 import stage
 
-_state = {"play": None, "context": None, "page": None, "devtools": False, "target": None}
+_state = {"play": None, "context": None, "page": None, "devtools": False, "target": None, "scale": None}
 
 
 def _window():
@@ -21,7 +21,11 @@ def _window():
 
 
 def open_(source, project, login=False):
+    scale = 1.15 if "localhost" in source.get("url", "") else 1.5  # tool screens need more room than web pages
+    if _state["context"] is not None and _state["scale"] != scale:
+        close()
     if _state["context"] is None:
+        _state["scale"] = scale
         profile = tempfile.mkdtemp(prefix="rk-web-")
         os.makedirs(os.path.join(profile, "Default"))
         with open(os.path.join(profile, "Default", "Preferences"), "w") as handle:
@@ -29,9 +33,9 @@ def open_(source, project, login=False):
         _state["play"] = sync_playwright().start()
         _state["context"] = _state["play"].chromium.launch_persistent_context(
             profile, channel="msedge", headless=False, no_viewport=True,
-            args=["--window-position=0,0", "--window-size=1920,940", "--force-device-scale-factor=1.5",
+            args=["--window-position=0,0", "--window-size=1920,940", f"--force-device-scale-factor={scale}",
                   "--disable-features=msEdgeSidebarV2,msImplicitSignin,msShoppingTrigger", "--no-first-run"],
-            ignore_default_args=["--enable-automation"])
+            chromium_sandbox=True, ignore_default_args=["--enable-automation", "--no-sandbox"])
         _state["page"] = _state["context"].pages[0] if _state["context"].pages else _state["context"].new_page()
         stage.maximize(_window())
     page = _state["page"]
@@ -53,6 +57,10 @@ def open_(source, project, login=False):
         page.get_by_placeholder("Password").fill("secret_sauce")
         page.get_by_role("button", name="Login").click()
         page.wait_for_url("**/inventory.html")
+    if "todomvc" in source.get("url", ""):  # one item, so that the list and counter exist to be inspected
+        box = page.get_by_placeholder("What needs to be done?")
+        box.fill("Learn Playwright")
+        box.press("Enter")
     time.sleep(3)
 
 
@@ -139,8 +147,13 @@ def click(text):
             found.first.wait_for(state="visible", timeout=2500)
         except Exception:
             continue
+        before = page.url
+        link = found.first.evaluate("e => !!e.closest('a')")
         stage.click(*_screen_point(found.first), seconds=1.1)
         time.sleep(2.5)
+        if link and page.url == before:
+            found.first.click()
+            time.sleep(2.5)
         return True
     r.log("nothing to click for", text)
     return False

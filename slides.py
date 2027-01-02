@@ -95,7 +95,8 @@ def band(chapter, pairs):
 
 def bullet(draw, title, detail, y, height):
     """A heading with its explanation underneath, both kept inside the card."""
-    if re.sub(r"\W", "", detail).lower() == re.sub(r"\W", "", title).lower():
+    plain, head_plain = (re.sub(r"\W", "", x).lower() for x in (detail, title))
+    if head_plain in plain and len(plain) - len(head_plain) < 70:
         detail = ""
     if not detail:
         fit_line(draw, title, 205, y + height // 2, 1560, height)
