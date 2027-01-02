@@ -8,6 +8,10 @@ jobs:
   record:
     runs-on: windows-2025
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        lesson: [4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,9 +24,10 @@ jobs:
         shell: powershell
         env:
           PYTHONIOENCODING: utf-8
+          LESSON: ${{ matrix.lesson }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: recording
+          name: recording-${{ matrix.lesson }}
           path: lesson01/out
           retention-days: 7

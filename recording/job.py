@@ -1,8 +1,13 @@
-"""Records the practical parts of lessons 3 and 4. Narration is added later, so each step just holds a moment."""
+"""Records the practical part of one lesson from content.py and verifies every file and every command output.
+
+Usage on the cloud machine: python job.py   (lesson number in the LESSON environment variable)
+"""
 
 import contextlib
+import ctypes
 import json
 import os
+import re
 import subprocess
 import time
 import traceback
@@ -12,8 +17,12 @@ import pyautogui
 
 import record_lesson as r
 import stage
+from content import LESSONS
 
+NUMBER = int(os.environ["LESSON"])
+LESSON = LESSONS[NUMBER]
 PROJECT = r.PROJECT
+OUT = os.path.join(r.OUT, f"lesson{NUMBER:02d}")
 FIRST = """import { test, expect } from '@playwright/test';
 
 test('get started link opens the installation page', async ({ page }) => {
@@ -22,21 +31,64 @@ test('get started link opens the installation page', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Installation' })).toBeVisible();
 });
 """
-ROW = ".explorer-folders-view .monaco-list-row"
+TSCONFIG = {"compilerOptions": {"strict": True, "target": "esnext", "module": "nodenext", "noEmit": True, "allowImportingTsExtensions": True,
+                                "types": ["node"]}, "include": ["basics/**/*.ts"]}
+written = {}
 
 
+# ----------------------------------------------------------------- exact typing
+class _Key(ctypes.Structure):
+    _fields_ = [("vk", ctypes.c_ushort), ("scan", ctypes.c_ushort), ("flags", ctypes.c_ulong), ("time", ctypes.c_ulong), ("extra", ctypes.c_void_p),
+                ("pad", ctypes.c_ulonglong)]
+
+
+class _Input(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_ulong), ("key", _Key)]
+
+
+def type_exact(text, interval=0.045):
+    """Sends characters as Unicode, so symbols like < > ` $ arrive exactly whatever the keyboard layout."""
+    for char in text:
+        if char == "\n":
+            pyautogui.press("enter")
+        else:
+            for flags in (0x0004, 0x0004 | 0x0002):
+                event = _Input(1, _Key(0, ord(char), flags, 0, None, 0))
+                ctypes.windll.user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(event))
+        time.sleep(interval)
+
+
+# ----------------------------------------------------------------- set up (not recorded)
 def setup():
-    r.prepare(keep_node=True, extra_settings={"security.workspace.trust.enabled": False, "explorer.autoReveal": False})
+    r.prepare(keep_node=True, extra_settings={
+        "security.workspace.trust.enabled": False, "explorer.autoReveal": True, "terminal.integrated.initialHint": False,
+        "terminal.integrated.suggest.enabled": False, "editor.inlineSuggest.enabled": False, "javascript.suggest.autoImports": False,
+        "typescript.suggest.autoImports": False})
     r.ps("Set-ExecutionPolicy -Scope CurrentUser RemoteSigned -Force")
+    for folder in ("WindowsPowerShell", "PowerShell"):
+        path = os.path.join(os.path.expanduser("~"), "Documents", folder)
+        os.makedirs(path, exist_ok=True)
+        with open(os.path.join(path, "Microsoft.PowerShell_profile.ps1"), "w") as handle:
+            handle.write("Set-PSReadLineOption -PredictionSource None -ErrorAction SilentlyContinue\n")
     installer = os.path.join(os.environ["TEMP"], "vscode.exe")
     urllib.request.urlretrieve("https://update.code.visualstudio.com/latest/win32-x64-user/stable", installer)
     subprocess.run([installer, "/VERYSILENT", "/NORESTART", "/MERGETASKS=!runcode,addtopath"], check=True)
     os.makedirs(PROJECT, exist_ok=True)
     env = stage.fresh_env()
-    subprocess.run("npm init --yes playwright@latest -- --quiet --lang=ts", cwd=PROJECT, env=env, shell=True, check=True)
+
+    def shell(command):
+        subprocess.run(command, cwd=PROJECT, env=env, shell=True, check=True)
+
+    shell("node --version")
+    shell("npm init --yes playwright@latest -- --quiet --lang=ts")
     with open(os.path.join(PROJECT, "tests", "first.spec.ts"), "w", encoding="utf-8") as handle:
         handle.write(FIRST)
-    r.log(os.listdir(PROJECT))
+    if NUMBER > 4:
+        shell("npm install -D typescript@5")
+        shell("npm pkg set type=module")
+        os.makedirs(os.path.join(PROJECT, "basics"), exist_ok=True)
+        with open(os.path.join(PROJECT, "tsconfig.json"), "w") as handle:
+            json.dump(TSCONFIG, handle, indent=2)
 
 
 def open_code():
@@ -48,182 +100,223 @@ def open_code():
     stage.press("escape")
     stage.press("ctrl", "`")
     r.code.wait("PS ", 60)
-    time.sleep(4)
+    time.sleep(5)
 
 
-def step(key, seconds=2.5):
-    r.mark("line", key=key)
-    r.log("STEP", key)
-    time.sleep(seconds)
+# ----------------------------------------------------------------- actions
+def full(path):
+    return os.path.join(PROJECT, *path.split("/"))
 
 
-def open_file(name):
-    r.code.click(ROW, name)
+def read(path):
+    with open(full(path), encoding="utf-8") as handle:
+        return handle.read().replace("\r\n", "\n")
+
+
+def editor_click():
+    stage.click(1250, 300, 0.4)
+
+
+def open_file(path):
+    stage.press("ctrl", "p")
+    time.sleep(0.8)
+    type_exact(path.split("/")[-1], 0.05)
+    time.sleep(0.8)
+    stage.press("enter")
+    time.sleep(1.2)
+    current[0] = path
+
+
+def goto_line(number):
+    editor_click()
+    stage.press("ctrl", "g")
+    type_exact(f"{number}\n", 0.08)
+    time.sleep(0.5)
+
+
+def line_of(path, needle):
+    return next(i for i, line in enumerate(read(path).split("\n"), 1) if needle in line)
+
+
+def save_and_check(path):
+    stage.press("ctrl", "s")
+    time.sleep(1.2)
+    found = read(path).rstrip()
+    if found != written[path].rstrip():
+        raise RuntimeError(f"{path} differs from the script:\n{found!r}\nexpected\n{written[path]!r}")
+
+
+current = [None]
+
+
+def do_note(step):
     time.sleep(1.5)
 
 
-def select(name, needle, lines=1):
-    """Highlights the lines that are being explained, starting at the first line containing `needle`."""
-    with open(os.path.join(PROJECT, name), encoding="utf-8") as handle:
-        number = next(i for i, line in enumerate(handle.read().splitlines(), 1) if needle in line)
-    stage.click(1250, 300, 0.4)
-    stage.press("ctrl", "g")
-    stage.type_text(f"{number}\n", 0.08)
-    time.sleep(0.4)
+def do_new(step):
+    path = step["path"]
+    name = path.split("/")[-1]
+    tree = r.code.run("document.querySelector('.explorer-folders-view').textContent") or ""
+    row = ".explorer-folders-view .monaco-list-row"
+    if not any(p.startswith(path.split("/")[0] + "/") for p in written):
+        r.code.click(row, path.split("/")[0])
+    else:
+        r.code.click(row, [p for p in written if p.startswith("basics/")][-1].split("/")[-1])
+    time.sleep(1)
+    r.code.click(".explorer-viewlet .action-label, .pane-header .action-label", "new file")
+    time.sleep(1)
+    type_exact(name, 0.09)
+    time.sleep(0.5)
+    stage.press("enter")
+    time.sleep(2)
+    written[path] = ""
+    current[0] = path
+    if not os.path.exists(full(path)):
+        raise RuntimeError("file was not created: " + path + " tree: " + tree)
+
+
+def do_type(step):
+    path = current[0]
+    editor_click()
+    stage.press("ctrl", "end")
+    type_exact(step["code"])
+    written[path] += step["code"]
+    time.sleep(0.6)
+    save_and_check(path)
+
+
+def do_edit(step):
+    path = current[0]
+    number = line_of(path, step["needle"])
+    goto_line(number)
+    stage.press("end")
+    pyautogui.hotkey("shift", "home")
+    time.sleep(1.2)
+    type_exact(step["text"])
+    lines = written[path].split("\n")
+    old = lines[number - 1]
+    lines[number - 1] = old[:len(old) - len(old.lstrip())] + step["text"]
+    written[path] = "\n".join(lines)
+    save_and_check(path)
+
+
+def do_show(step):
+    if current[0] != step["path"]:
+        open_file(step["path"])
+    goto_line(line_of(step["path"], step["needle"]))
     stage.press("home")
-    for _ in range(lines):
+    for _ in range(step["lines"]):
         pyautogui.hotkey("shift", "down")
         time.sleep(0.12)
+    time.sleep(1.5)
 
 
-def command(text, wait, key, timeout=180):
+def wait_prompt(timeout=180):
+    """The command has finished when the last terminal row is an empty prompt again."""
+    end = time.time() + timeout
+    while time.time() < end:
+        rows = [row.strip() for row in r.code.terminal().split("\n") if row.strip()]
+        if rows and re.search(r"^PS [^>]*>$", rows[-1]):
+            return
+        time.sleep(0.7)
+    raise RuntimeError("command did not finish: " + r.code.terminal()[-800:])
+
+
+def terminal_command(command):
     r.focus_terminal()
     r.term("cls")
-    step(key, 0.5)
-    r.term(text)
-    r.code.wait(wait, timeout)
-    time.sleep(3)
+    time.sleep(0.5)
+    r.term(command)
 
 
-def lesson03():
-    step("s_open", 3)
-    open_file("package.json")
-    step("s_package")
-    select("package.json", '"scripts"', 1)
-    step("s_scripts")
-    select("package.json", '"devDependencies"', 4)
-    step("s_deps")
-    open_file("package-lock.json")
-    step("s_lock")
-    r.code.click(ROW, "node_modules")
-    step("s_modules", 3)
-    r.code.click(ROW, "node_modules")
-    open_file("playwright.config.ts")
-    step("s_config")
-    select("playwright.config.ts", "import { defineConfig", 1)
-    step("c_import")
-    select("playwright.config.ts", "testDir", 1)
-    step("c_testdir")
-    select("playwright.config.ts", "fullyParallel", 1)
-    step("c_parallel")
-    select("playwright.config.ts", "forbidOnly", 1)
-    step("c_forbid")
-    select("playwright.config.ts", "retries:", 1)
-    step("c_retries")
-    select("playwright.config.ts", "workers:", 1)
-    step("c_workers")
-    select("playwright.config.ts", "reporter:", 1)
-    step("c_reporter")
-    select("playwright.config.ts", "use: {", 7)
-    step("c_use")
-    select("playwright.config.ts", "projects: [", 16)
-    step("c_projects", 3)
-    r.code.click(ROW, "tests")
-    time.sleep(1)
-    if "first.spec.ts" not in (r.code.run("document.querySelector('.explorer-folders-view').textContent") or ""):
-        r.code.click(ROW, "tests")
-    open_file("example.spec.ts")
-    step("s_example", 3)
-    open_file(".gitignore")
-    step("s_gitignore", 3)
-    command("npx playwright test", "passed (", "s_run")
-    step("s_results", 4)
-    step("s_end", 3)
+def do_run(step):
+    terminal_command(step["command"])
+    time.sleep(1.5)
+    wait_prompt()
+    time.sleep(1.5)
+    screen = r.code.terminal()
+    r.log("OUTPUT", step["command"], "\n", screen.strip()[-900:])
+    if step["expect"].lower() not in screen.lower():
+        raise RuntimeError(f"expected {step['expect']!r} from {step['command']}")
+    if step["expect"] == "" and "error" in screen.lower():
+        raise RuntimeError("unexpected error from " + step["command"])
 
 
-def lesson04():
-    r.code.click(ROW, "tests")
-    if "first.spec.ts" not in (r.code.run("document.querySelector('.explorer-folders-view').textContent") or ""):
-        r.code.click(ROW, "tests")
-    open_file("first.spec.ts")
-    step("r_open", 3)
-    command("npx playwright test", "passed (", "r_all")
-    command("npx playwright test --headed --project=chromium", "passed (", "r_headed")
-    command("npx playwright test first.spec.ts --project=chromium", "passed (", "r_file")
-    command('npx playwright test -g "get started link" --project=chromium', "passed (", "r_title")
-    command("npx playwright test first.spec.ts:3 --project=firefox", "passed (", "r_line")
-    r.focus_terminal()
-    r.term("cls")
-    step("r_script", 0.5)
-    r.term('npm pkg set scripts.test="playwright test"')
-    time.sleep(4)
-    open_file("package.json")
-    select("package.json", '"test"', 1)
-    step("r_script_view", 3)
-    command("npm test", "passed (", "r_npmtest")
-    open_file("first.spec.ts")
-    r.focus_terminal()
-    r.term("cls")
-    step("r_ui", 0.5)
-    r.term("npx playwright test --ui")
-    window = stage.window(r".*Playwright Test.*", timeout=90)
-    stage.maximize(window)
-    time.sleep(5)
-    step("r_ui_open", 3)
-    buttons = [b for b in window.descendants(control_type="Button") if b.window_text().lower().startswith("run all")]
-    r.log("run buttons", [b.window_text() for b in buttons])
+ui_window = [None]
+
+
+def do_ui_open(step):
+    terminal_command("npx playwright test --ui")
+    ui_window[0] = stage.window(r".*Playwright Test.*", timeout=90)
+    stage.maximize(ui_window[0])
+    time.sleep(6)
+
+
+def do_ui_run(step):
+    stage.click(135, 117)
+    time.sleep(2)
+    buttons = [b for b in ui_window[0].descendants(control_type="Button") if b.window_text().lower().startswith("run all")]
     if buttons:
         stage.click_element(buttons[0])
-    else:
-        stage.click(135, 117)
-    time.sleep(2)
-    step("r_ui_run", 25)
-    stage.click(190, 214)  # select a finished test so its steps are shown
-    step("r_ui_trace", 6)
-    window.close()
+    time.sleep(25)
+
+
+def do_ui_one(step):
+    stage.click(190, 214)
+    time.sleep(12)
+
+
+def do_ui_close(step):
+    ui_window[0].close()
     time.sleep(2)
     r.vscode_front()
     r.focus_terminal()
     stage.press("ctrl", "c")
-    time.sleep(2)
-    command("npx playwright show-report", "Serving HTML report", "r_report", 60)
-    r.report_window()
-    step("r_report_view", 5)
-    r.vscode_front()
-    r.focus_terminal()
-    stage.press("ctrl", "c")
-    step("r_end", 3)
-
-
-def record(name, steps):
-    out = os.path.join(r.OUT, name)
-    os.makedirs(out, exist_ok=True)
-    r.EVENTS.clear()
-    stage.CLICKS.clear()
-    process = subprocess.Popen([r.FFMPEG, "-y", "-v", "error", "-f", "gdigrab", "-framerate", "30", "-draw_mouse", "1", "-i", "desktop", "-c:v", "libx264",
-                                "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-g", "60", os.path.join(out, "raw.mp4")], stdin=subprocess.PIPE)
     time.sleep(3)
-    ok = True
-    try:
-        steps()
-    except Exception:
-        ok = False
-        r.log(traceback.format_exc())
-        pyautogui.screenshot(os.path.join(out, "failure.png"))
-        r.log("terminal:", r.code.terminal()[-1500:])
-    r.mark("end")
-    process.communicate(b"q", timeout=120)
-    with open(os.path.join(out, "events.json"), "w", encoding="utf-8") as handle:
-        json.dump({"events": r.EVENTS, "clicks": stage.CLICKS}, handle)
-    for file in ("package.json", "playwright.config.ts", "tests/example.spec.ts", ".gitignore"):
-        with contextlib.suppress(OSError), open(os.path.join(PROJECT, file), encoding="utf-8") as source:
-            r.log(f"----- {file}\n{source.read()}")
-    return ok
+
+
+def do_report_open(step):
+    terminal_command("npx playwright show-report")
+    r.code.wait("Serving HTML report", 60)
+    r.report_window()
+    time.sleep(4)
+
+
+def do_report_close(step):
+    r.vscode_front()
+    r.focus_terminal()
+    stage.press("ctrl", "c")
+    time.sleep(3)
 
 
 def main():
+    os.makedirs(OUT, exist_ok=True)
     setup()
-    r.DURATIONS.update({"trust": 1})
     open_code()
-    r.code.click(ROW, "tests")
-    open_file("first.spec.ts")
-    r.focus_terminal()
-    r.term("npx playwright test")  # so the report and results folders exist, as after lesson 3
-    r.code.wait("passed (", 180)
-    r.term("cls")
-    r.code.click(ROW, "tests")
-    if not record("lesson04", lesson04):
+    process = subprocess.Popen([r.FFMPEG, "-y", "-v", "error", "-f", "gdigrab", "-framerate", "30", "-draw_mouse", "1", "-i", "desktop", "-c:v", "libx264",
+                                "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-g", "60", os.path.join(OUT, "raw.mp4")], stdin=subprocess.PIPE)
+    time.sleep(3)
+    failed = False
+    try:
+        for index, step in enumerate(LESSON["steps"]):
+            key = f"s{index:02d}"
+            r.log("STEP", key, step["do"], step["say"][:60])
+            r.mark("line", key=key)
+            globals()["do_" + step["do"]](step)
+            r.mark("line_end", key=key)
+    except Exception:
+        failed = True
+        r.log(traceback.format_exc())
+        pyautogui.screenshot(os.path.join(OUT, "failure.png"))
+        with contextlib.suppress(Exception):
+            r.log("terminal:", r.code.terminal()[-1500:])
+    r.mark("end")
+    process.communicate(b"q", timeout=120)
+    with open(os.path.join(OUT, "events.json"), "w", encoding="utf-8") as handle:
+        json.dump({"events": r.EVENTS, "clicks": stage.CLICKS}, handle)
+    if failed:
         raise SystemExit(1)
+    r.log("RECORDED lesson", NUMBER)
 
 
 main()

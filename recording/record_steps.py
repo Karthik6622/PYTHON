@@ -1,0 +1,322 @@
+"""Records the practical part of one lesson from content.py and verifies every file and every command output.
+
+Usage on the cloud machine: python job.py   (lesson number in the LESSON environment variable)
+"""
+
+import contextlib
+import ctypes
+import json
+import os
+import re
+import subprocess
+import time
+import traceback
+import urllib.request
+
+import pyautogui
+
+import record_lesson as r
+import stage
+from content import LESSONS
+
+NUMBER = int(os.environ["LESSON"])
+LESSON = LESSONS[NUMBER]
+PROJECT = r.PROJECT
+OUT = os.path.join(r.OUT, f"lesson{NUMBER:02d}")
+FIRST = """import { test, expect } from '@playwright/test';
+
+test('get started link opens the installation page', async ({ page }) => {
+  await page.goto('https://playwright.dev/');
+  await page.getByRole('link', { name: 'Get started' }).click();
+  await expect(page.getByRole('heading', { name: 'Installation' })).toBeVisible();
+});
+"""
+TSCONFIG = {"compilerOptions": {"strict": True, "target": "esnext", "module": "nodenext", "noEmit": True, "allowImportingTsExtensions": True,
+                                "types": ["node"]}, "include": ["basics/**/*.ts"]}
+written = {}
+
+
+# ----------------------------------------------------------------- exact typing
+class _Key(ctypes.Structure):
+    _fields_ = [("vk", ctypes.c_ushort), ("scan", ctypes.c_ushort), ("flags", ctypes.c_ulong), ("time", ctypes.c_ulong), ("extra", ctypes.c_void_p),
+                ("pad", ctypes.c_ulonglong)]
+
+
+class _Input(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_ulong), ("key", _Key)]
+
+
+def type_exact(text, interval=0.045):
+    """Sends characters as Unicode, so symbols like < > ` $ arrive exactly whatever the keyboard layout."""
+    for char in text:
+        if char == "\n":
+            pyautogui.press("enter")
+        else:
+            for flags in (0x0004, 0x0004 | 0x0002):
+                event = _Input(1, _Key(0, ord(char), flags, 0, None, 0))
+                ctypes.windll.user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(event))
+        time.sleep(interval)
+
+
+# ----------------------------------------------------------------- set up (not recorded)
+def setup():
+    r.prepare(keep_node=True, extra_settings={
+        "security.workspace.trust.enabled": False, "explorer.autoReveal": True, "terminal.integrated.initialHint": False,
+        "terminal.integrated.suggest.enabled": False, "editor.inlineSuggest.enabled": False, "javascript.suggest.autoImports": False,
+        "typescript.suggest.autoImports": False})
+    r.ps("Set-ExecutionPolicy -Scope CurrentUser RemoteSigned -Force")
+    for folder in ("WindowsPowerShell", "PowerShell"):
+        path = os.path.join(os.path.expanduser("~"), "Documents", folder)
+        os.makedirs(path, exist_ok=True)
+        with open(os.path.join(path, "Microsoft.PowerShell_profile.ps1"), "w") as handle:
+            handle.write("Set-PSReadLineOption -PredictionSource None -ErrorAction SilentlyContinue\n")
+    installer = os.path.join(os.environ["TEMP"], "vscode.exe")
+    urllib.request.urlretrieve("https://update.code.visualstudio.com/latest/win32-x64-user/stable", installer)
+    subprocess.run([installer, "/VERYSILENT", "/NORESTART", "/MERGETASKS=!runcode,addtopath"], check=True)
+    os.makedirs(PROJECT, exist_ok=True)
+    env = stage.fresh_env()
+
+    def shell(command):
+        subprocess.run(command, cwd=PROJECT, env=env, shell=True, check=True)
+
+    shell("node --version")
+    shell("npm init --yes playwright@latest -- --quiet --lang=ts")
+    with open(os.path.join(PROJECT, "tests", "first.spec.ts"), "w", encoding="utf-8") as handle:
+        handle.write(FIRST)
+    if NUMBER > 4:
+        shell("npm install -D typescript@5")
+        shell("npm pkg set type=module")
+        os.makedirs(os.path.join(PROJECT, "basics"), exist_ok=True)
+        with open(os.path.join(PROJECT, "tsconfig.json"), "w") as handle:
+            json.dump(TSCONFIG, handle, indent=2)
+
+
+def open_code():
+    exe = os.path.join(os.environ["LOCALAPPDATA"], "Programs", "Microsoft VS Code", "Code.exe")
+    subprocess.Popen([exe, PROJECT, "--remote-debugging-port=9223", "--remote-allow-origins=*"], env=stage.fresh_env())
+    r.code.spot(".monaco-workbench", timeout=120)
+    time.sleep(8)
+    r.vscode_front()
+    stage.press("escape")
+    stage.press("ctrl", "`")
+    r.code.wait("PS ", 60)
+    time.sleep(5)
+
+
+# ----------------------------------------------------------------- actions
+def full(path):
+    return os.path.join(PROJECT, *path.split("/"))
+
+
+def read(path):
+    with open(full(path), encoding="utf-8") as handle:
+        return handle.read().replace("\r\n", "\n")
+
+
+def editor_click():
+    stage.click(1250, 300, 0.4)
+
+
+def open_file(path):
+    stage.press("ctrl", "p")
+    time.sleep(0.8)
+    type_exact(path.split("/")[-1], 0.05)
+    time.sleep(0.8)
+    stage.press("enter")
+    time.sleep(1.2)
+    current[0] = path
+
+
+def goto_line(number):
+    editor_click()
+    stage.press("ctrl", "g")
+    type_exact(f"{number}\n", 0.08)
+    time.sleep(0.5)
+
+
+def line_of(path, needle):
+    return next(i for i, line in enumerate(read(path).split("\n"), 1) if needle in line)
+
+
+def save_and_check(path):
+    stage.press("ctrl", "s")
+    time.sleep(1.2)
+    found = read(path).rstrip()
+    if found != written[path].rstrip():
+        raise RuntimeError(f"{path} differs from the script:\n{found!r}\nexpected\n{written[path]!r}")
+
+
+current = [None]
+
+
+def do_note(step):
+    time.sleep(1.5)
+
+
+def do_new(step):
+    path = step["path"]
+    name = path.split("/")[-1]
+    tree = r.code.run("document.querySelector('.explorer-folders-view').textContent") or ""
+    row = ".explorer-folders-view .monaco-list-row"
+    if not any(p.startswith(path.split("/")[0] + "/") for p in written):
+        r.code.click(row, path.split("/")[0])
+    else:
+        r.code.click(row, [p for p in written if p.startswith("basics/")][-1].split("/")[-1])
+    time.sleep(1)
+    r.code.click(".explorer-viewlet .action-label, .pane-header .action-label", "new file")
+    time.sleep(1)
+    type_exact(name, 0.09)
+    time.sleep(0.5)
+    stage.press("enter")
+    time.sleep(2)
+    written[path] = ""
+    current[0] = path
+    if not os.path.exists(full(path)):
+        raise RuntimeError("file was not created: " + path + " tree: " + tree)
+
+
+def do_type(step):
+    path = current[0]
+    editor_click()
+    stage.press("ctrl", "end")
+    type_exact(step["code"])
+    written[path] += step["code"]
+    time.sleep(0.6)
+    save_and_check(path)
+
+
+def do_edit(step):
+    path = current[0]
+    number = line_of(path, step["needle"])
+    goto_line(number)
+    stage.press("end")
+    pyautogui.hotkey("shift", "home")
+    time.sleep(1.2)
+    type_exact(step["text"])
+    lines = written[path].split("\n")
+    old = lines[number - 1]
+    lines[number - 1] = old[:len(old) - len(old.lstrip())] + step["text"]
+    written[path] = "\n".join(lines)
+    save_and_check(path)
+
+
+def do_show(step):
+    if current[0] != step["path"]:
+        open_file(step["path"])
+    goto_line(line_of(step["path"], step["needle"]))
+    stage.press("home")
+    for _ in range(step["lines"]):
+        pyautogui.hotkey("shift", "down")
+        time.sleep(0.12)
+    time.sleep(1.5)
+
+
+def wait_prompt(timeout=180):
+    """The command has finished when the last terminal row is an empty prompt again."""
+    end = time.time() + timeout
+    while time.time() < end:
+        rows = [row.strip() for row in r.code.terminal().split("\n") if row.strip()]
+        if rows and re.search(r"^PS [^>]*>$", rows[-1]):
+            return
+        time.sleep(0.7)
+    raise RuntimeError("command did not finish: " + r.code.terminal()[-800:])
+
+
+def terminal_command(command):
+    r.focus_terminal()
+    r.term("cls")
+    time.sleep(0.5)
+    r.term(command)
+
+
+def do_run(step):
+    terminal_command(step["command"])
+    time.sleep(1.5)
+    wait_prompt()
+    time.sleep(1.5)
+    screen = r.code.terminal()
+    r.log("OUTPUT", step["command"], "\n", screen.strip()[-900:])
+    if step["expect"].lower() not in screen.lower():
+        raise RuntimeError(f"expected {step['expect']!r} from {step['command']}")
+    if step["expect"] == "" and "error" in screen.lower():
+        raise RuntimeError("unexpected error from " + step["command"])
+
+
+ui_window = [None]
+
+
+def do_ui_open(step):
+    terminal_command("npx playwright test --ui")
+    ui_window[0] = stage.window(r".*Playwright Test.*", timeout=90)
+    stage.maximize(ui_window[0])
+    time.sleep(6)
+
+
+def do_ui_run(step):
+    stage.click(135, 117)
+    time.sleep(2)
+    buttons = [b for b in ui_window[0].descendants(control_type="Button") if b.window_text().lower().startswith("run all")]
+    if buttons:
+        stage.click_element(buttons[0])
+    time.sleep(25)
+
+
+def do_ui_one(step):
+    stage.click(190, 214)
+    time.sleep(12)
+
+
+def do_ui_close(step):
+    ui_window[0].close()
+    time.sleep(2)
+    r.vscode_front()
+    r.focus_terminal()
+    stage.press("ctrl", "c")
+    time.sleep(3)
+
+
+def do_report_open(step):
+    terminal_command("npx playwright show-report")
+    r.code.wait("Serving HTML report", 60)
+    r.report_window()
+    time.sleep(4)
+
+
+def do_report_close(step):
+    r.vscode_front()
+    r.focus_terminal()
+    stage.press("ctrl", "c")
+    time.sleep(3)
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    setup()
+    open_code()
+    process = subprocess.Popen([r.FFMPEG, "-y", "-v", "error", "-f", "gdigrab", "-framerate", "30", "-draw_mouse", "1", "-i", "desktop", "-c:v", "libx264",
+                                "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-g", "60", os.path.join(OUT, "raw.mp4")], stdin=subprocess.PIPE)
+    time.sleep(3)
+    failed = False
+    try:
+        for index, step in enumerate(LESSON["steps"]):
+            key = f"s{index:02d}"
+            r.log("STEP", key, step["do"], step["say"][:60])
+            r.mark("line", key=key)
+            globals()["do_" + step["do"]](step)
+            r.mark("line_end", key=key)
+    except Exception:
+        failed = True
+        r.log(traceback.format_exc())
+        pyautogui.screenshot(os.path.join(OUT, "failure.png"))
+        with contextlib.suppress(Exception):
+            r.log("terminal:", r.code.terminal()[-1500:])
+    r.mark("end")
+    process.communicate(b"q", timeout=120)
+    with open(os.path.join(OUT, "events.json"), "w", encoding="utf-8") as handle:
+        json.dump({"events": r.EVENTS, "clicks": stage.CLICKS}, handle)
+    if failed:
+        raise SystemExit(1)
+    r.log("RECORDED lesson", NUMBER)
+
+
+main()
