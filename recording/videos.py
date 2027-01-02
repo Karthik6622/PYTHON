@@ -23,8 +23,7 @@ VIDEOS = {
               ("PLAYWRIGHT", "API TESTING", "+ Fixtures", "mocking, storageState")),
     13: video([17, 18, 20], "Mobile, Visual, Accessibility, Page Object Model, Codegen and Git (Course #13)",
               ("PLAYWRIGHT", "FRAMEWORK", "Page Objects", "mobile, visual, Git")),
-    14: video([21], "Agentic Test Automation: Real Website with Playwright MCP, VS Code and Copilot (Course #14 Final)",
-              ("AGENTIC", "PLAYWRIGHT", "MCP + Copilot", "real project")),
+    14: video([22], LESSONS[22]["title"], LESSONS[22]["thumb"]),
 }
 
 

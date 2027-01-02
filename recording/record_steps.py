@@ -219,7 +219,7 @@ def do_type(step):
     show_panel(False)
     editor_click()
     stage.press("ctrl", "end")
-    type_exact(step["code"], 0.035)
+    type_exact(step["code"], LESSON.get("typing", 0.035))
     written[path] += step["code"]
     time.sleep(0.6)
     save_and_check(path)
