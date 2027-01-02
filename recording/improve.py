@@ -262,6 +262,9 @@ def build(n):
     spec["thumb"] = tuple(f"Lesson {n}" if t.startswith("Lesson ") else t for t in base["thumb"])
     extra_about = " ".join(lesson(k)["about"] for k in PARTS[n][1:])
     spec["about"] = f"{base['about']} {extra_about}"[:1500]
+    if n == 46:  # this project is built by hand: no agent files, no mention of agents
+        spec["files"] = {k: v for k, v in spec["files"].items() if k not in ("prompts.md", ".vscode/mcp.json")}
+        spec["steps"] = [dict(s, say="We'll organise the project properly from the start. A page object first.") if s["say"].startswith("Whatever the agent") else s for s in spec["steps"]]
     return spec
 
 
