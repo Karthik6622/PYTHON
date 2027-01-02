@@ -98,6 +98,7 @@ video(5, "Playwright VS Code Extension: Run Tests With One Click", "The VS Code\
           dict(do="command", name="Test: Run All Tests", seconds=25, say="Now run all tests. Watch the left side. Each test gets a green tick when it passes, or a red cross when it fails. The play button next to a single test runs only that one.", card=[("green tick", "passed"), ("red cross", "failed")], chapter="Run with a click"),
           note("At the bottom of this view, in the Playwright section, there is a Show browser checkbox, a Pick locator button, and Record new. We'll use picking and recording in the locator lessons.", [("Show browser", "watch the run"), ("Pick locator", "click to get a locator")]),
           dict(do="command", name="View: Show Explorer", seconds=3, say="And back to the file explorer.", card=None, chapter=None),
+          dict(do="command", name="Terminal: Focus on Terminal View", seconds=3, say="Then I switch the bottom panel back to the terminal.", card=None, chapter=None),
           run("The terminal still works exactly as before. Both ways run the same tests, so use whichever you like.", "npx playwright test --project=chromium --reporter=list", "passed"),
       ], ["The Playwright extension is published by Microsoft.", "The Testing view runs tests with a click.", "The terminal and the extension run the same tests."],
       "run a single test from the Testing view with Show browser ticked.", clean=False)
