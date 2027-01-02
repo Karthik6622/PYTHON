@@ -161,7 +161,7 @@ def do_new(step):
     tree = r.code.run("document.querySelector('.explorer-folders-view').textContent") or ""
     row = ".explorer-folders-view .monaco-list-row"
     if "/" not in path:
-        pass  # nothing is selected yet, so the new file is created in the project root
+        stage.glide(200, 420)  # the New File icon only shows while the mouse is over the Explorer; the new file goes in the root
     elif not any(p.startswith(path.split("/")[0] + "/") for p in written):
         r.code.click(row, path.split("/")[0])
     else:
