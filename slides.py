@@ -48,6 +48,20 @@ def centred(draw, text, y, face, colour, width=1500, gap=1.3):
     return y
 
 
+def fit_line(draw, text, x, y, width, height):
+    """Writes bullet text inside its card: one line if it fits, two if the card is tall enough, else smaller."""
+    size, lines = 46, [text]
+    while any(draw.textlength(line, font=font(size)) > width for line in lines):
+        if len(lines) == 1 and height >= 90:
+            size, words = 38, text.split()
+            cut = min(range(1, len(words)), key=lambda i: max(len(" ".join(words[:i])), len(" ".join(words[i:]))))
+            lines = [" ".join(words[:cut]), " ".join(words[cut:])]
+        else:
+            size -= 2
+    for i, line in enumerate(lines):
+        draw.text((x, y + (i - (len(lines) - 1) / 2) * size * 1.2), line, font=font(size), fill=WHITE, anchor="lm")
+
+
 def slide(lesson, kind, heading, items, shown, code=FIRST_TEST):
     """The slide as it looks while step number `shown` (0-based) is being explained."""
     if kind == "title":
@@ -66,7 +80,7 @@ def slide(lesson, kind, heading, items, shown, code=FIRST_TEST):
             newest = i == len(visible) - 1
             draw.rounded_rectangle([110, y, 1810, y + step - 22], 18, fill=CARD, outline=GREEN if newest else None, width=4)
             draw.ellipse([145, y + (step - 22) // 2 - 12, 169, y + (step - 22) // 2 + 12], fill=GREEN)
-            draw.text((205, y + (step - 22) // 2), text, font=font(46), fill=WHITE, anchor="lm")
+            fit_line(draw, text, 205, y + (step - 22) // 2, 1580, step - 22)
     elif kind == "flow":
         total = sum(1 for x in items if x)
         step = 760 // total
