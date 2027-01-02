@@ -323,14 +323,14 @@ topic(107, "Playwright Annotations and Tags: skip, fixme, fail, slow, only", "An
       spec_file("Create marks dot spec dot T S.", "tests/marks.spec.ts", "Annotations",
                 ("A normal test first, then one that we skip only on firefox, with a reason.", IMPORT + "\n\ntest('normal test', async ({ page }) => {\n  await page.goto('https://playwright.dev/');\n  await expect(page).toHaveTitle(/Playwright/);\n});\n\ntest('not for firefox', async ({ browserName }) => {\n  test.skip(browserName === 'firefox', 'feature not supported there');\n});", [("test.skip(condition)", "skip with a reason")]),
                 ("Fixme is for a broken test you will repair. Fail says this one is expected to fail, for a known bug. Slow triples the timeout.", "\n\ntest.fixme('broken, repair later', async () => {});\n\ntest('known bug', async () => {\n  test.fail();\n  expect(1 + 1).toBe(3);\n});\n\ntest('big report', async () => {\n  test.slow();\n});", [("fixme", "to be repaired"), ("fail()", "expected failure"), ("slow()", "3x timeout")]))
-      + [run("Read the summary. The skipped ones are listed as skipped, and the known bug counts as passed, because it failed as expected.", cmd("marks.spec.ts"), "2 skipped"),
+      + [run("Read the summary. The fixme test is listed as skipped. The firefox rule does not apply here, because we are on chromium, so that test runs. And the known bug counts as passed, because it failed as expected.", cmd("marks.spec.ts"), "1 skipped"),
          type_("Now tags, and an annotation that links a ticket number into the report.", "\n\ntest('login works', { tag: '@smoke' }, async () => {});\n\ntest('search works', { tag: ['@smoke', '@regression'] }, async () => {});\n\ntest('export works', {\n  tag: '@regression',\n  annotation: { type: 'issue', description: 'BUG-42' },\n}, async () => {});", [("tag", "label the test"), ("annotation", "extra info in reports")], "Tags"),
          run("Grep runs only matching tags. Smoke has two tests.", cmd("marks.spec.ts", " --grep '@smoke'"), "2 passed", [("--grep", "only matching")]),
          run("Grep invert runs everything except that tag.", cmd("marks.spec.ts", " --grep-invert '@regression'"), "passed", [("--grep-invert", "all but these")]),
          type_("Finally only. It runs just this test, which is useful while writing it.", "\n\ntest.only('work in progress', async () => {});", [("test.only", "just this one")], "only"),
          run("Only one test ran.", cmd("marks.spec.ts"), "1 passed"),
          edit("Always remove only before committing. We turn it back into a normal test.", "test.only(", "test('work in progress', async () => {});"),
-         run("Everything runs again.", cmd("marks.spec.ts"), "2 skipped")],
+         run("Everything runs again.", cmd("marks.spec.ts"), "1 skipped")],
       ["skip, fixme, fail and slow change how a test runs.", "Tags with grep select tests.", "Never commit test.only."], "tag two tests as regression and run them.",
       ("Committing test only, so the rest never runs.", "Skipping tests without writing a reason."), ("What is the difference between skip and fixme?", "Both do not run. Fixme says the test is broken and needs repair."))
 
