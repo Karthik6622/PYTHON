@@ -61,6 +61,7 @@ def type_exact(text, interval=0.045):
 # ----------------------------------------------------------------- set up (not recorded)
 def setup():
     r.prepare(keep_node=True, extra_settings={
+        "terminal.integrated.stickyScroll.enabled": False,
         "security.workspace.trust.enabled": False, "explorer.autoReveal": True, "terminal.integrated.initialHint": False,
         "terminal.integrated.suggest.enabled": False, "editor.inlineSuggest.enabled": False, "javascript.suggest.autoImports": False,
         "typescript.suggest.autoImports": False})
