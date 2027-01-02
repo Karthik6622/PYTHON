@@ -35,7 +35,7 @@ NEW[7] = section("More about values", [("var is the old way to declare. Read it,
        type_("Now a mistake. Retries was inferred as a number, so giving it text is wrong.", "\nretries = 'three';", None),
        tsc("The checker catches it, even though we never wrote the type.", "TS2322", [("TS2322", "wrong type")]),
        edit("Use a number.", "retries = 'three';", "retries = 3;"), tsc("No output means no errors. We print a word to confirm.", "", None)],
-    ["var ignores blocks, prefer const.", "Inferred types are still checked."], ts=True)
+    ["var ignores blocks, prefer const.", "Inferred types are still checked."])
 
 NEW[8] = section("Functions for automation", [("A return type says what comes back.", "Return type"), ("A question mark makes a parameter optional.", "Optional parameter"), ("Test frameworks are mostly small reusable functions.", "Reusable helpers")],
     file("Create helpers dot T S.", "basics/helpers-demo.ts", "Reusable automation functions",
