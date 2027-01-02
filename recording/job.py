@@ -67,7 +67,8 @@ def setup():
         "terminal.integrated.stickyScroll.enabled": False,
         "security.workspace.trust.enabled": False, "explorer.autoReveal": True, "terminal.integrated.initialHint": False,
         "terminal.integrated.suggest.enabled": False, "editor.inlineSuggest.enabled": False, "javascript.suggest.autoImports": False,
-        "typescript.suggest.autoImports": False})
+        "typescript.suggest.autoImports": False, "[yaml]": {"editor.autoIndent": "none", "editor.insertSpaces": True, "editor.tabSize": 2},
+        "[json]": {"editor.autoIndent": "none"}, "[jsonc]": {"editor.autoIndent": "none"}})
     r.ps("Set-ExecutionPolicy -Scope CurrentUser RemoteSigned -Force")
     for folder in ("WindowsPowerShell", "PowerShell"):
         path = os.path.join(os.path.expanduser("~"), "Documents", folder)
@@ -175,6 +176,16 @@ def do_note(step):
     time.sleep(1.5)
 
 
+def click_row(name):
+    """Clicks the Explorer row whose label is exactly `name` (not a folder that merely contains it)."""
+    found = r.code.run("""(() => { const el = [...document.querySelectorAll('.explorer-folders-view .monaco-list-row')]
+        .find(e => e.textContent.trim() === %s); if (!el) return null; const b = el.getBoundingClientRect(), z = window.devicePixelRatio;
+        return {x: window.screenX + (b.left + b.width / 2) * z, y: window.screenY + (b.top + b.height / 2) * z}; })()""" % json.dumps(name))
+    if not found:
+        raise RuntimeError("no explorer row named " + name)
+    stage.click(found["x"], found["y"])
+
+
 def do_new(step):
     path = step["path"]
     show_panel(False)
@@ -185,7 +196,7 @@ def do_new(step):
     if folder in ("basics", "tests", "pages"):
         os.makedirs(full(folder), exist_ok=True)
         time.sleep(1)
-        r.code.click(row, same[-1].split("/")[-1] if same else folder)
+        click_row(same[-1].split("/")[-1] if same else folder)
     else:
         name = path  # typing folders with the name creates them
         stage.click(200, 900)  # empty space in the Explorer selects the project root
@@ -297,10 +308,16 @@ def do_window(step):
 
 def do_window_close(step):
     ui_window[0].close()
-    time.sleep(2)
+    time.sleep(3)
     r.vscode_front()
     r.focus_terminal()
     stage.press("ctrl", "c")
+    time.sleep(3)
+    r.code.click(".panel .codicon-trash")  # close the used terminal, so the next command starts in a clean one
+    time.sleep(1.5)
+    stage.press("ctrl", "`")
+    panel[0] = True
+    r.code.wait("PS ", 60)
     time.sleep(3)
 
 

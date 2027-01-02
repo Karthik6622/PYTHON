@@ -361,7 +361,7 @@ lesson(14, "Debug Playwright Tests: Errors, Inspector, Trace Viewer, Screenshots
            type_("This test logs into the shop and expects two items in the cart, but only adds one. That's our bug.",
                  IMPORT + "\n\ntest('cart', async ({ page }) => {\n  await page.goto('https://www.saucedemo.com/');\n  await page.getByPlaceholder('Username').fill('standard_user');\n  await page.getByPlaceholder('Password').fill('secret_sauce');\n  await page.getByRole('button', { name: 'Login' }).click();\n  await page.getByRole('button', { name: 'Add to cart' }).first().click();\n  await expect(page.locator('.shopping_cart_badge')).toHaveText('2');\n});"),
            run("It fails. Read from the top. Expected string two, received string one. It even shows the exact line. Nine times out of ten, the error already tells you the story.", cmd("debug.spec.ts"), "1 failed", [("Expected / Received", "what you wanted vs what happened")]),
-           window("Now the Inspector. Add dash dash debug. The browser opens, and the Inspector window lets you step through each line.", "npx playwright test debug.spec.ts --project=chromium --debug", r".*Playwright Inspector.*", 10,
+           window("Now the Inspector. Add dash dash debug. The browser opens, and the Inspector window lets you step through each line.", "npx playwright test debug.spec.ts --project=chromium --reporter=list --debug", r".*Playwright Inspector.*", 10,
                   [("--debug", "open the Inspector")], "Playwright Inspector"),
            close("You can press the step button to run one line at a time and watch the page change. I'll close it for now."),
            run("Next, the trace. Dash dash trace on records everything while the test runs.", cmd("debug.spec.ts", " --trace on"), "1 failed", [("--trace on", "record a replay")], "Trace Viewer"),
@@ -377,4 +377,4 @@ lesson(14, "Debug Playwright Tests: Errors, Inspector, Trace Viewer, Screenshots
        ],
        [("Recap.", None), ("Read the error before touching code.", "Read Expected vs Received"), ("--debug opens the Inspector.", "--debug"), ("Traces replay everything.", "--trace on, then show-trace"),
         ("Screenshots capture evidence.", "page.screenshot()"), ("Practice. Break a locator name on purpose, then find it with the Inspector.", "Practice: break and fix a locator")],
-       [("Which debugging tool do you like most? Tell me in the comments.", "Your favourite debugging tool?"), ("And subscribe so you don't miss the next lesson on API testing.", "Subscribe for the next lesson")])
+       [("Which debugging tool do you like most? Tell me in the comments.", "Your favourite debugging tool?"), ("And subscribe so you don't miss the next lesson.", "Subscribe for the next lesson")])
