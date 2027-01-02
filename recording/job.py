@@ -107,6 +107,7 @@ def setup():
 
 
 def open_code():
+    os.environ.pop("CI", None)  # behave like a viewer's own computer: no automatic retries
     exe = os.path.join(os.environ["LOCALAPPDATA"], "Programs", "Microsoft VS Code", "Code.exe")
     subprocess.Popen([exe, PROJECT, "--remote-debugging-port=9223", "--remote-allow-origins=*"], env=stage.fresh_env())
     r.code.spot(".monaco-workbench", timeout=120)
@@ -294,8 +295,14 @@ def do_run(step):
     time.sleep(2)
     screen = r.code.terminal()
     r.log("OUTPUT", step["command"], "\n", screen.strip()[-900:])
-    if step["expect"].lower() not in screen.lower():
-        raise RuntimeError(f"expected {step['expect']!r} from {step['command']}")
+    wanted = step["expect"].lower()
+    for _ in range(12):  # long errors: scroll up so the viewer can read the important line
+        if wanted in screen.lower():
+            return
+        stage.press("shift", "pageup")
+        time.sleep(1)
+        screen = r.code.terminal()
+    raise RuntimeError(f"expected {step['expect']!r} from {step['command']}")
 
 
 def do_window(step):
