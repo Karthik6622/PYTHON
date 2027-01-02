@@ -1,7 +1,13 @@
 """Sample video in the new depth: browser, context and page only. Explain first, then type, then run."""
 
 from content import edit, new, note, run, type_
-from content_more_a import IMPORT, cmd, lesson, watch
+from content_more_a import IMPORT, cmd, lesson
+
+
+def watch(say, file, expect):
+    step = run(say, cmd(file, " --headed --workers=1"), expect)  # one browser window at a time
+    step["zoom"] = "screen"
+    return step
 
 lesson(22, "Playwright Browser, Context and Page Explained Step by Step (Course #14)",
        ("PLAYWRIGHT", "BROWSER", "Context + Page", "explained slowly"), ["browser", "  context", "    page"],
@@ -27,12 +33,14 @@ lesson(22, "Playwright Browser, Context and Page Explained Step by Step (Course 
            note("The file is empty, and you can see it on the left, inside tests. We'll fill it one small piece at a time.", [("*.spec.ts", "a test file")]),
            type_("First, the import line. The names inside the curly braces are the tools we want. The text after from is the package they come from, the one we installed in lesson two.",
                  IMPORT, [("{ test, expect }", "the two tools we need"), ("'@playwright/test'", "the installed package")]),
+           type_("Computers click faster than your eyes can follow. So I add one setting. Slow motion, one thousand five hundred milliseconds. Playwright now pauses one and a half seconds at each action, and we can watch. In real projects, you remove this line.",
+                 "\n\ntest.use({ launchOptions: { slowMo: 1500 } });", [("slowMo: 1500", "pause 1.5 s at each action")]),
            note("Before the next line, one idea. A browser takes time to load a site. If our code doesn't wait, it would check the page before the page exists. That's why you'll see the words async and await again and again.", [("async / await", "allow waiting, then wait")]),
            type_("Now the test itself. Test, a name we choose, and a function. Inside the function, go to the site, then check its title.",
                  "\n\ntest('open a page', async ({ page }) => {\n  await page.goto('https://playwright.dev/');\n  await expect(page).toHaveTitle(/Playwright/);\n});",
                  [("page.goto()", "open an address in this tab"), ("toHaveTitle", "check the tab's title")]),
            note("Notice we never opened a browser, and never made a tab. Playwright did both, because we wrote page inside the curly braces. That ready made thing is called a fixture.", [("fixture", "something Playwright prepares for you")]),
-           note("Now let's read the command before running it. N P X playwright test runs tests. Then the file name. Project chromium means use only one browser. Reporter list prints one line per test. Headed means show me the browser window.", [("--project=chromium", "one browser"), ("--headed", "show the window")], "Run and watch"),
+           note("Now let's read the command before running it. N P X playwright test runs tests. Then the file name. Project chromium means use only one browser. Reporter list prints one line per test. Headed means show me the browser window. Workers one means run one test at a time, so we see one window.", [("--project=chromium", "one browser"), ("--headed", "show the window"), ("--workers=1", "one test at a time")], "Run and watch"),
            watch("Watch the screen. The browser opens, the site loads, the title is checked, and it closes. One passed.", "context.spec.ts", "1 passed"),
            note("Second idea. One context can hold many tabs, just like your own browser window. Tabs in the same context share the same saved data. Let's not just believe that. Let's prove it.", [("same context", "tabs share data")], "Step 2: two tabs"),
            type_("This time we ask for context instead of page. Then we open two tabs ourselves with new page, and we store each one in a constant, which is a named box.",
