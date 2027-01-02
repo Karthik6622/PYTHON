@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lesson: [4, 5, 7, 8, 9, 10]
+        lesson: [8]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

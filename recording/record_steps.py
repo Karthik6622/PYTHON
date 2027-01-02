@@ -89,7 +89,8 @@ def setup():
         shell("npm pkg set type=module")
         os.makedirs(os.path.join(PROJECT, "basics"), exist_ok=True)
         with open(os.path.join(PROJECT, "tsconfig.json"), "w") as handle:
-            json.dump(TSCONFIG, handle, indent=2)
+            options = dict(TSCONFIG["compilerOptions"], **({"pretty": False} if NUMBER == 8 else {}))  # one-line errors stay on screen
+            json.dump(dict(TSCONFIG, compilerOptions=options), handle, indent=2)
 
 
 def open_code():
