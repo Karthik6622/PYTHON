@@ -88,16 +88,22 @@ def setup():
     shell("npm init --yes playwright@latest -- --quiet --lang=ts")
     with open(os.path.join(PROJECT, "tests", "first.spec.ts"), "w", encoding="utf-8") as handle:
         handle.write(FIRST)
-    if 5 < NUMBER <= 7:  # lesson 5 does this setup on camera
+    if LESSON.get("ts"):  # TypeScript setup shown on camera in video 7
         shell("npm install -D typescript@5")
         shell("npm pkg set type=module")
         os.makedirs(os.path.join(PROJECT, "basics"), exist_ok=True)
         with open(os.path.join(PROJECT, "tsconfig.json"), "w") as handle:
             json.dump(TSCONFIG, handle, indent=2)
-    if NUMBER > 7:
-        with contextlib.suppress(OSError):
-            os.remove(os.path.join(PROJECT, "tests", "example.spec.ts"))
-            os.remove(os.path.join(PROJECT, "tests", "first.spec.ts"))
+    if LESSON.get("clean", True):
+        for name in ("example.spec.ts", "first.spec.ts"):
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(PROJECT, "tests", name))
+    if LESSON.get("use"):  # a setting an earlier video added to the config
+        config = os.path.join(PROJECT, "playwright.config.ts")
+        with open(config, encoding="utf-8") as handle:
+            text = handle.read()
+        with open(config, "w", encoding="utf-8") as handle:
+            handle.write(re.sub(r"// baseURL:.*", lambda _: LESSON["use"], text, count=1))
     for path, text in LESSON.get("files", {}).items():  # supporting files the lesson starts from
         os.makedirs(os.path.dirname(full(path)) or PROJECT, exist_ok=True)
         with open(full(path), "w", encoding="utf-8") as handle:
@@ -303,6 +309,21 @@ def do_run(step):
         time.sleep(1)
         screen = r.code.terminal()
     raise RuntimeError(f"expected {step['expect']!r} from {step['command']}")
+
+
+def do_slides(step):
+    pass  # slides are drawn by the renderer
+
+
+def do_command(step):
+    """Runs a VS Code command from the command palette."""
+    r.vscode_front()
+    stage.press("f1")
+    time.sleep(1.5)
+    type_exact(step["name"], 0.06)
+    time.sleep(1.5)
+    stage.press("enter")
+    time.sleep(step.get("seconds", 6))
 
 
 def do_window(step):
